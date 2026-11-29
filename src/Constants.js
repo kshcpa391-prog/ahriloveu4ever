@@ -1306,7 +1306,7 @@ export const compressDataUrlForFirestore = (dataUrl, maxSide = 720, quality = 0.
   });
 
 
-export const APP_CODE_VERSION = "v14.75";
+export const APP_CODE_VERSION = "v14.76";
 
 
 export const formatRoutineTimeLabel = (hhmm) => {
@@ -1323,7 +1323,7 @@ export const isRoutineTimeOverdue = (hhmm) => {
   const cur = getKstNowParts().hhmm;
   return cur > String(hhmm).trim();
 };
-export const APP_BUILD_DATE = "2026-11-29 15:10";
+export const APP_BUILD_DATE = "2026-11-29 15:40";
 export const UI_TOKENS = {
   ivoryBg: "bg-[#FAF8F3]",
   beigeSurface: "bg-[#F3EEE4]",
@@ -1393,6 +1393,18 @@ export const formatTime12Ko = (ms) => {
 
 
 export const INITIAL_PATCH_NOTES = [
+  {
+    id: "patch-v14.76",
+    version: "v14.76",
+    date: "2026-11-29",
+    title: "🛡️ 워크플로우 상태 경합·권한가드·미연결 UI(M14/M16/M17/M18) 전면 수정 + ☁️ 체성분 조건필터 Firebase 이관 + ⚙️ 동시조리 도구·투표 자유설정 + 🔗 4대 메뉴 연계 & 360px 잘림/폰트·데드코드 정리",
+    changes: [
+      "🛡️ [전반 버그 수정 & 코드 위생] ① saveWorkflowStatePatch 및 M21 다중 타이머 핸들러를 workflowStateRef 최신 참조 기반으로 전환해 연속 조작·틱 갱신 시 상태 덮어쓰기(stale closure)를 차단하고 탭 권한 가드를 보강 ② 살림 대여/반납/소모품(M17)·차량 견적/실결제(M18)의 house 편집 권한 가드 누락 및 실결제 후 로컬 carNotebook 즉시 갱신·입력 초기화를 교정 ③ 미연결 상태였던 나들이 방문 회차 입력(M16 m16VisitDraft)과 공지 투표 설정(M14 m14NoticePollDraft)을 실동작 UI로 연결 ④ 미사용 데드 useState 7쌍과 미사용 Constants 임포트 24건을 정리해 엄격 빌드 경고 0건을 달성했습니다.",
+      "☁️ [로컬→Firebase 이관] 체성분 조건 비교·이동평균 설정(m20CondFilter: 기기·시간대·이동평균 기간·일 대표값 정책)을 users/{uid}/private_space/data(personalBodyCondFilter) 실시간 동기화 및 개인/전체 백업·복원으로 이관했습니다.",
+      "⚙️🔗 [시스템 자유도 확장 · 메뉴 간 연계] ① 동시조리(M06)에서 화구 수뿐 아니라 냄비·팬·전자레인지 개수까지 자유 설정(Firebase 동기화)하고 [⏱️ 플로팅 현황판] 1탭 연계 추가 ② 공지 투표(M14) 선택지 A/B와 마감시간(6~72시간) 자유 입력 지원 ③ 나들이 비교(M16)→[🗓️ 일정 잡기], 살림 대여(M17)→[🗓️ 반납 일정], 차량 견적(M18)→[🗓️ 예약 일정] 1탭 연계를 추가했습니다.",
+      "📱🎨 [겹침·잘림 해소 · 디자인/폰트 통일] 360px 모바일에서 넘치던 M05~M24 접이식 패널 헤더 7곳에 min-w-0 truncate·shrink-0을 적용해 간결화하고, 잔여 비표준 text-[15px] 4곳을 text-[14px]로 통일했습니다. (기존 패치노트 513건 100% 보존)"
+    ]
+  },
   {
     id: "patch-v14.75",
     version: "v14.75",
