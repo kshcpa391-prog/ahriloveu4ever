@@ -288,7 +288,63 @@ import {
   validatePortionOperation,
   splitPortionForMove,
   computeCookedBatchLedger,
-  APP_FEATURE_GUIDES
+  APP_FEATURE_GUIDES,
+  WORKFLOW_SCHEMA_VERSION,
+  createStableOperationId,
+  createSourceLink,
+  isOperationAlreadyApplied,
+  recordOperationOutcome,
+  classifyMutationError,
+  convertKnownUnit,
+  parseQuantityAndUnit,
+  normalizeShoppingPurchaseItem,
+  applyShoppingPurchaseAction,
+  reconcileReceiptWithShopping,
+  computeFoodCostAnalysis,
+  createMultiTimerItem,
+  computeMultiTimerRemainingSec,
+  reconcileMultiTimersAfterWake,
+  cancelLinkedAlarmsAndTimers,
+  DEFAULT_COOKING_RESOURCES,
+  buildParallelCookingPlan,
+  advanceParallelCookingStep,
+  DEFAULT_AI_COMPARE_STRATEGIES,
+  evaluateAiCompareCandidate,
+  createPrepItem,
+  computeSchedulePrepImpact,
+  makeRoutineExceptionKey,
+  resolveRoutineOccurrenceWithException,
+  NOTICE_WORKFLOW_TYPES,
+  recordNoticeAck,
+  castNoticeVote,
+  updateNoticeWithVersionCheck,
+  LINKED_CARD_TYPES,
+  resolveSharedNoteLinkedCard,
+  compareOutingCandidates,
+  createOutingVisitSession,
+  detectBabyActivityDuplicates,
+  computeBabyCrossMidnightStats,
+  createBreastmilkBatchFromPump,
+  applyBreastmilkBatchOperation,
+  buildClinicVisitPrepPacket,
+  buildDiaryDraftFromRecords,
+  HOUSE_ITEM_STATUSES,
+  applyHouseLoanAction,
+  recordConsumableReplacement,
+  compareVehicleQuotes,
+  finalizeVehicleMaintenanceFromQuote,
+  createPersonalProject,
+  buildGroundedNoteQaContext,
+  verifyNoteCitationsStatus,
+  filterBodyLogsByCondition,
+  computeBodyMovingAverage,
+  alignBodyWithSelfCare,
+  normalizeCondolencePersonKey,
+  splitCondolenceHomonym,
+  buildCondolencePersonTimeline,
+  detectCondolenceImportDuplicates,
+  parseUnifiedQuickInputRuleBased,
+  buildBackupRestoreVerificationSummary
 } from "./Constants";
 
 
@@ -7612,6 +7668,262 @@ function MainApp() {
   });
   const [pendingRetryAction, setPendingRetryAction] = useState(null);
 
+  // ==========================================================================
+  // v14.73 P0~P4 선택 19개 기능 통합 상태 · 클라우드 동기화 · 멱등 실행 핸들러
+  // ==========================================================================
+  const DEFAULT_WORKFLOW_STATE = {
+    schemaVersion: WORKFLOW_SCHEMA_VERSION,
+    operationLedger: {},
+    shoppingTrips: [],
+    multiTimers: [],
+    cookingResources: DEFAULT_COOKING_RESOURCES,
+    cookingSessions: [],
+    aiCompareStrategies: DEFAULT_AI_COMPARE_STRATEGIES,
+    aiCompareCandidates: [],
+    schedulePrepItems: [],
+    routineExceptions: {},
+    breastmilkBatches: [],
+    carQuoteCases: []
+  };
+  const [workflowState, setWorkflowState] = useState(() => {
+    try {
+      const raw = JSON.parse(localStorage.getItem("kim_workflow_state_v1473") || "null");
+      return raw && typeof raw === "object" ? { ...DEFAULT_WORKFLOW_STATE, ...raw } : DEFAULT_WORKFLOW_STATE;
+    } catch {
+      return DEFAULT_WORKFLOW_STATE;
+    }
+  });
+  const [workflowPanelOpen, setWorkflowPanelOpen] = useState({
+    m05: false, m06: false, m07: false, m08: true, m09: false, m10: false,
+    m11: false, m12: false, m14: false, m15: false, m16: false, m17: false,
+    m18: false, m19: false, m20: false, m21: true, m22: false, m23: false, m24: false
+  });
+  const [activeShoppingTripId, setActiveShoppingTripId] = useState("");
+  const [newTripDraft, setNewTripDraft] = useState({ date: getKstTodayStr(), vendor: "", buyer: "" });
+  const [m06SelectedRecipeIds, setM06SelectedRecipeIds] = useState([]);
+  const [m07TargetLabel, setM07TargetLabel] = useState("온가족 저녁");
+  const [m07Loading, setM07Loading] = useState(false);
+  const [m09PrepDraft, setM09PrepDraft] = useState({ scheduleId: "", title: "", offsetMin: 60, assignee: "공통", travelMin: "" });
+  const [m09ShiftPreview, setM09ShiftPreview] = useState(null);
+  const [m10ExceptionDraft, setM10ExceptionDraft] = useState({ routineId: "", dateStr: getKstTodayStr(), occurrence: 1, assignee: "", scheduledTime: "", skipped: false, memo: "" });
+  const [m11PumpDraft, setM11PumpDraft] = useState({ ml: "120", container: "저장팩", location: "냉장실" });
+  const [m11TransferMl, setM11TransferMl] = useState("80");
+  const [m12Packet, setM12Packet] = useState(null);
+  const [m12QuestionInput, setM12QuestionInput] = useState("");
+  const [m14NoticePollDraft, setM14NoticePollDraft] = useState({ noticeId: "", optionA: "찬성", optionB: "보류", hours: 24 });
+  const [m15CardDraft, setM15CardDraft] = useState({ cardType: "meal_date", linkMode: "reference", dateMode: "dynamic_today", targetDate: getKstTodayStr(), sourceId: "" });
+  const [m16CompareCriteria, setM16CompareCriteria] = useState({ indoorOnly: false, strollerRequired: false, nursingRoomRequired: false, maxBudget: "" });
+  const [m16VisitDraft, setM16VisitDraft] = useState({ placeId: "", date: getKstTodayStr(), wouldRevisit: "yes", actualSpend: "", actualDurationMin: "", kidReaction: "", reviewMemo: "" });
+  const [m17LoanDraft, setM17LoanDraft] = useState({ itemId: "", borrower: "", dueDate: "", memo: "" });
+  const [m17ConsumableDraft, setM17ConsumableDraft] = useState({ itemId: "", consumableName: "", qty: 1, nextCheckDate: "", cycleBasis: "사용자 입력" });
+  const [m18QuoteDraft, setM18QuoteDraft] = useState({ title: "엔진오일 교체", workScope: "오일+필터", shopName: "", partsCost: "", laborCost: "", vatIncluded: true, warranty: "" });
+  const [m18ActualDraft, setM18ActualDraft] = useState({ caseId: "", actualAmount: "", diffReason: "" });
+  const [personalProjects, setPersonalProjects] = useState(() => {
+    try {
+      const raw = JSON.parse(localStorage.getItem(`kim_personal_projects_v1_${user?.uid || "guest"}`) || "[]");
+      return Array.isArray(raw) ? raw : [];
+    } catch { return []; }
+  });
+  const [m19ProjectDraft, setM19ProjectDraft] = useState({ title: "", goal: "", reviewDate: "" });
+  const [m19QaQuestion, setM19QaQuestion] = useState("");
+  const [m19QaResult, setM19QaResult] = useState(null);
+  const [m20CondFilter, setM20CondFilter] = useState({ device: "전체", timeWindow: "전체", fasting: "전체", windowDays: 7, sameDayPolicy: "latest" });
+  const [m21NewTimerDraft, setM21NewTimerDraft] = useState({ label: "국 끓이기", minutes: "15" });
+  const [m21TickNow, setM21TickNow] = useState(() => Date.now());
+  const [globalSearchModalMode, setGlobalSearchModalMode] = useState("search"); // "search" | "quick_input"
+  const [m22InputText, setM22InputText] = useState("");
+  const [m22DraftBundle, setM22DraftBundle] = useState({ batchOpId: "", drafts: [] });
+  const [m23SelectedPersonKey, setM23SelectedPersonKey] = useState("");
+  const [m23SplitOrg, setM23SplitOrg] = useState("");
+
+  // Firestore real-time sync for workflow_state_v1 (shared family workflow state)
+  useEffect(() => {
+    if (!user || user.isAnonymous || !db) return;
+    const unsub = onSnapshot(
+      getDocRef("family_meta_v4", "workflow_state_v1"),
+      (snap) => {
+        if (!snap.exists()) return;
+        const d = snap.data() || {};
+        setWorkflowState((prev) => {
+          const merged = { ...DEFAULT_WORKFLOW_STATE, ...prev, ...d };
+          try { localStorage.setItem("kim_workflow_state_v1473", JSON.stringify(merged)); } catch {}
+          return merged;
+        });
+      },
+      () => {}
+    );
+    return () => unsub();
+  }, [user, db]);
+
+  // UID-isolated personal projects load on account switch (prevents cross-UID leakage)
+  useEffect(() => {
+    const uid = user && !user.isAnonymous ? user.uid : "";
+    if (!uid) {
+      setPersonalProjects([]);
+      return;
+    }
+    try {
+      const saved = JSON.parse(localStorage.getItem(`kim_personal_projects_v1_${uid}`) || "[]");
+      setPersonalProjects(Array.isArray(saved) ? saved.filter((p) => !p.ownerUid || p.ownerUid === uid) : []);
+    } catch {
+      setPersonalProjects([]);
+    }
+  }, [user]);
+
+  const saveWorkflowStatePatch = async (patchObj, toastMsg = "") => {
+    const nextState = { ...workflowState, ...patchObj, schemaVersion: WORKFLOW_SCHEMA_VERSION, updatedAtMs: Date.now() };
+    setWorkflowState(nextState);
+    try { localStorage.setItem("kim_workflow_state_v1473", JSON.stringify(nextState)); } catch {}
+    if (user && !user.isAnonymous && db) {
+      try {
+        await setDoc(getDocRef("family_meta_v4", "workflow_state_v1"), { ...patchObj, schemaVersion: WORKFLOW_SCHEMA_VERSION, updatedAtMs: Date.now() }, { merge: true });
+      } catch (e) {
+        const info = classifyMutationError(e);
+        showToast(`⚠️ 저장 보류 (${info.label}): ${info.guidance}`);
+        return { ok: false, errorInfo: info };
+      }
+    }
+    if (toastMsg) showToast(toastMsg);
+    return { ok: true };
+  };
+
+  // M21 Multi-timer wall-clock ticker + visibilitychange wake recovery (zero per-second Firestore writes!)
+  useEffect(() => {
+    const hasRunning = (workflowState.multiTimers || []).some((t) => t && t.status === "running");
+    const syncWake = () => {
+      const now = Date.now();
+      setM21TickNow(now);
+      setWorkflowState((prev) => {
+        const reconciled = reconcileMultiTimersAfterWake(prev.multiTimers || [], now);
+        const changed = reconciled.some((t, i) => t.status !== prev.multiTimers?.[i]?.status);
+        if (!changed) return prev;
+        const next = { ...prev, multiTimers: reconciled };
+        try { localStorage.setItem("kim_workflow_state_v1473", JSON.stringify(next)); } catch {}
+        return next;
+      });
+    };
+    const onVis = () => { if (document.visibilityState === "visible") syncWake(); };
+    document.addEventListener("visibilitychange", onVis);
+    if (!hasRunning) return () => document.removeEventListener("visibilitychange", onVis);
+    const iv = setInterval(syncWake, 1000);
+    return () => { clearInterval(iv); document.removeEventListener("visibilitychange", onVis); };
+  }, [workflowState.multiTimers]);
+
+  const handleM21StartTimer = async (opts) => {
+    const item = createMultiTimerItem({ ...opts, nowMs: Date.now() });
+    const nextTimers = [item, ...(workflowState.multiTimers || [])].slice(0, 20);
+    await saveWorkflowStatePatch({ multiTimers: nextTimers }, `⏱️ '${item.label}' 타이머를 시작했습니다.`);
+    return item;
+  };
+
+  const handleM21TimerAction = async (timerId, action) => {
+    const now = Date.now();
+    const nextTimers = (workflowState.multiTimers || []).map((t) => {
+      if (!t || t.id !== timerId) return t;
+      if (action === "pause" && t.status === "running") {
+        return { ...t, status: "paused", pausedRemainingSec: computeMultiTimerRemainingSec(t, now), targetEndMs: null, updatedAtMs: now };
+      }
+      if (action === "resume" && t.status === "paused") {
+        const rem = Math.max(1, Number(t.pausedRemainingSec) || t.durationSec || 60);
+        return { ...t, status: "running", startedAtMs: now, targetEndMs: now + rem * 1000, pausedRemainingSec: null, updatedAtMs: now };
+      }
+      if (action === "complete") {
+        return { ...t, status: "finished", finishedAtMs: now, updatedAtMs: now };
+      }
+      return t;
+    }).filter((t) => !(action === "remove" && t.id === timerId));
+    await saveWorkflowStatePatch({ multiTimers: nextTimers });
+  };
+
+  const handleM21CancelBySource = async (sourceType, sourceId, occurrenceId = "") => {
+    const res = cancelLinkedAlarmsAndTimers({
+      timers: workflowState.multiTimers || [],
+      alarms: customAlarms || [],
+      sourceType,
+      sourceId,
+      occurrenceId
+    });
+    if (res.removedTimerIds.length > 0) {
+      await saveWorkflowStatePatch({ multiTimers: res.timers });
+    }
+    if (res.removedAlarmIds.length > 0 && typeof setCustomAlarms === "function") {
+      setCustomAlarms(res.alarms);
+      if (user && !user.isAnonymous && db) {
+        try { await setDoc(getDocRef("family_meta_v4", "timer_alarms_v1"), { alarms: res.alarms, updatedAtMs: Date.now() }, { merge: true }); } catch {}
+      }
+    }
+    if (res.removedTimerIds.length > 0 || res.removedAlarmIds.length > 0) {
+      showToast(`🧹 연결된 타이머 ${res.removedTimerIds.length}건 · 알람 ${res.removedAlarmIds.length}건을 정리했습니다.`);
+    }
+  };
+
+  // M05: Partial purchase / delivery / idempotent stock-in connected to existing family_fridge_v4 & family_expenses_v4
+  const handleM05ShoppingAction = async (rawItem, actionObj) => {
+    if (!requireEditorAccess("shopping")) return;
+    const stableOpId = actionObj.opId || createStableOperationId("m05", [rawItem.id, actionObj.type, actionObj.qty, actionObj.date || getKstTodayStr()]);
+    if (isOperationAlreadyApplied(workflowState.operationLedger, stableOpId)) {
+      showToast("ℹ️ 이미 반영된 구매/입고 작업입니다 (중복 반영 차단됨).");
+      return;
+    }
+    const res = applyShoppingPurchaseAction(rawItem, actionObj, stableOpId);
+    if (!res.ok) { showToast(`⚠️ ${res.error}`); return; }
+    if (res.idempotentSkip) { showToast("ℹ️ 이미 처리된 작업입니다."); return; }
+
+    const updatedItem = res.item;
+    if (user && !user.isAnonymous && db) {
+      try {
+        await setDoc(getDocRef("family_shopping_v4", updatedItem.id), updatedItem, { merge: true });
+        // Idempotent fridge stock-in ONLY when stockInDelta > 0 (never for pending delivery!)
+        if (res.stockInDelta > 0) {
+          const stockDocId = `fr-${stableOpId}`;
+          const displayName = updatedItem.substitution?.substituteName || updatedItem.name;
+          await setDoc(getDocRef("family_fridge_v4", stockDocId), {
+            id: stockDocId,
+            name: displayName,
+            quantity: res.stockInDelta,
+            initialQuantity: res.stockInDelta,
+            unit: updatedItem.substitution?.unit || updatedItem.unit || "개",
+            category: updatedItem.category || "기타",
+            location: "냉장실",
+            shelfZone: resolveItemShelfZone({ location: "냉장실", category: updatedItem.category || "기타" }),
+            expiryDate: "",
+            purchaseDate: updatedItem.receivedDate || getKstTodayStr(),
+            purchaseSourceId: updatedItem.purchaseSourceId || stableOpId,
+            lastOpId: stableOpId,
+            updatedAtMs: Date.now()
+          }, { merge: true });
+        }
+        if (res.expenseDelta > 0) {
+          const expDocId = `exp-${stableOpId}`;
+          await setDoc(getDocRef("family_expenses_v4", expDocId), {
+            id: expDocId,
+            title: `${updatedItem.name} (${updatedItem.vendor || "장보기"})`,
+            date: updatedItem.paymentDate || getKstTodayStr(),
+            amount: res.expenseDelta,
+            price: res.expenseDelta,
+            category: updatedItem.category || "장보기",
+            purchaseSourceId: updatedItem.purchaseSourceId || stableOpId,
+            lastOpId: stableOpId,
+            updatedAtMs: Date.now()
+          }, { merge: true });
+        }
+      } catch (e) {
+        const errInfo = classifyMutationError(e);
+        showToast(`⚠️ 장보기 반영 실패 (${errInfo.label}): ${errInfo.guidance}`);
+        return;
+      }
+    }
+    const nextLedger = recordOperationOutcome(workflowState.operationLedger, stableOpId, {
+      status: "applied", targetId: updatedItem.id, entityType: "shopping", ownerUid: user?.uid || "", summary: `${updatedItem.name} ${actionObj.type}`
+    });
+    await saveWorkflowStatePatch({ operationLedger: nextLedger });
+    showToast(
+      res.stockInDelta > 0
+        ? `❄️ '${updatedItem.substitution?.substituteName || updatedItem.name}' ${res.stockInDelta}${updatedItem.unit} 입고 완료 (중복 방지 적용)`
+        : `🛒 '${updatedItem.name}' 구매 상태가 업데이트되었습니다.`
+    );
+  };
+
   // ③ 만든 반찬 · 소분 음식 관리 (기존 냉장고 탭 내부 통합)
   const [fridgeSectionMode, setFridgeSectionMode] = useState(() => {
     try {
@@ -12240,6 +12552,8 @@ function MainApp() {
         cookedLogs,
         itemRevisions,
         kitchenTimerRecords: Array.isArray(kitchenTimer?.records) ? kitchenTimer.records : [],
+        workflowState,
+        ...(user && !user.isAnonymous ? { personalProjects } : {}),
         ...(isAdminUnlocked ? { babyDiaryEntries: safeDiaryEntries, privateSchedules } : {}),
         ...(isSuhyeokAdmin ? { condolenceList } : {}),
         ...(isSuhyeokAdmin ? { condolencePin } : {})
@@ -12955,6 +13269,18 @@ function MainApp() {
         }
         if (restoredTimerRecords) {
           enqueueWriteTask("family_meta_v4", "timer_alarms_v1", { stopwatchRecords: restoredTimerRecords, updatedAtMs: Date.now() }, true);
+      if (payload.workflowState && typeof payload.workflowState === "object") {
+        const nowMsRest = Date.now();
+        const safeTimers = (Array.isArray(payload.workflowState.multiTimers) ? payload.workflowState.multiTimers : []).map((t) =>
+          t && t.status === "running" && Number(t.targetEndMs) > 0 && Number(t.targetEndMs) <= nowMsRest
+            ? { ...t, status: "finished", restoredExpiredSkip: true }
+            : t
+        );
+        const restoredWf = { ...DEFAULT_WORKFLOW_STATE, ...payload.workflowState, multiTimers: safeTimers, updatedAtMs: nowMsRest };
+        setWorkflowState(restoredWf);
+        try { localStorage.setItem("kim_workflow_state_v1473", JSON.stringify(restoredWf)); } catch {}
+        enqueueWriteTask("family_meta_v4", "workflow_state_v1", restoredWf, true);
+      }
         }
         if (restoredCondolencePin) {
           enqueueWriteTask("family_meta_v4", "condolence_config_v1", { pin: restoredCondolencePin, updatedAtMs: Date.now(), updatedBy: "김수혁" }, true);
@@ -29574,6 +29900,539 @@ time: "", location: "",
       ========================================== */}
       {activeTab === "monthly" && (!canViewTab("monthly") ? renderLockedTabScreen("💰 월간·식비") : (
         <div className="p-4 space-y-4">
+            {/* M17: 살림수첩 — 물건 대여/반납(원래 위치 보존) · 소모품 교체 & 장보기 중복 확인 */}
+            {houseSubTab !== "car" && (
+              <div className="bg-white rounded-2xl border border-[#C9D8CC] shadow-sm overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setWorkflowPanelOpen((p) => ({ ...p, m17: !p.m17 }))}
+                  className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 bg-[#EEF3EE]/70 text-left"
+                >
+                  <span className="text-[13px] font-black text-[#2F523E] whitespace-nowrap">
+                    📦 물건 대여·반납 ({houseItems.filter((h) => h.itemStatus === "대여중").length}건 대여중) · 소모품 교체
+                  </span>
+                  <span className="text-[11px] font-bold text-[#35503C] whitespace-nowrap">{workflowPanelOpen.m17 ? "접기 ▾" : "펼치기 ▸"}</span>
+                </button>
+                {workflowPanelOpen.m17 && (
+                  <div className="p-3 space-y-2.5 border-t border-stone-100">
+                    <div className="flex flex-wrap gap-1.5">
+                      <select
+                        value={m17LoanDraft.itemId}
+                        onChange={(e) => setM17LoanDraft((p) => ({ ...p, itemId: e.target.value }))}
+                        className="h-8 px-2 rounded-lg border border-stone-200 text-[11.5px] font-bold flex-1 min-w-[120px]"
+                      >
+                        <option value="">물건 선택...</option>
+                        {houseItems.slice(0, 30).map((h) => (
+                          <option key={h.id} value={h.id}>{h.title} ({h.itemStatus || "보관중"})</option>
+                        ))}
+                      </select>
+                      <input
+                        type="text"
+                        value={m17LoanDraft.borrower}
+                        onChange={(e) => setM17LoanDraft((p) => ({ ...p, borrower: e.target.value }))}
+                        placeholder="대여 상대"
+                        className="h-8 w-24 px-2 rounded-lg border border-stone-200 text-[11.5px] font-semibold"
+                      />
+                      <input
+                        type="date"
+                        value={m17LoanDraft.dueDate}
+                        onChange={(e) => setM17LoanDraft((p) => ({ ...p, dueDate: e.target.value }))}
+                        className="h-8 px-2 rounded-lg border border-stone-200 text-[11.5px] font-bold"
+                      />
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const target = houseItems.find((h) => h.id === m17LoanDraft.itemId);
+                          if (!target) { showToast("대여할 물건을 선택해 주세요."); return; }
+                          const res = applyHouseLoanAction(target, { type: "lend", borrower: m17LoanDraft.borrower, dueDate: m17LoanDraft.dueDate, memo: m17LoanDraft.memo });
+                          if (!res.ok) { showToast(`⚠️ ${res.error}`); return; }
+                          if (db) await setDoc(getDocRef("family_house_items_v1", target.id), res.item, { merge: true });
+                          showToast(`📦 '${target.title}' 대여 기록 완료 (원래 위치: ${res.item.originalLocation})`);
+                        }}
+                        className="h-8 px-2.5 rounded-lg bg-[#3F624D] text-white text-[11px] font-extrabold whitespace-nowrap"
+                      >
+                        대여 기록
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const target = houseItems.find((h) => h.id === m17LoanDraft.itemId);
+                          if (!target) return;
+                          const res = applyHouseLoanAction(target, { type: "return" });
+                          if (!res.ok) return;
+                          if (db) await setDoc(getDocRef("family_house_items_v1", target.id), res.item, { merge: true });
+                          await handleM21CancelBySource("house_loan", target.id, res.loanId || "");
+                          showToast(`✅ '${target.title}' 반납 완료 → 원래 위치(${res.item.originalLocation})로 복귀`);
+                        }}
+                        className="h-8 px-2.5 rounded-lg bg-white border border-stone-300 text-stone-800 text-[11px] font-bold whitespace-nowrap"
+                      >
+                        반납 완료
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5 pt-1 border-t border-stone-100">
+                      <input
+                        type="text"
+                        value={m17ConsumableDraft.consumableName}
+                        onChange={(e) => setM17ConsumableDraft((p) => ({ ...p, consumableName: e.target.value }))}
+                        placeholder="교체 소모품명 (예: 공기청정기 필터)"
+                        className="h-8 px-2.5 rounded-lg border border-stone-200 text-[11.5px] font-semibold flex-1 min-w-[140px]"
+                      />
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const target = houseItems.find((h) => h.id === (m17LoanDraft.itemId || houseItems[0]?.id));
+                          if (!target || !m17ConsumableDraft.consumableName.trim()) { showToast("대상 물건과 소모품명을 입력해 주세요."); return; }
+                          const res = recordConsumableReplacement(target, { consumableName: m17ConsumableDraft.consumableName, qty: m17ConsumableDraft.qty }, shoppingList);
+                          if (!res.ok) return;
+                          if (res.idempotentSkip) { showToast("ℹ️ 같은 교체/보충 요청이 이미 기록되었습니다."); return; }
+                          if (db) await setDoc(getDocRef("family_house_items_v1", target.id), res.item, { merge: true });
+                          if (res.existingShoppingMatch) {
+                            showToast(`🛒 '${res.existingShoppingMatch.name}'이 이미 장보기(미구매/배송대기)에 있어 중복 추가하지 않았습니다.`);
+                          } else if (res.shoppingDraft && db) {
+                            const sid = `sh-${res.shoppingDraft.requestOpId}`;
+                            await setDoc(getDocRef("family_shopping_v4", sid), { id: sid, ...res.shoppingDraft, checked: false, updatedAtMs: Date.now() }, { merge: true });
+                            showToast(`🛒 소모품 교체 이력 저장 및 '${res.shoppingDraft.name}' 장보기 초안을 등록했습니다.`);
+                          }
+                        }}
+                        className="h-8 px-2.5 rounded-lg bg-[#EEF3EE] border border-[#C9D8CC] text-[#2F523E] text-[11px] font-extrabold whitespace-nowrap"
+                      >
+                        소모품 교체·보충 확인
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* M18: 차량관리 — 정비 견적 비교 · 예약 · 실제 결제 분리 (견적액이 실제 유지비에 섞이지 않음) */}
+            {houseSubTab === "car" && (
+              <div className="bg-white rounded-2xl border border-[#C9D8CC] shadow-sm overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setWorkflowPanelOpen((p) => ({ ...p, m18: !p.m18 }))}
+                  className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 bg-[#EEF3EE]/70 text-left"
+                >
+                  <span className="text-[13px] font-black text-[#2F523E] whitespace-nowrap">
+                    🔧 정비 견적 비교 · 예약 · 실결제 연결 ({(workflowState.carQuoteCases || []).length}건)
+                  </span>
+                  <span className="text-[11px] font-bold text-[#35503C] whitespace-nowrap">{workflowPanelOpen.m18 ? "접기 ▾" : "펼치기 ▸"}</span>
+                </button>
+                {workflowPanelOpen.m18 && (
+                  <div className="p-3 space-y-2.5 border-t border-stone-100">
+                    <div className="text-[10.5px] font-semibold text-stone-500">
+                      예정 견적 금액은 실제 차량 유지비 합계에 포함되지 않으며, 정비 완료 후 실제 결제액만 원장에 반영됩니다.
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                      <input type="text" value={m18QuoteDraft.title} onChange={(e) => setM18QuoteDraft((p) => ({ ...p, title: e.target.value }))} placeholder="정비 건명" className="h-8 px-2 rounded-lg border border-stone-200 text-[11.5px] font-bold" />
+                      <input type="text" value={m18QuoteDraft.workScope} onChange={(e) => setM18QuoteDraft((p) => ({ ...p, workScope: e.target.value }))} placeholder="작업 범위" className="h-8 px-2 rounded-lg border border-stone-200 text-[11.5px]" />
+                      <input type="text" value={m18QuoteDraft.shopName} onChange={(e) => setM18QuoteDraft((p) => ({ ...p, shopName: e.target.value }))} placeholder="정비소명" className="h-8 px-2 rounded-lg border border-stone-200 text-[11.5px]" />
+                      <input type="number" inputMode="numeric" value={m18QuoteDraft.partsCost} onChange={(e) => setM18QuoteDraft((p) => ({ ...p, partsCost: e.target.value }))} placeholder="견적 총액(원)" className="h-8 px-2 rounded-lg border border-stone-200 text-[11.5px] font-bold" />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const amt = Number(m18QuoteDraft.partsCost) || 0;
+                        if (!m18QuoteDraft.title.trim() || amt <= 0) { showToast("정비 건명과 견적 금액을 입력해 주세요."); return; }
+                        const newCase = {
+                          caseId: `mcase-${Date.now()}`,
+                          vehicleId: carNotebook?.activeVehicleId || "default-car",
+                          title: m18QuoteDraft.title.trim(),
+                          status: "quoted",
+                          selectedQuoteId: "q-1",
+                          quotes: [{ id: "q-1", shopName: m18QuoteDraft.shopName || "정비소", workScope: m18QuoteDraft.workScope, totalAmount: amt, vatIncluded: m18QuoteDraft.vatIncluded, quoteDate: getKstTodayStr() }]
+                        };
+                        saveWorkflowStatePatch({ carQuoteCases: [newCase, ...(workflowState.carQuoteCases || [])] }, `🔧 '${newCase.title}' 견적(${amt.toLocaleString()}원)을 저장했습니다 (유지비 미반영).`);
+                      }}
+                      className="h-8 px-3 rounded-lg bg-[#3F624D] text-white text-[11px] font-extrabold whitespace-nowrap"
+                    >
+                      + 견적 등록
+                    </button>
+                    <div className="space-y-1.5 max-h-48 overflow-y-auto">
+                      {(workflowState.carQuoteCases || []).map((mc) => {
+                        const cmp = compareVehicleQuotes(mc.quotes || []);
+                        return (
+                          <div key={mc.caseId} className="p-2 rounded-xl bg-[#FAF8F3] border border-stone-200 space-y-1 text-[11.5px]">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-black text-stone-900">{mc.title} [{mc.status}]</span>
+                              <span className="font-bold text-[#2F523E]">견적 {(cmp.rows[0]?.totalAmount || 0).toLocaleString()}원 {mc.actualAmount !== undefined ? `→ 실결제 ${mc.actualAmount.toLocaleString()}원` : ""}</span>
+                            </div>
+                            {mc.status !== "paid" && (
+                              <div className="flex flex-wrap items-center gap-1">
+                                <input
+                                  type="number"
+                                  inputMode="numeric"
+                                  placeholder="실결제액(원)"
+                                  value={m18ActualDraft.caseId === mc.caseId ? m18ActualDraft.actualAmount : ""}
+                                  onChange={(e) => setM18ActualDraft({ caseId: mc.caseId, actualAmount: e.target.value, diffReason: m18ActualDraft.diffReason })}
+                                  className="h-7 w-28 px-2 rounded-lg border border-stone-200 bg-white text-[11px] font-bold"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    const actualAmt = Number(m18ActualDraft.caseId === mc.caseId ? m18ActualDraft.actualAmount : cmp.rows[0]?.totalAmount);
+                                    const fin = finalizeVehicleMaintenanceFromQuote(mc, { actualAmount: actualAmt, paidDate: getKstTodayStr(), diffReason: m18ActualDraft.diffReason });
+                                    if (!fin.ok) { showToast(`⚠️ ${fin.error}`); return; }
+                                    const nextCases = (workflowState.carQuoteCases || []).map((x) => x.caseId === mc.caseId ? fin.updatedCase : x);
+                                    await saveWorkflowStatePatch({ carQuoteCases: nextCases });
+                                    if (db && carNotebook) {
+                                      const nextCar = { ...carNotebook, records: [fin.maintenanceRecord, ...(carNotebook.records || []).filter((r) => r.id !== fin.maintenanceRecord.id)], updatedAtMs: Date.now() };
+                                      await setDoc(getDocRef("family_meta_v4", "car_notebook_v1"), nextCar, { merge: true });
+                                    }
+                                    showToast(`✅ 실제 결제액 ${actualAmt.toLocaleString()}원만 차량 유지비 원장에 반영했습니다.`);
+                                  }}
+                                  className="px-2.5 py-1 rounded-lg bg-[#3F624D] text-white text-[10.5px] font-extrabold whitespace-nowrap"
+                                >
+                                  정비 완료·실결제 반영
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+            {/* M11: 유축 모유 배치(120→80/40mL 멱등) · 자정 넘김 일별/24시간 합산 · 중복 후보 점검 */}
+            <div className="bg-white rounded-2xl border border-[#C9D8CC] shadow-sm overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setWorkflowPanelOpen((p) => ({ ...p, m11: !p.m11 }))}
+                className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 bg-[#EEF3EE]/70 text-left"
+              >
+                <span className="text-[13px] font-black text-[#2F523E] whitespace-nowrap">
+                  🧴 유축 모유 잔량 배치 ({(workflowState.breastmilkBatches || []).filter((b) => b.remainingMl > 0).length}개 보관) · 24h 합산
+                </span>
+                <span className="text-[11px] font-bold text-[#35503C] whitespace-nowrap">{workflowPanelOpen.m11 ? "접기 ▾" : "펼치기 ▸"}</span>
+              </button>
+              {workflowPanelOpen.m11 && (() => {
+                const stats = computeBabyCrossMidnightStats(
+                  babyActivities.filter((a) => a.childId === activeChild.id),
+                  getKstTodayStr(),
+                  Date.now()
+                );
+                return (
+                  <div className="p-3 space-y-2.5 border-t border-stone-100">
+                    <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+                      <div className="p-2 rounded-xl bg-[#FAF8F3] border border-stone-200">
+                        <div className="font-bold text-stone-500">오늘(자정 분할) 합산</div>
+                        <div className="font-black text-stone-900">수면 {stats.dailySleepMin}분 · 수유 {stats.dailyFeedMl}mL</div>
+                      </div>
+                      <div className="p-2 rounded-xl bg-[#FAF8F3] border border-stone-200">
+                        <div className="font-bold text-stone-500">최근 24시간 합산</div>
+                        <div className="font-black text-[#2F523E]">수면 {stats.rolling24SleepMin}분 · 수유 {stats.rolling24FeedMl}mL</div>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <input
+                        type="number"
+                        inputMode="numeric"
+                        value={m11PumpDraft.ml}
+                        onChange={(e) => setM11PumpDraft((p) => ({ ...p, ml: e.target.value }))}
+                        placeholder="mL"
+                        className="h-8 w-20 px-2 rounded-lg border border-stone-200 text-[11.5px] font-bold"
+                      />
+                      <select
+                        value={m11PumpDraft.location}
+                        onChange={(e) => setM11PumpDraft((p) => ({ ...p, location: e.target.value }))}
+                        className="h-8 px-2 rounded-lg border border-stone-200 text-[11.5px] font-bold"
+                      >
+                        <option value="냉장실">냉장 보관</option>
+                        <option value="냉동실">냉동 보관</option>
+                        <option value="실온">실온</option>
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const pumpStub = { id: `pump-${Date.now()}`, childId: activeChild.id, amount: Number(m11PumpDraft.ml) || 120, startMs: Date.now() };
+                          const res = createBreastmilkBatchFromPump(pumpStub, workflowState.breastmilkBatches || [], { storageLocation: m11PumpDraft.location, container: m11PumpDraft.container });
+                          if (!res.ok) { showToast(`⚠️ ${res.error}`); return; }
+                          if (res.alreadyExists) { showToast("ℹ️ 이미 생성된 유축 배치입니다."); return; }
+                          saveWorkflowStatePatch({ breastmilkBatches: [res.batch, ...(workflowState.breastmilkBatches || [])] }, `🧴 유축 모유 배치(${res.batch.initialMl}mL)를 생성했습니다.`);
+                        }}
+                        className="h-8 px-2.5 rounded-lg bg-[#3F624D] text-white text-[11px] font-extrabold whitespace-nowrap"
+                      >
+                        + 보관 배치 생성
+                      </button>
+                    </div>
+                    <div className="space-y-1.5 max-h-56 overflow-y-auto">
+                      {(workflowState.breastmilkBatches || []).slice(0, 10).map((bm) => (
+                        <div key={bm.id} className="p-2 rounded-xl bg-[#FAF8F3] border border-stone-200 space-y-1">
+                          <div className="flex items-center justify-between gap-2 text-[11.5px]">
+                            <span className="font-black text-stone-900">
+                              {bm.storageLocation} · 잔량 {bm.remainingMl}/{bm.initialMl}mL (수유 {bm.fedMl || 0} · 폐기 {bm.discardedMl || 0})
+                            </span>
+                            <span className="text-[10px] font-bold text-stone-500">보관기준: {bm.storageGuidelineStatus}</span>
+                          </div>
+                          {bm.remainingMl > 0 && (
+                            <div className="flex flex-wrap items-center gap-1">
+                              <input
+                                type="number"
+                                inputMode="numeric"
+                                value={m11TransferMl}
+                                onChange={(e) => setM11TransferMl(e.target.value)}
+                                className="h-7 w-16 px-1.5 rounded-lg border border-stone-200 text-[11px] font-bold bg-white"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const mlNum = Number(m11TransferMl) || 0;
+                                  const stableOp = createStableOperationId("bm-tr", [bm.id, mlNum, bm.remainingMl]);
+                                  const res = applyBreastmilkBatchOperation(bm, { type: "transfer_to_bottle", ml: mlNum, opId: stableOp });
+                                  if (!res.ok) { showToast(`⚠️ ${res.error}`); return; }
+                                  const nextList = (workflowState.breastmilkBatches || []).map((x) => x.id === bm.id ? res.batch : x);
+                                  saveWorkflowStatePatch({ breastmilkBatches: nextList }, `🍼 별도 용기로 ${mlNum}mL 덜어냈습니다 (남은 배치 ${res.batch.remainingMl}mL).`);
+                                }}
+                                className="px-2 py-1 rounded-lg bg-[#3F624D] text-white text-[10.5px] font-extrabold whitespace-nowrap"
+                              >
+                                용기로 덜기(mL)
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const res = applyBreastmilkBatchOperation(bm, { type: "discard_batch", ml: bm.remainingMl });
+                                  if (!res.ok) return;
+                                  const nextList = (workflowState.breastmilkBatches || []).map((x) => x.id === bm.id ? res.batch : x);
+                                  saveWorkflowStatePatch({ breastmilkBatches: nextList }, "🗑️ 남은 배치를 폐기 처리했습니다.");
+                                }}
+                                className="px-2 py-1 rounded-lg bg-stone-100 text-stone-600 text-[10.5px] font-bold whitespace-nowrap"
+                              >
+                                잔량 폐기
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
+            </div>
+
+            {/* M12: 진료 준비 자료 생성 · 사실 기반 일기 초안 */}
+            <div className="bg-white rounded-2xl border border-[#C9D8CC] shadow-sm overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setWorkflowPanelOpen((p) => ({ ...p, m12: !p.m12 }))}
+                className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 bg-[#EEF3EE]/70 text-left"
+              >
+                <span className="text-[13px] font-black text-[#2F523E] whitespace-nowrap">
+                  🩺 진료 준비 자료 · 기록 기반 일기 초안 ({activeChild.name})
+                </span>
+                <span className="text-[11px] font-bold text-[#35503C] whitespace-nowrap">{workflowPanelOpen.m12 ? "접기 ▾" : "펼치기 ▸"}</span>
+              </button>
+              {workflowPanelOpen.m12 && (
+                <div className="p-3 space-y-2 border-t border-stone-100">
+                  <div className="flex flex-wrap gap-1.5">
+                    <input
+                      type="text"
+                      value={m12QuestionInput}
+                      onChange={(e) => setM12QuestionInput(e.target.value)}
+                      placeholder="소아과 질문 메모 (예: 밤수 간격 괜찮은지)"
+                      className="h-8 px-2.5 rounded-lg border border-stone-200 text-[11.5px] font-semibold flex-1 min-w-[140px]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const pkt = buildClinicVisitPrepPacket({
+                          child: activeChild,
+                          startDate: getOffsetDateStr(getKstTodayStr(), -7),
+                          endDate: getKstTodayStr(),
+                          activities: babyActivities,
+                          medicalNotes: babyMedicalNotes,
+                          growthLogs: babyGrowthLogs,
+                          questions: m12QuestionInput ? [m12QuestionInput] : []
+                        });
+                        setM12Packet(pkt);
+                        showToast(`🩺 최근 7일 실제 기록 ${pkt.items.length}건으로 진료 자료를 구성했습니다.`);
+                      }}
+                      className="h-8 px-2.5 rounded-lg bg-[#3F624D] text-white text-[11px] font-extrabold whitespace-nowrap"
+                    >
+                      진료 자료 모으기
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const draft = buildDiaryDraftFromRecords({
+                          child: activeChild,
+                          dateStr: getKstTodayStr(),
+                          activities: babyActivities,
+                          meals,
+                          growthLogs: babyGrowthLogs
+                        });
+                        setDiaryForm((prev) => ({ ...prev, title: prev.title || draft.title, content: prev.content ? `${prev.content}\n\n${draft.bodyDraft}` : draft.bodyDraft }));
+                        showToast("📖 오늘 실제 기록 근거로 일기 초안을 채웠습니다 (검토 후 저장하세요).");
+                      }}
+                      className="h-8 px-2.5 rounded-lg bg-white border border-stone-300 text-stone-800 text-[11px] font-extrabold whitespace-nowrap"
+                    >
+                      📖 일기 초안 채우기
+                    </button>
+                  </div>
+                  {m12Packet && (
+                    <div className="p-2.5 rounded-xl bg-[#FAF8F3] border border-stone-200 space-y-1.5 text-[11px]">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-black text-stone-900">{m12Packet.childName} 진료 준비 ({m12Packet.period.startDate}~{m12Packet.period.endDate})</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const txt = [
+                              `[진료 준비 자료] ${m12Packet.childName} (${m12Packet.period.startDate}~${m12Packet.period.endDate})`,
+                              ...m12Packet.items.map((x) => `- ${x.date} (${x.recordedBy}/${x.factType}) ${x.text}`),
+                              ...(m12Packet.questions.length > 0 ? ["[보호자 질문]", ...m12Packet.questions.map((q) => `- ${q}`)] : [])
+                            ].join("\n");
+                            copyTextSafe(txt, "🩺 진료 준비 자료를 복사했습니다.");
+                          }}
+                          className="px-2 py-0.5 rounded bg-[#3F624D] text-white font-bold whitespace-nowrap"
+                        >
+                          📋 복사
+                        </button>
+                      </div>
+                      <div className="text-[10px] text-stone-500">{m12Packet.disclaimer}</div>
+                      <div className="max-h-36 overflow-y-auto space-y-1">
+                        {m12Packet.items.slice(0, 10).map((it) => (
+                          <div key={it.id} className="text-stone-700">• [{it.date} · {it.recordedBy}] {it.text}</div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+            {/* M16: 나들이 조건 비교 · 다회차 방문 기록 & 회고 (과거 방문 덮어쓰기 방지) */}
+            <div className="bg-white rounded-2xl border border-[#C9D8CC] shadow-sm overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setWorkflowPanelOpen((p) => ({ ...p, m16: !p.m16 }))}
+                className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 bg-[#EEF3EE]/70 text-left"
+              >
+                <span className="text-[13px] font-black text-[#2F523E] whitespace-nowrap">
+                  🚗 나들이 조건 비교 · 방문 회차 & 회고
+                </span>
+                <span className="text-[11px] font-bold text-[#35503C] whitespace-nowrap">{workflowPanelOpen.m16 ? "접기 ▾" : "펼치기 ▸"}</span>
+              </button>
+              {workflowPanelOpen.m16 && (() => {
+                const compared = compareOutingCandidates(bucketList, m16CompareCriteria);
+                return (
+                  <div className="p-3 space-y-2.5 border-t border-stone-100">
+                    <div className="flex flex-wrap gap-1.5 text-[11px] font-bold">
+                      <label className="flex items-center gap-1 px-2 py-1 rounded-lg bg-stone-50 border border-stone-200">
+                        <input type="checkbox" checked={m16CompareCriteria.indoorOnly} onChange={(e) => setM16CompareCriteria((p) => ({ ...p, indoorOnly: e.target.checked }))} />
+                        실내 우선
+                      </label>
+                      <label className="flex items-center gap-1 px-2 py-1 rounded-lg bg-stone-50 border border-stone-200">
+                        <input type="checkbox" checked={m16CompareCriteria.strollerRequired} onChange={(e) => setM16CompareCriteria((p) => ({ ...p, strollerRequired: e.target.checked }))} />
+                        유모차 접근
+                      </label>
+                      <label className="flex items-center gap-1 px-2 py-1 rounded-lg bg-stone-50 border border-stone-200">
+                        <input type="checkbox" checked={m16CompareCriteria.nursingRoomRequired} onChange={(e) => setM16CompareCriteria((p) => ({ ...p, nursingRoomRequired: e.target.checked }))} />
+                        수유실 필요
+                      </label>
+                    </div>
+                    <div className="space-y-1.5 max-h-56 overflow-y-auto">
+                      {compared.slice(0, 8).map((row) => (
+                        <div key={row.place.id} className="p-2 rounded-xl bg-[#FAF8F3] border border-stone-200 space-y-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[12px] font-black text-stone-900 truncate">{row.place.title}</span>
+                            <span className="text-[10.5px] font-extrabold text-[#2F523E] whitespace-nowrap">방문 {row.visitCount}회 · 적합도 {row.fitScore}</span>
+                          </div>
+                          {row.verifyChecklist.length > 0 && (
+                            <div className="text-[10px] font-semibold text-amber-700">확인할 일: {row.verifyChecklist.join(" · ")}</div>
+                          )}
+                          <div className="flex flex-wrap gap-1">
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                if (!canEditTab("bucket")) return;
+                                const updated = createOutingVisitSession(row.place, {
+                                  date: m16VisitDraft.date || getKstTodayStr(),
+                                  wouldRevisit: m16VisitDraft.wouldRevisit,
+                                  reviewMemo: m16VisitDraft.reviewMemo || "방문 회차 기록"
+                                });
+                                if (db) await setDoc(getDocRef("family_bucket_v1", row.place.id), updated, { merge: true });
+                                showToast(`🌟 '${row.place.title}' ${updated.visits.length}차 방문 회차를 기록했습니다 (과거 회차 보존).`);
+                              }}
+                              className="px-2 py-1 rounded-lg bg-[#3F624D] text-white text-[10.5px] font-extrabold whitespace-nowrap"
+                            >
+                              + 새 방문 회차 기록
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleOpenOrCreateBucketNote(row.place)}
+                              className="px-2 py-1 rounded-lg bg-white border border-stone-300 text-stone-700 text-[10.5px] font-bold whitespace-nowrap"
+                            >
+                              🗂️ 준비노트 연결
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
+            </div>
+          {/* M08: 식비 분석 — 실제 결제 · 소비원가 · 폐기 · 참고 절감액 분리 */}
+          {(() => {
+            const foodCost = computeFoodCostAnalysis({
+              expenses,
+              fridge,
+              wasteLogs: wasteEvents,
+              meals,
+              cookedLogs,
+              yearMonth: currentMonth,
+              monthlyBudget
+            });
+            return (
+              <div className="bg-white rounded-2xl border border-[#C9D8CC] shadow-sm overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setWorkflowPanelOpen((p) => ({ ...p, m08: !p.m08 }))}
+                  className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 bg-[#EEF3EE]/70 text-left"
+                >
+                  <span className="text-[13px] font-black text-[#2F523E] whitespace-nowrap">
+                    📊 식비 정밀 분석 (결제·소비원가·폐기·예산 분리)
+                  </span>
+                  <span className="text-[11px] font-bold text-[#35503C] whitespace-nowrap">{workflowPanelOpen.m08 ? "접기 ▾" : "펼치기 ▸"}</span>
+                </button>
+                {workflowPanelOpen.m08 && (
+                  <div className="p-3 space-y-2 border-t border-stone-100">
+                    <div className="grid grid-cols-2 gap-2">
+                      <div className="p-2.5 rounded-xl bg-[#FAF8F3] border border-stone-200">
+                        <div className="text-[10.5px] font-bold text-stone-500">실제 결제 합계 (1회 집계)</div>
+                        <div className="text-[14px] font-black text-stone-900">{foodCost.actualPaymentTotal.toLocaleString()}원</div>
+                        {foodCost.refundAdjustmentTotal !== 0 && (
+                          <div className="text-[10px] font-bold text-sky-700">환불 보정 {foodCost.refundAdjustmentTotal.toLocaleString()}원 포함</div>
+                        )}
+                      </div>
+                      <div className="p-2.5 rounded-xl bg-[#FAF8F3] border border-stone-200">
+                        <div className="text-[10.5px] font-bold text-stone-500">추정 소비원가 (별도 집계)</div>
+                        <div className="text-[14px] font-black text-[#2F523E]">
+                          {foodCost.confirmedConsumedCost === null ? "미확인" : `${foodCost.confirmedConsumedCost.toLocaleString()}원`}
+                        </div>
+                        {foodCost.unconfirmedConsumedCount > 0 && (
+                          <div className="text-[10px] font-bold text-amber-700">단가/단위 미확인 {foodCost.unconfirmedConsumedCount}건 (0원 처리 안 함)</div>
+                        )}
+                      </div>
+                      <div className="p-2.5 rounded-xl bg-rose-50/60 border border-rose-200/70">
+                        <div className="text-[10.5px] font-bold text-rose-700">폐기 추정액 (별도)</div>
+                        <div className="text-[13.5px] font-black text-rose-800">{foodCost.wasteEstimateTotal.toLocaleString()}원</div>
+                      </div>
+                      <div className="p-2.5 rounded-xl bg-emerald-50/60 border border-emerald-200/70">
+                        <div className="text-[10.5px] font-bold text-emerald-800">참고 절감액 (결제 차감 안 함)</div>
+                        <div className="text-[13.5px] font-black text-emerald-900">{foodCost.referenceSavingsTotal.toLocaleString()}원</div>
+                      </div>
+                    </div>
+                    <div className="text-[10.5px] font-semibold text-stone-500 flex flex-wrap items-center justify-between gap-1">
+                      <span>기준월 {foodCost.yearMonth} · 중복 출처 차단 {foodCost.duplicateBlockedCount}건 · 미연결 기존내역 {foodCost.unmatchedLegacyCount}건</span>
+                      {foodCost.budgetUsagePct !== null && (
+                        <span className="font-extrabold text-[#35503C]">예산 대비 {foodCost.budgetUsagePct}%</span>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
           <div
             className="flex items-center justify-between gap-2 bg-white px-3 py-2 rounded-2xl border border-stone-200 shadow-sm"
             onTouchStart={(e) => {
@@ -30847,6 +31706,290 @@ time: "", location: "",
       ========================================== */}
       {activeTab === "schedule" && (!canViewTab("schedule") && !canViewTab("routines") ? renderLockedTabScreen("🗓️ 일정·루틴") : (
         <div className="px-3 pt-2.5 pb-4 space-y-2.5">
+          {/* M09: 일정 준비 작업 · 일정 날짜 이동 영향 미리보기 */}
+          {scheduleSubTab !== "routines" && canViewTab("schedule") && (
+            <div className="bg-white rounded-2xl border border-[#C9D8CC] shadow-sm overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setWorkflowPanelOpen((p) => ({ ...p, m09: !p.m09 }))}
+                className="w-full px-3 py-2 flex items-center justify-between gap-2 bg-[#EEF3EE]/70 text-left"
+              >
+                <span className="text-[12.5px] font-black text-[#2F523E] whitespace-nowrap">
+                  🎒 일정 준비 목록 · 날짜 이동 영향 ({(workflowState.schedulePrepItems || []).length}건)
+                </span>
+                <span className="text-[11px] font-bold text-[#35503C] whitespace-nowrap">{workflowPanelOpen.m09 ? "접기 ▾" : "펼치기 ▸"}</span>
+              </button>
+              {workflowPanelOpen.m09 && (
+                <div className="p-3 space-y-2 border-t border-stone-100">
+                  <div className="flex flex-wrap gap-1.5">
+                    <select
+                      value={m09PrepDraft.scheduleId}
+                      onChange={(e) => setM09PrepDraft((p) => ({ ...p, scheduleId: e.target.value }))}
+                      className="h-8 px-2 rounded-lg border border-stone-200 text-[11.5px] font-bold flex-1 min-w-[120px] truncate"
+                    >
+                      <option value="">연결할 일정 선택...</option>
+                      {schedules.filter((s) => !s.done).slice(0, 20).map((s) => (
+                        <option key={s.id} value={s.id}>{s.date} {s.title}</option>
+                      ))}
+                    </select>
+                    <input
+                      type="text"
+                      value={m09PrepDraft.title}
+                      onChange={(e) => setM09PrepDraft((p) => ({ ...p, title: e.target.value }))}
+                      placeholder="준비물/할 일 (예: 아기수첩)"
+                      className="h-8 px-2.5 rounded-lg border border-stone-200 text-[11.5px] font-semibold flex-1 min-w-[110px]"
+                    />
+                    <input
+                      type="number"
+                      inputMode="numeric"
+                      value={m09PrepDraft.travelMin}
+                      onChange={(e) => setM09PrepDraft((p) => ({ ...p, travelMin: e.target.value }))}
+                      placeholder="이동(분)"
+                      className="h-8 w-20 px-2 rounded-lg border border-stone-200 text-[11.5px] font-bold"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const sch = schedules.find((s) => s.id === m09PrepDraft.scheduleId);
+                        if (!sch || !m09PrepDraft.title.trim()) { showToast("일정과 준비물 내용을 입력해 주세요."); return; }
+                        const item = createPrepItem({
+                          title: m09PrepDraft.title,
+                          offsetMinutesBefore: Number(m09PrepDraft.offsetMin) || 60,
+                          dueDate: sch.date,
+                          assignee: m09PrepDraft.assignee || "공통",
+                          sourceScheduleId: sch.id,
+                          sourceVersion: sch.version || 1
+                        });
+                        saveWorkflowStatePatch({ schedulePrepItems: [item, ...(workflowState.schedulePrepItems || [])] }, "🎒 일정 준비 항목을 추가했습니다.");
+                        setM09PrepDraft((p) => ({ ...p, title: "" }));
+                      }}
+                      className="h-8 px-2.5 rounded-lg bg-[#3F624D] text-white text-[11px] font-extrabold whitespace-nowrap"
+                    >
+                      + 준비 추가
+                    </button>
+                  </div>
+                  {m09PrepDraft.scheduleId && (() => {
+                    const sch = schedules.find((s) => s.id === m09PrepDraft.scheduleId);
+                    const linkedPreps = (workflowState.schedulePrepItems || []).filter((p) => p.sourceLink?.sourceId === m09PrepDraft.scheduleId);
+                    return (
+                      <div className="space-y-1.5">
+                        <div className="flex flex-wrap items-center justify-between gap-1">
+                          <span className="text-[11px] font-bold text-stone-600">연결 준비 항목 {linkedPreps.length}건</span>
+                          {sch && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const nextDate = shiftKstDateStr(sch.date, 1);
+                                const impact = computeSchedulePrepImpact({
+                                  schedule: sch,
+                                  newDate: nextDate,
+                                  prepItems: workflowState.schedulePrepItems || [],
+                                  allSchedules: schedules,
+                                  travelMinutes: m09PrepDraft.travelMin ? Number(m09PrepDraft.travelMin) : null
+                                });
+                                setM09ShiftPreview({ schedule: sch, nextDate, impact });
+                              }}
+                              className="px-2 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-[10.5px] font-extrabold whitespace-nowrap"
+                            >
+                              📅 +1일 이동 영향 미리보기
+                            </button>
+                          )}
+                        </div>
+                        {linkedPreps.map((p) => (
+                          <div key={p.id} className="flex items-center justify-between gap-2 p-2 rounded-xl bg-[#FAF8F3] border border-stone-200 text-[11.5px]">
+                            <div className="min-w-0">
+                              <span className={p.done ? "line-through text-stone-400 font-bold" : "font-bold text-stone-800"}>{p.title}</span>
+                              <span className="ml-1.5 text-[10px] text-stone-500">마감 {p.dueDate} · {p.manuallyAdjusted ? "수동 조정됨" : "자동 연결"}</span>
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const nextList = (workflowState.schedulePrepItems || []).map((x) => x.id === p.id ? { ...x, done: !x.done } : x);
+                                  saveWorkflowStatePatch({ schedulePrepItems: nextList });
+                                }}
+                                className="px-2 py-0.5 rounded bg-white border border-stone-300 text-[10px] font-bold"
+                              >
+                                {p.done ? "완료됨" : "체크"}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const nextList = (workflowState.schedulePrepItems || []).map((x) => x.id === p.id ? { ...x, manuallyAdjusted: !x.manuallyAdjusted } : x);
+                                  saveWorkflowStatePatch({ schedulePrepItems: nextList });
+                                }}
+                                className="px-2 py-0.5 rounded bg-stone-100 text-[10px] font-bold text-stone-600"
+                              >
+                                {p.manuallyAdjusted ? "자동복귀" : "수동고정"}
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                        {m09ShiftPreview && (
+                          <div className="p-2.5 rounded-xl bg-amber-50/80 border border-amber-200 space-y-1.5 text-[11px]">
+                            <div className="font-black text-amber-900">
+                              미리보기: '{m09ShiftPreview.schedule.title}' → {m09ShiftPreview.nextDate} (+1일)
+                            </div>
+                            <div>자동 이동 대상: {m09ShiftPreview.impact.autoMoveList.length}건 · 수동 조정 별도 검토: {m09ShiftPreview.impact.manualReviewList.length}건 · 담당자 겹침: {m09ShiftPreview.impact.overlaps.length}건</div>
+                            <div className="flex gap-1.5">
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const autoIds = new Set(m09ShiftPreview.impact.autoMoveList.map((x) => x.id));
+                                  const nextPreps = (workflowState.schedulePrepItems || []).map((x) =>
+                                    autoIds.has(x.id) ? { ...x, dueDate: shiftKstDateStr(x.dueDate || m09ShiftPreview.schedule.date, 1) } : x
+                                  );
+                                  await saveWorkflowStatePatch({ schedulePrepItems: nextPreps }, `🎒 자동 연결 준비 항목 ${autoIds.size}건을 ${m09ShiftPreview.nextDate}로 이동했습니다.`);
+                                  setM09ShiftPreview(null);
+                                }}
+                                className="px-2.5 py-1 rounded-lg bg-[#3F624D] text-white font-extrabold"
+                              >
+                                선택 준비물 이동 적용
+                              </button>
+                              <button type="button" onClick={() => setM09ShiftPreview(null)} className="px-2 py-1 rounded-lg bg-white border border-stone-300 font-bold">닫기</button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* M10: 이번 회차만 루틴 예외 조정 (담당자 · 시각 · 건너뜀 · 메모 — 원본 규칙·내일·과거 보존) */}
+          {scheduleSubTab === "routines" && canViewTab("routines") && (
+            <div className="bg-white rounded-2xl border border-[#C9D8CC] shadow-sm overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setWorkflowPanelOpen((p) => ({ ...p, m10: !p.m10 }))}
+                className="w-full px-3 py-2 flex items-center justify-between gap-2 bg-[#EEF3EE]/70 text-left"
+              >
+                <span className="text-[12.5px] font-black text-[#2F523E] whitespace-nowrap">
+                  🔄 이번 회차만 예외 조정 (활성 예외 {Object.keys(workflowState.routineExceptions || {}).length}건)
+                </span>
+                <span className="text-[11px] font-bold text-[#35503C] whitespace-nowrap">{workflowPanelOpen.m10 ? "접기 ▾" : "펼치기 ▸"}</span>
+              </button>
+              {workflowPanelOpen.m10 && (
+                <div className="p-3 space-y-2 border-t border-stone-100">
+                  <div className="text-[10.5px] font-semibold text-stone-500">
+                    선택한 날짜·회차에만 적용되며 기존 반복 규칙, 내일 일정, 과거 완료 이력은 변경되지 않습니다.
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                    <select
+                      value={m10ExceptionDraft.routineId}
+                      onChange={(e) => setM10ExceptionDraft((p) => ({ ...p, routineId: e.target.value }))}
+                      className="h-8 px-2 rounded-lg border border-stone-200 text-[11.5px] font-bold col-span-2"
+                    >
+                      <option value="">루틴 선택...</option>
+                      {familyRoutines.map((r) => (
+                        <option key={r.id} value={r.id}>{r.title} ({r.assignee || "공통"})</option>
+                      ))}
+                    </select>
+                    <input
+                      type="date"
+                      value={m10ExceptionDraft.dateStr}
+                      onChange={(e) => setM10ExceptionDraft((p) => ({ ...p, dateStr: e.target.value }))}
+                      className="h-8 px-2 rounded-lg border border-stone-200 text-[11.5px] font-bold"
+                    />
+                    <select
+                      value={m10ExceptionDraft.occurrence}
+                      onChange={(e) => setM10ExceptionDraft((p) => ({ ...p, occurrence: Number(e.target.value) || 1 }))}
+                      className="h-8 px-2 rounded-lg border border-stone-200 text-[11.5px] font-bold"
+                    >
+                      {[1, 2, 3, 4].map((o) => <option key={o} value={o}>{o}회차</option>)}
+                    </select>
+                    <input
+                      type="text"
+                      value={m10ExceptionDraft.assignee}
+                      onChange={(e) => setM10ExceptionDraft((p) => ({ ...p, assignee: e.target.value }))}
+                      placeholder="담당자 (예: 수혁)"
+                      className="h-8 px-2 rounded-lg border border-stone-200 text-[11.5px] font-semibold"
+                    />
+                    <input
+                      type="time"
+                      value={m10ExceptionDraft.scheduledTime}
+                      onChange={(e) => setM10ExceptionDraft((p) => ({ ...p, scheduledTime: e.target.value }))}
+                      className="h-8 px-2 rounded-lg border border-stone-200 text-[11.5px] font-bold"
+                    />
+                    <input
+                      type="text"
+                      value={m10ExceptionDraft.memo}
+                      onChange={(e) => setM10ExceptionDraft((p) => ({ ...p, memo: e.target.value }))}
+                      placeholder="예외 메모"
+                      className="h-8 px-2 rounded-lg border border-stone-200 text-[11.5px] font-semibold col-span-2"
+                    />
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!m10ExceptionDraft.routineId) { showToast("예외를 적용할 루틴을 선택해 주세요."); return; }
+                        const exKey = makeRoutineExceptionKey(m10ExceptionDraft.routineId, m10ExceptionDraft.dateStr, m10ExceptionDraft.occurrence);
+                        const nextMap = {
+                          ...(workflowState.routineExceptions || {}),
+                          [exKey]: {
+                            routineId: m10ExceptionDraft.routineId,
+                            dateStr: m10ExceptionDraft.dateStr,
+                            occurrence: m10ExceptionDraft.occurrence,
+                            assignee: m10ExceptionDraft.assignee.trim(),
+                            scheduledTime: m10ExceptionDraft.scheduledTime,
+                            skipped: Boolean(m10ExceptionDraft.skipped),
+                            memo: m10ExceptionDraft.memo.trim(),
+                            updatedAtMs: Date.now()
+                          }
+                        };
+                        saveWorkflowStatePatch({ routineExceptions: nextMap }, "🔄 이번 회차만 예외를 저장했습니다 (원본 규칙 보존).");
+                      }}
+                      className="px-3 py-1.5 rounded-xl bg-[#3F624D] text-white text-[11px] font-extrabold whitespace-nowrap"
+                    >
+                      이번 회차만 저장
+                    </button>
+                    {m10ExceptionDraft.routineId && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const exKey = makeRoutineExceptionKey(m10ExceptionDraft.routineId, m10ExceptionDraft.dateStr, m10ExceptionDraft.occurrence);
+                          const nextMap = { ...(workflowState.routineExceptions || {}) };
+                          delete nextMap[exKey];
+                          saveWorkflowStatePatch({ routineExceptions: nextMap }, "↩️ 해당 회차 예외를 해제하고 원래 규칙으로 복원했습니다.");
+                        }}
+                        className="px-2.5 py-1.5 rounded-xl bg-stone-100 text-stone-700 text-[11px] font-bold whitespace-nowrap"
+                      >
+                        예외 해제
+                      </button>
+                    )}
+                  </div>
+                  {Object.entries(workflowState.routineExceptions || {}).length > 0 && (
+                    <div className="space-y-1 max-h-36 overflow-y-auto pt-1">
+                      {Object.entries(workflowState.routineExceptions || {}).map(([k, ex]) => {
+                        const rt = familyRoutines.find((r) => r.id === ex.routineId);
+                        return (
+                          <div key={k} className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-[#FAF8F3] border border-stone-200 text-[11px]">
+                            <span className="truncate font-bold text-stone-800">
+                              {ex.dateStr} {ex.occurrence}회차 · {rt?.title || ex.routineId} → {ex.assignee || "기존"} {ex.scheduledTime || ""} {ex.memo ? `(${ex.memo})` : ""}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const nextMap = { ...(workflowState.routineExceptions || {}) };
+                                delete nextMap[k];
+                                saveWorkflowStatePatch({ routineExceptions: nextMap }, "예외가 해제되었습니다.");
+                              }}
+                              className="text-rose-600 font-extrabold whitespace-nowrap shrink-0"
+                            >
+                              해제
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
 
 
           <div className="grid grid-cols-4 gap-1 bg-stone-100 p-1 rounded-2xl">
@@ -35104,6 +36247,129 @@ time: "", location: "",
       ========================================== */}
       {activeTab === "shopping" && (!canViewTab("shopping") ? renderLockedTabScreen("🛒 장보기") : (
         <div className="p-4 space-y-4">
+          {/* M05: 부분 구매 · 배송 대기 · 회차별 관리 · 멱등 입고 */}
+          <div className="bg-white rounded-2xl border border-[#C9D8CC] shadow-sm overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setWorkflowPanelOpen((p) => ({ ...p, m05: !p.m05 }))}
+              className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 bg-[#EEF3EE]/70 text-left"
+            >
+              <span className="text-[13px] font-black text-[#2F523E] whitespace-nowrap">
+                📦 부분 구매 · 배송 대기 · 입고 관리 ({shoppingList.filter((s) => normalizeShoppingPurchaseItem(s).pendingDeliveryQty > 0).length}건 배송대기)
+              </span>
+              <span className="text-[11px] font-bold text-[#35503C] whitespace-nowrap">{workflowPanelOpen.m05 ? "접기 ▾" : "펼치기 ▸"}</span>
+            </button>
+            {workflowPanelOpen.m05 && (
+              <div className="p-3 space-y-2.5 border-t border-stone-100">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <input
+                    type="date"
+                    value={newTripDraft.date}
+                    onChange={(e) => setNewTripDraft((p) => ({ ...p, date: e.target.value }))}
+                    className="h-8 px-2 rounded-lg border border-stone-200 text-[11.5px] font-bold"
+                  />
+                  <input
+                    type="text"
+                    placeholder="구매처 (예: 마켓컬리·이마트)"
+                    value={newTripDraft.vendor}
+                    onChange={(e) => setNewTripDraft((p) => ({ ...p, vendor: e.target.value }))}
+                    className="h-8 px-2.5 rounded-lg border border-stone-200 text-[11.5px] font-semibold flex-1 min-w-[110px]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const vendor = newTripDraft.vendor.trim() || "일반 장보기";
+                      const trip = { id: `trip-${Date.now()}`, date: newTripDraft.date || getKstTodayStr(), vendor, buyer: actorName || "가족" };
+                      saveWorkflowStatePatch({ shoppingTrips: [trip, ...(workflowState.shoppingTrips || [])].slice(0, 30) }, `🛒 '${vendor}' 구매 회차를 추가했습니다.`);
+                      setActiveShoppingTripId(trip.id);
+                      setNewTripDraft({ date: getKstTodayStr(), vendor: "", buyer: "" });
+                    }}
+                    className="h-8 px-2.5 rounded-lg bg-[#3F624D] text-white text-[11px] font-extrabold whitespace-nowrap"
+                  >
+                    + 회차 묶기
+                  </button>
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setActiveShoppingTripId("")}
+                    className={`px-2 py-1 rounded-full text-[11px] font-bold border whitespace-nowrap ${!activeShoppingTripId ? "bg-[#3F624D] text-white border-[#3F624D]" : "bg-stone-50 text-stone-600 border-stone-200"}`}
+                  >
+                    전체/회차 미지정
+                  </button>
+                  {(workflowState.shoppingTrips || []).slice(0, 8).map((tr) => (
+                    <button
+                      type="button"
+                      key={tr.id}
+                      onClick={() => setActiveShoppingTripId(tr.id)}
+                      className={`px-2 py-1 rounded-full text-[11px] font-bold border whitespace-nowrap ${activeShoppingTripId === tr.id ? "bg-[#3F624D] text-white border-[#3F624D]" : "bg-stone-50 text-stone-600 border-stone-200"}`}
+                    >
+                      {tr.date.slice(5)} {tr.vendor}
+                    </button>
+                  ))}
+                </div>
+                <div className="space-y-1.5 max-h-64 overflow-y-auto">
+                  {shoppingList.map(normalizeShoppingPurchaseItem).filter((it) => !activeShoppingTripId || it.tripId === activeShoppingTripId).slice(0, 20).map((it) => (
+                    <div key={it.id} className="p-2 rounded-xl border border-stone-200 bg-[#FAF8F3] space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[12.5px] font-black text-stone-800 truncate">{it.name}</span>
+                        <span className="text-[10.5px] font-bold text-stone-600 whitespace-nowrap">
+                          필요 {it.neededQty} · 구매 {it.purchasedQty} · 미구매 {it.unpurchasedQty} · 배송대기 {it.pendingDeliveryQty} · 입고 {it.stockedInQty}{it.unit}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap gap-1">
+                        {it.unpurchasedQty > 0 && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => handleM05ShoppingAction(it, { type: "buy_partial", qty: Math.min(1, it.unpurchasedQty), isDelivery: false, paymentDate: getKstTodayStr(), vendor: newTripDraft.vendor || it.vendor })}
+                              className="px-2 py-1 rounded-lg bg-white border border-stone-300 text-[10.5px] font-extrabold text-stone-700 whitespace-nowrap"
+                            >
+                              부분구매(+1)
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleM05ShoppingAction(it, { type: "buy_partial", qty: it.unpurchasedQty, isDelivery: true, paymentDate: getKstTodayStr(), vendor: newTripDraft.vendor || "온라인배송" })}
+                              className="px-2 py-1 rounded-lg bg-sky-50 border border-sky-200 text-[10.5px] font-extrabold text-sky-800 whitespace-nowrap"
+                            >
+                              🚚 배송주문({it.unpurchasedQty})
+                            </button>
+                          </>
+                        )}
+                        {it.pendingDeliveryQty > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => handleM05ShoppingAction(it, { type: "receive_delivery", qty: it.pendingDeliveryQty, receivedDate: getKstTodayStr() })}
+                            className="px-2 py-1 rounded-lg bg-[#3F624D] text-white text-[10.5px] font-extrabold whitespace-nowrap"
+                          >
+                            📦 수령·냉장고 입고({it.pendingDeliveryQty})
+                          </button>
+                        )}
+                        {it.purchasedQty - it.pendingDeliveryQty - it.stockedInQty > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => handleM05ShoppingAction(it, { type: "stock_in_purchased", qty: it.purchasedQty - it.pendingDeliveryQty - it.stockedInQty, receivedDate: getKstTodayStr() })}
+                            className="px-2 py-1 rounded-lg bg-[#EEF3EE] border border-[#C9D8CC] text-[#2F523E] text-[10.5px] font-extrabold whitespace-nowrap"
+                          >
+                            ❄️ 구매분 입고
+                          </button>
+                        )}
+                        {it.purchaseStatus !== "abandoned" && it.unpurchasedQty > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => handleM05ShoppingAction(it, { type: "abandon", reason: "미구매 포기" })}
+                            className="px-2 py-1 rounded-lg bg-stone-100 text-stone-500 text-[10.5px] font-bold whitespace-nowrap"
+                          >
+                            포기
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
           <div className="bg-white rounded-2xl border border-stone-200 shadow-sm overflow-hidden">
             <button
               type="button"
@@ -35669,6 +36935,113 @@ time: "", location: "",
       ========================================== */}
       {activeTab === "notices" && (!canViewTab("notices") ? renderLockedTabScreen("📌 가족공지") : (
         <div className="p-4 space-y-4">
+          {/* M14: 가족공지 — 유형별 확인(본인만) · 업무 완료 분리 · 간단 투표 */}
+          <div className="bg-white rounded-2xl border border-[#C9D8CC] shadow-sm overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setWorkflowPanelOpen((p) => ({ ...p, m14: !p.m14 }))}
+              className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 bg-[#EEF3EE]/70 text-left"
+            >
+              <span className="text-[13px] font-black text-[#2F523E] whitespace-nowrap">
+                ✅ 공지 수신자별 확인 · 투표 관리 ({notices.filter((n) => !n.done).length}건 진행 중)
+              </span>
+              <span className="text-[11px] font-bold text-[#35503C] whitespace-nowrap">{workflowPanelOpen.m14 ? "접기 ▾" : "펼치기 ▸"}</span>
+            </button>
+            {workflowPanelOpen.m14 && (
+              <div className="p-3 space-y-2 border-t border-stone-100 max-h-80 overflow-y-auto">
+                {notices.filter((n) => !n.done).slice(0, 12).map((nt) => {
+                  const myUid = user && !user.isAnonymous ? user.uid : "";
+                  const curVer = Math.max(1, Number(nt.noticeVersion || nt.version) || 1);
+                  const ackList = nt.acks && typeof nt.acks === "object" ? Object.values(nt.acks) : [];
+                  const iConfirmed = Boolean(myUid && nt.acks?.[myUid]?.confirmedVersion === curVer);
+                  const poll = nt.poll || null;
+                  const votes = poll?.votesByUid ? Object.values(poll.votesByUid) : [];
+                  return (
+                    <div key={nt.id} className="p-2.5 rounded-xl bg-[#FAF8F3] border border-stone-200 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[12.5px] font-black text-stone-900 truncate">
+                          [{nt.workflowType || "확인 요청"} v{curVer}] {nt.title}
+                        </span>
+                        <span className="text-[10.5px] font-bold text-[#2F523E] whitespace-nowrap">
+                          확인 {ackList.filter((a) => a.confirmedVersion === curVer).length}명
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            if (!myUid) { showToast("로그인 후 본인 확인을 기록할 수 있습니다."); return; }
+                            const res = recordNoticeAck(nt, myUid, actorName || "가족", "confirmed");
+                            if (res.ok && db) {
+                              await setDoc(getDocRef("family_notices_v4", nt.id), res.notice, { merge: true });
+                              showToast("✅ 내 확인 상태를 기록했습니다 (타인 상태는 유지).");
+                            }
+                          }}
+                          className={`px-2.5 py-1 rounded-lg text-[10.5px] font-extrabold whitespace-nowrap ${iConfirmed ? "bg-[#3F624D] text-white" : "bg-white border border-stone-300 text-stone-800"}`}
+                        >
+                          {iConfirmed ? "✓ 내가 확인함" : "내가 확인하기"}
+                        </button>
+                        {isAdminUnlocked && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const upd = updateNoticeWithVersionCheck(nt, { workflowType: nt.workflowType || "확인 요청" }, true);
+                              if (db) await setDoc(getDocRef("family_notices_v4", nt.id), upd, { merge: true });
+                              showToast(`📌 중요 변경(v${upd.noticeVersion})으로 재확인 요청을 열었습니다.`);
+                            }}
+                            className="px-2 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-[10.5px] font-bold whitespace-nowrap"
+                          >
+                            중요변경·재확인
+                          </button>
+                        )}
+                        {!poll && canEditTab("notices") && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const newPoll = {
+                                options: [{ id: "opt-a", label: "찬성/진행" }, { id: "opt-b", label: "보류/변경" }],
+                                deadlineMs: Date.now() + 24 * 3600000,
+                                votesByUid: {}
+                              };
+                              if (db) await setDoc(getDocRef("family_notices_v4", nt.id), { ...nt, workflowType: "선택 요청", poll: newPoll, updatedAtMs: Date.now() }, { merge: true });
+                              showToast("🗳️ 24시간 간단 투표를 공지에 추가했습니다.");
+                            }}
+                            className="px-2 py-1 rounded-lg bg-white border border-stone-300 text-stone-700 text-[10.5px] font-bold whitespace-nowrap"
+                          >
+                            + 투표 붙이기
+                          </button>
+                        )}
+                      </div>
+                      {poll && (
+                        <div className="pt-1 flex flex-wrap gap-1.5">
+                          {(poll.options || []).map((opt) => {
+                            const cnt = votes.filter((v) => v.optionId === opt.id).length;
+                            const isMine = myUid && poll.votesByUid?.[myUid]?.optionId === opt.id;
+                            return (
+                              <button
+                                type="button"
+                                key={opt.id}
+                                onClick={async () => {
+                                  if (!myUid) { showToast("로그인 후 투표할 수 있습니다."); return; }
+                                  const res = castNoticeVote(nt, myUid, opt.id, Date.now());
+                                  if (!res.ok) { showToast(`⚠️ ${res.error}`); return; }
+                                  if (db) await setDoc(getDocRef("family_notices_v4", nt.id), res.notice, { merge: true });
+                                  showToast(`🗳️ '${opt.label}'에 내 선택을 저장했습니다.`);
+                                }}
+                                className={`px-2.5 py-1 rounded-lg text-[10.5px] font-extrabold border whitespace-nowrap ${isMine ? "bg-[#3F624D] text-white border-[#3F624D]" : "bg-white text-stone-700 border-stone-300"}`}
+                              >
+                                {opt.label} ({cnt}표)
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
           <div className="flex items-center justify-between gap-2 bg-white border border-stone-200 rounded-2xl px-3 py-2.5 shadow-sm">
             <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
               <span className="text-[12.5px] font-extrabold text-stone-700 whitespace-nowrap">
@@ -36092,6 +37465,93 @@ time: "", location: "",
       ========================================== */}
       {activeTab === "ai" && (!canViewTab("ai") ? renderLockedTabScreen("✨ AI추천") : (
         <div className="p-4 space-y-4">
+          {/* M07: AI 비교 — 재고 우선 / 짧은 조리 / 설거지 적게 3안 비교 */}
+          <div className="bg-white rounded-2xl border border-[#C9D8CC] shadow-sm overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setWorkflowPanelOpen((p) => ({ ...p, m07: !p.m07 }))}
+              className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 bg-[#EEF3EE]/70 text-left"
+            >
+              <span className="text-[13px] font-black text-[#2F523E] whitespace-nowrap">
+                ⚖️ AI 3안 전략 비교 (재고 우선 · 짧은 조리 · 설거지 적게)
+              </span>
+              <span className="text-[11px] font-bold text-[#35503C] whitespace-nowrap">{workflowPanelOpen.m07 ? "접기 ▾" : "펼치기 ▸"}</span>
+            </button>
+            {workflowPanelOpen.m07 && (
+              <div className="p-3 space-y-2.5 border-t border-stone-100">
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={m07TargetLabel}
+                    onChange={(e) => setM07TargetLabel(e.target.value)}
+                    placeholder="대상·끼니 (예: 온가족 저녁)"
+                    className="h-8 px-2.5 rounded-lg border border-stone-200 text-[12px] font-bold flex-1 min-w-0"
+                  />
+                  <button
+                    type="button"
+                    disabled={m07Loading}
+                    onClick={() => {
+                      setM07Loading(true);
+                      try {
+                        const validFridge = fridge.filter((f) => Number(f.quantity ?? 0) > 0 && (!f.expiryDate || getDaysDiff(f.expiryDate) >= 0));
+                        const topNames = validFridge.slice(0, 4).map((f) => `${f.name} 1개`);
+                        const strategies = workflowState.aiCompareStrategies || DEFAULT_AI_COMPARE_STRATEGIES;
+                        const generated = strategies.map((st, idx) => {
+                          const baseRec = recipes[idx] || {
+                            title: idx === 0 ? `${validFridge[0]?.name || "냉장고 재료"} 볶음` : idx === 1 ? "15분 계란 덮밥" : "원팬 채소 구이",
+                            ingredients: topNames.length > 0 ? topNames : ["계란 2개", "대파 1단"],
+                            totalTimeMin: idx === 1 ? 15 : 25,
+                            activeTimeMin: idx === 1 ? 10 : 15,
+                            toolCount: idx === 2 ? 1 : 2,
+                            reason: st.focus
+                          };
+                          return {
+                            strategyId: st.id,
+                            strategyLabel: st.label,
+                            ...evaluateAiCompareCandidate(baseRec, fridge, workflowState.cookingResources || DEFAULT_COOKING_RESOURCES)
+                          };
+                        });
+                        saveWorkflowStatePatch({ aiCompareCandidates: generated }, "⚖️ 3안 비교 초안을 생성했습니다 (확정 전 저장 안 됨).");
+                      } finally {
+                        setM07Loading(false);
+                      }
+                    }}
+                    className="h-8 px-3 rounded-lg bg-[#3F624D] text-white text-[11.5px] font-extrabold whitespace-nowrap"
+                  >
+                    {m07Loading ? "비교 중..." : "3안 비교 생성"}
+                  </button>
+                </div>
+                {(workflowState.aiCompareCandidates || []).length > 0 && (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    {(workflowState.aiCompareCandidates || []).map((c, idx) => (
+                      <div key={c.strategyId || idx} className="p-2.5 rounded-xl border border-stone-200 bg-[#FAF8F3] space-y-1.5">
+                        <div className="text-[11px] font-black text-[#2F523E]">{c.strategyLabel}</div>
+                        <div className="text-[13px] font-black text-stone-900">{c.title}</div>
+                        <div className="text-[10.5px] font-semibold text-stone-600 space-y-0.5">
+                          <div>⏱️ 총 {c.totalTimeMin || "미확인"}분 · 직접 {c.activeTimeMin || "미확인"}분 ({c.timeBasis})</div>
+                          <div>🍳 도구 {c.toolCount || "미확인"}개 · 추가비 {c.additionalCostLabel}</div>
+                          <div>✅ 확인 재고 {c.confirmedInStock?.length || 0}종 · 🛒 추가 구매 {c.needToBuy?.length || 0}종</div>
+                          {c.unitCheckNeeded?.length > 0 && <div className="text-amber-700">⚠️ 단위 확인 필요 {c.unitCheckNeeded.length}건</div>}
+                        </div>
+                        <div className="flex flex-wrap gap-1 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActiveTab("recipes");
+                              showToast(`📖 '${c.title}' 후보를 레시피북에서 등록·연결할 수 있습니다.`);
+                            }}
+                            className="px-2 py-1 rounded-lg bg-[#3F624D] text-white text-[10.5px] font-extrabold whitespace-nowrap"
+                          >
+                            선택·등록
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
           <div className="grid grid-cols-2 gap-1.5 bg-stone-200/80 p-1 rounded-2xl">
             <button
               type="button"
@@ -42882,6 +44342,76 @@ time: "", location: "",
 
         return (
           <div className="space-y-3 pb-4">
+            {/* M23: 경조사비 — 동명이인 구분 · 인물별 시간순 거래 타임라인 (수혁 전용 격리 유지) */}
+            <div className="bg-white rounded-2xl border border-[#C9D8CC] shadow-sm overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setWorkflowPanelOpen((p) => ({ ...p, m23: !p.m23 }))}
+                className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 bg-[#EEF3EE]/70 text-left"
+              >
+                <span className="text-[13px] font-black text-[#2F523E] whitespace-nowrap">
+                  👤 동명이인 구분 · 인물별 거래 타임라인
+                </span>
+                <span className="text-[11px] font-bold text-[#35503C] whitespace-nowrap">{workflowPanelOpen.m23 ? "접기 ▾" : "펼치기 ▸"}</span>
+              </button>
+              {workflowPanelOpen.m23 && (() => {
+                const personKeys = Array.from(new Set((condolenceList || []).map(normalizeCondolencePersonKey)));
+                const activeKey = m23SelectedPersonKey || personKeys[0] || "";
+                const tl = activeKey ? buildCondolencePersonTimeline(condolenceList || [], activeKey) : null;
+                return (
+                  <div className="p-3 space-y-2 border-t border-stone-100 text-[11px]">
+                    <div className="flex flex-wrap gap-1.5">
+                      <select
+                        value={activeKey}
+                        onChange={(e) => setM23SelectedPersonKey(e.target.value)}
+                        className="h-8 px-2 rounded-lg border border-stone-200 font-bold flex-1 min-w-[140px]"
+                      >
+                        {personKeys.map((pk) => <option key={pk} value={pk}>{pk.replace(/^person::/, "")}</option>)}
+                      </select>
+                      <input
+                        type="text"
+                        value={m23SplitOrg}
+                        onChange={(e) => setM23SplitOrg(e.target.value)}
+                        placeholder="동명이인 구분 소속/관계"
+                        className="h-8 px-2 rounded-lg border border-stone-200 w-36"
+                      />
+                    </div>
+                    {tl && (
+                      <div className="space-y-1.5">
+                        <div className="p-2 rounded-xl bg-[#FAF8F3] border border-stone-200 flex flex-wrap justify-between gap-1 font-bold">
+                          <span>거래 {tl.count}건 · 입금 {tl.totalIn.toLocaleString()}원 · 출금 {tl.totalOut.toLocaleString()}원</span>
+                          <span className="text-stone-500">단순 참고 차액 {tl.netDiff.toLocaleString()}원</span>
+                        </div>
+                        <div className="text-[10px] text-stone-500">{tl.note}</div>
+                        <div className="max-h-40 overflow-y-auto space-y-1">
+                          {tl.timeline.map((row) => (
+                            <div key={row.id} className="flex items-center justify-between gap-2 px-2 py-1 rounded-lg bg-white border border-stone-200">
+                              <span className="truncate font-semibold">{row.date} · {row.category} · {(Number(row.amount) || 0).toLocaleString()}원 ({row.direction || row.type})</span>
+                              {m23SplitOrg.trim() && (
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    const split = splitCondolenceHomonym(condolenceList, [row.id], { org: m23SplitOrg.trim() });
+                                    const updatedRow = split.entries.find((x) => x.id === row.id);
+                                    if (updatedRow && db) {
+                                      await setDoc(getDocRef("family_condolence_v1", updatedRow.id), updatedRow, { merge: true });
+                                      showToast(`👤 동명이인(${updatedRow.personLabel})으로 분리했습니다 (총 입출금액 유지).`);
+                                    }
+                                  }}
+                                  className="px-2 py-0.5 rounded bg-[#EEF3EE] text-[#2F523E] font-extrabold whitespace-nowrap shrink-0"
+                                >
+                                  이 행 분리
+                                </button>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+            </div>
             {/* 상단 액션 바 */}
             <div className="bg-white rounded-2xl border border-stone-200 p-3 shadow-sm space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-1.5">
@@ -43879,6 +45409,106 @@ time: "", location: "",
               <>
                 {/* 상단 통합 검색 바 (중복 홈·새페이지 버튼 정리) */}
                 <div className="relative">
+            {/* M15: 공유노트 연결 카드 — 원본 참조(실시간) vs 작성 당시 고정 복사 (기존 페이지·섹션·표·첨부 100% 보존) */}
+            <div className="bg-white rounded-2xl border border-[#C9D8CC] shadow-sm overflow-hidden mb-3">
+              <button
+                type="button"
+                onClick={() => setWorkflowPanelOpen((p) => ({ ...p, m15: !p.m15 }))}
+                className="w-full px-3 py-2 flex items-center justify-between gap-2 bg-[#EEF3EE]/70 text-left"
+              >
+                <span className="text-[12.5px] font-black text-[#2F523E] whitespace-nowrap">
+                  🔗 연결 카드 ({Array.isArray(currentPage.linkedCards) ? currentPage.linkedCards.length : 0}개 · 참조/고정복사)
+                </span>
+                <span className="text-[11px] font-bold text-[#35503C] whitespace-nowrap">{workflowPanelOpen.m15 ? "접기 ▾" : "펼치기 ▸"}</span>
+              </button>
+              {workflowPanelOpen.m15 && (
+                <div className="p-3 space-y-2 border-t border-stone-100">
+                  <div className="flex flex-wrap gap-1.5">
+                    <select
+                      value={m15CardDraft.cardType}
+                      onChange={(e) => setM15CardDraft((p) => ({ ...p, cardType: e.target.value }))}
+                      className="h-8 px-2 rounded-lg border border-stone-200 text-[11px] font-bold"
+                    >
+                      {LINKED_CARD_TYPES.map((ct) => <option key={ct.id} value={ct.id}>{ct.label}</option>)}
+                    </select>
+                    <select
+                      value={m15CardDraft.linkMode}
+                      onChange={(e) => setM15CardDraft((p) => ({ ...p, linkMode: e.target.value }))}
+                      className="h-8 px-2 rounded-lg border border-stone-200 text-[11px] font-bold"
+                    >
+                      <option value="reference">🔗 원본 참조(갱신됨)</option>
+                      <option value="snapshot">📌 고정 복사(유지)</option>
+                    </select>
+                    <select
+                      value={m15CardDraft.dateMode}
+                      onChange={(e) => setM15CardDraft((p) => ({ ...p, dateMode: e.target.value }))}
+                      className="h-8 px-2 rounded-lg border border-stone-200 text-[11px] font-bold"
+                    >
+                      <option value="dynamic_today">오늘 따라가기</option>
+                      <option value="fixed_date">날짜 고정</option>
+                    </select>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        if (!canEditTab("pages")) { showToast("편집 권한이 필요합니다."); return; }
+                        const livePreview = resolveSharedNoteLinkedCard(
+                          { ...m15CardDraft, linkMode: "reference" },
+                          { meals, routines: familyRoutines, routineLogs, bucketList, houseItems, canViewTabFn: canViewTab, todayStr: getKstTodayStr() }
+                        );
+                        const newCard = {
+                          id: `lcard-${Date.now()}`,
+                          ...m15CardDraft,
+                          snapshotTitle: livePreview.title,
+                          snapshotLines: livePreview.lines,
+                          snapshotAtMs: Date.now(),
+                          sourceVersion: 1
+                        };
+                        const nextCards = [...(Array.isArray(currentPage.linkedCards) ? currentPage.linkedCards : []), newCard];
+                        if (db) await setDoc(getDocRef("family_pages_v1", currentPage.id), { ...currentPage, linkedCards: nextCards, updatedAtMs: Date.now() }, { merge: true });
+                        showToast("🔗 연결 카드를 페이지에 추가했습니다.");
+                      }}
+                      className="h-8 px-2.5 rounded-lg bg-[#3F624D] text-white text-[11px] font-extrabold whitespace-nowrap"
+                    >
+                      + 카드 삽입
+                    </button>
+                  </div>
+                  {(Array.isArray(currentPage.linkedCards) ? currentPage.linkedCards : []).map((card) => {
+                    const resolved = resolveSharedNoteLinkedCard(card, {
+                      meals,
+                      routines: familyRoutines,
+                      routineLogs,
+                      bucketList,
+                      houseItems,
+                      canViewTabFn: canViewTab,
+                      todayStr: getKstTodayStr()
+                    });
+                    return (
+                      <div key={card.id} className="p-2.5 rounded-xl bg-[#FAF8F3] border border-stone-200 space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[12px] font-black text-stone-900">{resolved.title}</span>
+                          <div className="flex items-center gap-1.5">
+                            <span className="px-1.5 py-0.5 rounded bg-white border border-stone-200 text-[10px] font-bold text-[#2F523E]">{resolved.badge}</span>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const nextCards = (currentPage.linkedCards || []).filter((x) => x.id !== card.id);
+                                if (db) await setDoc(getDocRef("family_pages_v1", currentPage.id), { ...currentPage, linkedCards: nextCards, updatedAtMs: Date.now() }, { merge: true });
+                              }}
+                              className="text-[10.5px] font-bold text-stone-400 hover:text-rose-600"
+                            >
+                              삭제
+                            </button>
+                          </div>
+                        </div>
+                        <div className="text-[11px] text-stone-700 space-y-0.5">
+                          {(resolved.lines || []).map((ln, idx) => <div key={idx}>• {ln}</div>)}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
                   <Search className="w-4 h-4 text-stone-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     type="text"
@@ -44958,6 +46588,101 @@ time: "", location: "",
 
         return (
         <div className="p-4 space-y-3.5">
+          {/* M06: 동시조리 — 여러 요리 순서 · 화구/도구 제약 · 단계별 다중 타이머 */}
+          <div className="bg-white rounded-2xl border border-[#C9D8CC] shadow-sm overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setWorkflowPanelOpen((p) => ({ ...p, m06: !p.m06 }))}
+              className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 bg-[#EEF3EE]/70 text-left"
+            >
+              <span className="text-[13px] font-black text-[#2F523E] whitespace-nowrap">
+                🍳 함께 조리 (동시조리 · 화구 {workflowState.cookingResources?.burners || 2}구 제약)
+              </span>
+              <span className="text-[11px] font-bold text-[#35503C] whitespace-nowrap">{workflowPanelOpen.m06 ? "접기 ▾" : "펼치기 ▸"}</span>
+            </button>
+            {workflowPanelOpen.m06 && (() => {
+              const selectedRecs = recipes.filter((r) => m06SelectedRecipeIds.includes(r.id));
+              const plan = selectedRecs.length > 0 ? buildParallelCookingPlan(selectedRecs, workflowState.cookingResources || DEFAULT_COOKING_RESOURCES) : null;
+              return (
+                <div className="p-3 space-y-2.5 border-t border-stone-100">
+                  <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold text-stone-700">
+                    <span>화구 수:</span>
+                    {[1, 2, 3, 4].map((n) => (
+                      <button
+                        type="button"
+                        key={n}
+                        onClick={() => saveWorkflowStatePatch({ cookingResources: { ...(workflowState.cookingResources || DEFAULT_COOKING_RESOURCES), burners: n } })}
+                        className={`px-2 py-0.5 rounded-lg border ${(workflowState.cookingResources?.burners || 2) === n ? "bg-[#3F624D] text-white border-[#3F624D]" : "bg-stone-50 border-stone-200"}`}
+                      >
+                        {n}구
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {recipes.slice(0, 12).map((r) => {
+                      const picked = m06SelectedRecipeIds.includes(r.id);
+                      return (
+                        <button
+                          type="button"
+                          key={r.id}
+                          onClick={() => setM06SelectedRecipeIds((prev) => picked ? prev.filter((id) => id !== r.id) : [...prev, r.id])}
+                          className={`px-2.5 py-1 rounded-full text-[11px] font-extrabold border whitespace-nowrap ${picked ? "bg-[#3F624D] text-white border-[#3F624D]" : "bg-stone-50 text-stone-700 border-stone-200"}`}
+                        >
+                          {picked ? "✓ " : "+ "}{r.title}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {plan && (
+                    <div className="space-y-2 pt-1">
+                      <div className="p-2 rounded-xl bg-[#FAF8F3] border border-stone-200 text-[11.5px] font-bold text-stone-700 flex flex-wrap items-center justify-between gap-1">
+                        <span>예상 총 {plan.totalEstimatedMin}분 (직접 손쓰는 시간 {plan.activeHandsMin}분)</span>
+                        <span className="text-[#2F523E]">최대 화구 {plan.peakBurners}/{plan.maxBurners}구{plan.adjustedForResourceCount > 0 ? ` · 도구 충돌 ${plan.adjustedForResourceCount}건 자동 조정` : ""}</span>
+                      </div>
+                      <div className="space-y-1.5 max-h-56 overflow-y-auto">
+                        {plan.steps.map((st) => (
+                          <div key={st.id} className="p-2 rounded-xl border border-stone-200 bg-white flex items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="text-[12px] font-black text-stone-800 truncate">[{st.recipeTitle}] {st.title}</div>
+                              <div className="text-[10.5px] font-semibold text-stone-500">
+                                {st.startMin}~{st.endMin}분 ({st.durationMin}분{st.isEstimatedTime ? " 추정" : ""}) · {st.needsHands ? "직접 조작" : "대기/자동"} {st.needsBurner ? "· 🔥화구" : ""}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => handleM21StartTimer({ label: `${st.recipeTitle} · ${st.title.slice(0, 12)}`, durationSec: st.durationMin * 60, sourceType: "cooking_step", sourceId: `cook-${selectedRecs.map((x) => x.id).join("_")}`, stepId: st.id })}
+                              className="px-2 py-1 rounded-lg bg-[#EEF3EE] text-[#2F523E] border border-[#C9D8CC] text-[10.5px] font-extrabold whitespace-nowrap shrink-0"
+                            >
+                              ⏱️ 타이머
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const session = { id: `csess-${Date.now()}`, recipeIds: m06SelectedRecipeIds, plan, createdAtMs: Date.now() };
+                            saveWorkflowStatePatch({ cookingSessions: [session, ...(workflowState.cookingSessions || [])].slice(0, 20) }, "🍳 동시조리 회차를 저장했습니다.");
+                          }}
+                          className="px-2.5 py-1.5 rounded-xl bg-[#3F624D] text-white text-[11px] font-extrabold whitespace-nowrap"
+                        >
+                          회차 저장
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleM21CancelBySource("cooking_step", `cook-${selectedRecs.map((x) => x.id).join("_")}`)}
+                          className="px-2.5 py-1.5 rounded-xl bg-stone-100 text-stone-700 text-[11px] font-bold whitespace-nowrap"
+                        >
+                          연결 타이머 정리
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+          </div>
           <div className="bg-gradient-to-br from-rose-50 via-white to-amber-50 p-4 rounded-2xl border border-rose-200 shadow-sm space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <div>
@@ -45542,6 +47267,214 @@ time: "", location: "",
 
         return (
           <div className="p-4 space-y-4">
+            {/* M19: 개인 프로젝트 · 근거 추적 노트 질의 (본인 UID 완전 격리) */}
+            <div className="bg-white rounded-2xl border border-[#C9D8CC] shadow-sm overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setWorkflowPanelOpen((p) => ({ ...p, m19: !p.m19 }))}
+                className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 bg-[#EEF3EE]/70 text-left"
+              >
+                <span className="text-[13px] font-black text-[#2F523E] whitespace-nowrap">
+                  🔒 개인 프로젝트 ({personalProjects.length}) · 근거 추적 노트 찾기
+                </span>
+                <span className="text-[11px] font-bold text-[#35503C] whitespace-nowrap">{workflowPanelOpen.m19 ? "접기 ▾" : "펼치기 ▸"}</span>
+              </button>
+              {workflowPanelOpen.m19 && (
+                <div className="p-3 space-y-2.5 border-t border-stone-100">
+                  <div className="flex flex-wrap gap-1.5">
+                    <input type="text" value={m19ProjectDraft.title} onChange={(e) => setM19ProjectDraft((p) => ({ ...p, title: e.target.value }))} placeholder="개인 프로젝트명" className="h-8 px-2.5 rounded-lg border border-stone-200 text-[11.5px] font-bold flex-1 min-w-[120px]" />
+                    <input type="date" value={m19ProjectDraft.reviewDate} onChange={(e) => setM19ProjectDraft((p) => ({ ...p, reviewDate: e.target.value }))} className="h-8 px-2 rounded-lg border border-stone-200 text-[11.5px]" />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const uid = user && !user.isAnonymous ? user.uid : "";
+                        if (!uid || !m19ProjectDraft.title.trim()) { showToast("로그인 후 프로젝트명을 입력해 주세요."); return; }
+                        const proj = createPersonalProject({ ownerUid: uid, title: m19ProjectDraft.title, goal: m19ProjectDraft.goal, reviewDate: m19ProjectDraft.reviewDate });
+                        const next = [proj, ...personalProjects];
+                        setPersonalProjects(next);
+                        try { localStorage.setItem(`kim_personal_projects_v1_${uid}`, JSON.stringify(next)); } catch {}
+                        setM19ProjectDraft({ title: "", goal: "", reviewDate: "" });
+                        showToast("🔒 본인 전용 개인 프로젝트를 추가했습니다.");
+                      }}
+                      className="h-8 px-2.5 rounded-lg bg-[#3F624D] text-white text-[11px] font-extrabold whitespace-nowrap"
+                    >
+                      + 프로젝트
+                    </button>
+                  </div>
+                  {personalProjects.map((pr) => (
+                    <div key={pr.id} className="p-2 rounded-xl bg-[#FAF8F3] border border-stone-200 flex items-center justify-between gap-2 text-[11.5px]">
+                      <span className="font-black text-stone-900 truncate">🔒 {pr.title} {pr.reviewDate ? `(재검토 ${pr.reviewDate})` : ""}</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const uid = user && !user.isAnonymous ? user.uid : "";
+                          const next = personalProjects.filter((x) => x.id !== pr.id);
+                          setPersonalProjects(next);
+                          if (uid) try { localStorage.setItem(`kim_personal_projects_v1_${uid}`, JSON.stringify(next)); } catch {}
+                        }}
+                        className="text-stone-400 hover:text-rose-600 text-[10.5px] font-bold whitespace-nowrap"
+                      >
+                        삭제
+                      </button>
+                    </div>
+                  ))}
+                  <div className="flex gap-1.5 pt-1 border-t border-stone-100">
+                    <input type="text" value={m19QaQuestion} onChange={(e) => setM19QaQuestion(e.target.value)} placeholder="내 노트에서 근거 기반 찾기..." className="h-8 px-2.5 rounded-lg border border-stone-200 text-[11.5px] flex-1 min-w-0" />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const q = m19QaQuestion.trim().toLowerCase();
+                        if (!q) return;
+                        const ctx = buildGroundedNoteQaContext(personalSecretNotes, null, user?.uid || "");
+                        const hits = ctx.filter((n) => n.title.toLowerCase().includes(q) || n.content.toLowerCase().includes(q));
+                        setM19QaResult({
+                          question: m19QaQuestion,
+                          notFound: hits.length === 0,
+                          citations: verifyNoteCitationsStatus(
+                            hits.slice(0, 5).map((h) => ({ noteId: h.noteId, title: h.title, version: h.version, updatedAtMs: h.updatedAtMs, quote: h.content.slice(0, 80) })),
+                            personalSecretNotes,
+                            user?.uid || ""
+                          )
+                        });
+                      }}
+                      className="h-8 px-2.5 rounded-lg bg-[#EEF3EE] border border-[#C9D8CC] text-[#2F523E] text-[11px] font-extrabold whitespace-nowrap"
+                    >
+                      근거 검색
+                    </button>
+                  </div>
+                  {m19QaResult && (
+                    <div className="p-2 rounded-xl bg-[#FAF8F3] border border-stone-200 text-[11px] space-y-1">
+                      {m19QaResult.notFound ? (
+                        <div className="font-bold text-stone-600">내 노트에 관련 근거가 없습니다 (없는 내용을 추정하지 않습니다).</div>
+                      ) : (
+                        m19QaResult.citations.map((c) => (
+                          <div key={c.noteId} className="text-stone-700">
+                            • <b>{c.title}</b> ({c.statusLabel}): {c.quote || "(본문 비어 있음)"}
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* M20: 체성분 — 동일 측정 조건 필터 · 이동 평균(결측일 0채움 없음) · 생활기록 대조 */}
+            <div className="bg-white rounded-2xl border border-[#C9D8CC] shadow-sm overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setWorkflowPanelOpen((p) => ({ ...p, m20: !p.m20 }))}
+                className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 bg-[#EEF3EE]/70 text-left"
+              >
+                <span className="text-[13px] font-black text-[#2F523E] whitespace-nowrap">
+                  ⚖️ 체성분 조건 비교 · 이동 평균 · 생활기록 대조
+                </span>
+                <span className="text-[11px] font-bold text-[#35503C] whitespace-nowrap">{workflowPanelOpen.m20 ? "접기 ▾" : "펼치기 ▸"}</span>
+              </button>
+              {workflowPanelOpen.m20 && (() => {
+                const devices = Array.from(new Set((personalBodyLogs || []).map((r) => String(r?.device || "").trim() || "미기록")));
+                const condLogs = filterBodyLogsByCondition(personalBodyLogs || [], m20CondFilter);
+                const ma = computeBodyMovingAverage(condLogs, "weight", { windowDays: m20CondFilter.windowDays, sameDayPolicy: m20CondFilter.sameDayPolicy });
+                const aligned = alignBodyWithSelfCare(condLogs, personalSelfCare?.dailyHistory || {});
+                const latestPt = ma.points[ma.points.length - 1] || null;
+                return (
+                  <div className="p-3 space-y-2 border-t border-stone-100 text-[11px]">
+                    <div className="flex flex-wrap gap-1.5">
+                      <select value={m20CondFilter.device} onChange={(e) => setM20CondFilter((p) => ({ ...p, device: e.target.value }))} className="h-8 px-2 rounded-lg border border-stone-200 font-bold">
+                        <option value="전체">기기 전체</option>
+                        {devices.map((d) => <option key={d} value={d}>{d}</option>)}
+                      </select>
+                      <select value={m20CondFilter.timeWindow} onChange={(e) => setM20CondFilter((p) => ({ ...p, timeWindow: e.target.value }))} className="h-8 px-2 rounded-lg border border-stone-200 font-bold">
+                        <option value="전체">시간대 전체</option>
+                        <option value="아침">아침</option>
+                        <option value="저녁">저녁</option>
+                        <option value="미기록">미기록</option>
+                      </select>
+                      <select value={m20CondFilter.windowDays} onChange={(e) => setM20CondFilter((p) => ({ ...p, windowDays: Number(e.target.value) || 7 }))} className="h-8 px-2 rounded-lg border border-stone-200 font-bold">
+                        <option value={7}>7일 이동평균</option>
+                        <option value={14}>14일 이동평균</option>
+                        <option value={30}>30일 이동평균</option>
+                      </select>
+                      <select value={m20CondFilter.sameDayPolicy} onChange={(e) => setM20CondFilter((p) => ({ ...p, sameDayPolicy: e.target.value }))} className="h-8 px-2 rounded-lg border border-stone-200 font-bold">
+                        <option value="latest">일 대표값: 최신</option>
+                        <option value="mean">일 대표값: 평균</option>
+                      </select>
+                    </div>
+                    <div className="p-2 rounded-xl bg-[#FAF8F3] border border-stone-200 flex flex-wrap justify-between gap-1">
+                      <span className="font-bold text-stone-700">동일 조건 표본 {ma.totalSamples}일 (결측일 0 채움 없음)</span>
+                      <span className="font-black text-[#2F523E]">
+                        {latestPt ? `최근 ${latestPt.rawValue}kg · ${ma.windowDays}일 평균 ${latestPt.movingAvg}kg (n=${latestPt.sampleCount})` : "조건 일치 기록 없음"}
+                      </span>
+                    </div>
+                    <div className="text-[10px] text-stone-500">
+                      최근 30일 생활기록 대조 행 {aligned.rows.length}일 · {aligned.cautionNote}
+                    </div>
+                  </div>
+                );
+              })()}
+            </div>
+            {/* M21: 작업별 다중 타이머 (실측 시각 복원 · 독립 제어 · 원본 취소 정리) */}
+            <div className="bg-white rounded-2xl border border-[#C9D8CC] shadow-sm p-3 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[13px] font-black text-[#2F523E]">⏱️ 작업별 다중 타이머 ({(workflowState.multiTimers || []).filter((t) => t.status === "running").length}개 진행 중)</span>
+                <span className="text-[10px] font-bold text-stone-500">실시각 기준 복원 · 초단위 서버쓰기 없음</span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="text"
+                  value={m21NewTimerDraft.label}
+                  onChange={(e) => setM21NewTimerDraft((p) => ({ ...p, label: e.target.value }))}
+                  placeholder="작업명 (예: 국 15분)"
+                  className="h-8 px-2.5 rounded-lg border border-stone-200 text-[12px] font-bold flex-1 min-w-0"
+                />
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  min={1}
+                  value={m21NewTimerDraft.minutes}
+                  onChange={(e) => setM21NewTimerDraft((p) => ({ ...p, minutes: e.target.value }))}
+                  className="h-8 w-16 px-2 rounded-lg border border-stone-200 text-[12px] font-bold text-center"
+                />
+                <button
+                  type="button"
+                  onClick={() => handleM21StartTimer({ label: m21NewTimerDraft.label || "타이머", durationSec: Math.max(1, Number(m21NewTimerDraft.minutes) || 5) * 60, sourceType: "standalone" })}
+                  className="h-8 px-3 rounded-lg bg-[#3F624D] text-white text-[11.5px] font-extrabold whitespace-nowrap"
+                >
+                  + 시작
+                </button>
+              </div>
+              {(workflowState.multiTimers || []).length > 0 && (
+                <div className="space-y-1.5">
+                  {(workflowState.multiTimers || []).map((tm) => {
+                    const remSec = computeMultiTimerRemainingSec(tm, m21TickNow);
+                    const mm = String(Math.floor(remSec / 60)).padStart(2, "0");
+                    const ss = String(remSec % 60).padStart(2, "0");
+                    return (
+                      <div key={tm.id} className="flex items-center justify-between gap-2 p-2 rounded-xl bg-[#FAF8F3] border border-stone-200">
+                        <div className="min-w-0">
+                          <div className="text-[12.5px] font-black text-stone-900 truncate">{tm.label}</div>
+                          <div className="text-[10.5px] font-bold text-stone-500">
+                            {tm.status === "finished" ? "🔔 종료됨 (작업 완료는 직접 확인)" : `${mm}:${ss} 남음`} · {tm.sourceType === "cooking_step" ? "동시조리" : "독립"}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          {tm.status === "running" && (
+                            <button type="button" onClick={() => handleM21TimerAction(tm.id, "pause")} className="px-2 py-1 rounded-lg bg-white border border-stone-300 text-[10.5px] font-bold whitespace-nowrap">일시정지</button>
+                          )}
+                          {tm.status === "paused" && (
+                            <button type="button" onClick={() => handleM21TimerAction(tm.id, "resume")} className="px-2 py-1 rounded-lg bg-[#3F624D] text-white text-[10.5px] font-bold whitespace-nowrap">재개</button>
+                          )}
+                          <button type="button" onClick={() => handleM21TimerAction(tm.id, "remove")} className="px-2 py-1 rounded-lg bg-stone-100 text-stone-600 text-[10.5px] font-bold whitespace-nowrap">삭제</button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+              <div className="text-[10px] text-stone-500">
+                웹 실행 타이머는 화면 복귀 시 현재 시각 기준으로 복원됩니다. 앱 완전 종료 후 예약 알림은 OS 시계/캘린더(.ics) 연동을 이용해 주세요.
+              </div>
+            </div>
             {/* 아이 선택 & 실시간 생후 일수/개월수 카드 */}
             <div className="grid grid-cols-2 gap-2">
               {CHILDREN_INFO.map((ch) => {
@@ -55246,6 +57179,43 @@ time: "", location: "",
               </div>
             </div>
 
+            {/* M24: 실패·충돌·권한 보류 작업 재시도 & 복원 검증 요약 (계정 UID 격리) */}
+            {(() => {
+              const myUid = user && !user.isAnonymous ? user.uid : "guest";
+              const myQueue = (offlineMutationQueue || []).filter((q) => !q.ownerUid || q.ownerUid === myUid);
+              const failedOnly = myQueue.filter((q) => q.status === "failed" || q.status === "pending");
+              const conflictOnly = myQueue.filter((q) => q.status === "conflict");
+              const blockedOnly = myQueue.filter((q) => q.status === "permission-blocked");
+              const verifySnap = buildBackupRestoreVerificationSummary(
+                { shoppingList, fridge, expenses, cookedPortions, multiTimers: workflowState.multiTimers, breastmilkBatches: workflowState.breastmilkBatches, routineExceptions: workflowState.routineExceptions, operationLedger: workflowState.operationLedger },
+                { shoppingList, fridge, expenses, cookedPortions, multiTimers: workflowState.multiTimers, breastmilkBatches: workflowState.breastmilkBatches, routineExceptions: workflowState.routineExceptions, operationLedger: workflowState.operationLedger },
+                { currentUid: myUid }
+              );
+              return (
+                <div className="p-2.5 rounded-xl bg-[#FAF8F3] border border-[#C9D8CC] space-y-1.5 text-[10.5px]">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-black text-[#2F523E]">🛡️ 동기화 대기열 · 복원 무결성 (M24)</span>
+                    {failedOnly.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => flushOfflineMutationQueue()}
+                        className="px-2 py-0.5 rounded-lg bg-[#3F624D] text-white font-extrabold whitespace-nowrap"
+                      >
+                        🔄 실패/대기 {failedOnly.length}건 재시도
+                      </button>
+                    )}
+                  </div>
+                  <div className="text-stone-600 font-semibold">
+                    대기/실패 {failedOnly.length} · 버전충돌 {conflictOnly.length} · 권한보류 {blockedOnly.length} · 멱등원장 {verifySnap.current.opLedgerCount}건
+                  </div>
+                  <div className="text-[10px] text-stone-500">
+                    현재 기준: 재고합 {verifySnap.current.fridgeQtySum} · 식비합 {verifySnap.current.expenseSum.toLocaleString()}원 · 모유잔량 {verifySnap.current.milkMlSum}mL · 루틴예외 {verifySnap.current.routineExceptionsCount}건
+                  </div>
+                  <div className="text-[9.5px] text-stone-400">{verifySnap.attachmentScopeNote}</div>
+                </div>
+              );
+            })()}
+
             {failedRestoreTasks.length > 0 && (
               <div className="p-2 rounded-xl bg-amber-50 border border-amber-200 text-[10.5px] text-amber-900 flex items-center justify-between gap-2">
                 <span className="font-bold min-w-0">
@@ -64179,6 +66149,27 @@ time: "", location: "",
       )}
 
       {/* ① 메뉴 통합검색 모달 */}
+      {/* M21: 다중 타이머 미니 배지 (진행 중 개수 · 가장 가까운 종료 항목) */}
+      {(() => {
+        const runningList = (workflowState.multiTimers || []).filter((t) => t && t.status === "running");
+        if (runningList.length === 0) return null;
+        const nearest = [...runningList].sort((a, b) => computeMultiTimerRemainingSec(a, m21TickNow) - computeMultiTimerRemainingSec(b, m21TickNow))[0];
+        const rem = computeMultiTimerRemainingSec(nearest, m21TickNow);
+        const mm = String(Math.floor(rem / 60)).padStart(2, "0");
+        const ss = String(rem % 60).padStart(2, "0");
+        return (
+          <button
+            type="button"
+            onClick={() => setActiveTab("alarm")}
+            className="fixed left-3 bottom-20 z-[45] px-3 py-1.5 rounded-full bg-[#25332D] text-white border border-[#6EE7B7]/40 shadow-lg flex items-center gap-1.5 text-[11px] font-black whitespace-nowrap"
+          >
+            <span className="text-[#6EE7B7]">⏱️ {runningList.length}</span>
+            <span className="max-w-[110px] truncate">{nearest.label}</span>
+            <span className="text-[#6EE7B7] tabular-nums">{mm}:{ss}</span>
+          </button>
+        );
+      })()}
+
       {isGlobalSearchOpen && (
         <div
           className="fixed inset-0 bg-black/50 z-[72] flex items-end sm:items-center justify-center sm:p-4"
@@ -64189,6 +66180,127 @@ time: "", location: "",
             onClick={(e) => e.stopPropagation()}
           >
             <div className="p-3 bg-white border-b border-stone-200 space-y-2 shrink-0">
+              {/* M22: 통합검색 [찾기 / 빠른 입력] 분리 + 한 문장 다중 초안 · 항목별 멱등 저장/재시도 */}
+              <div className="grid grid-cols-2 gap-1 bg-stone-100 p-1 rounded-xl">
+                <button
+                  type="button"
+                  onClick={() => setGlobalSearchModalMode("search")}
+                  className={`py-1.5 rounded-lg text-[12px] font-black whitespace-nowrap ${globalSearchModalMode === "search" ? "bg-white text-stone-900 shadow-sm" : "text-stone-500"}`}
+                >
+                  🔍 찾기 (초성·키워드)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setGlobalSearchModalMode("quick_input")}
+                  className={`py-1.5 rounded-lg text-[12px] font-black whitespace-nowrap ${globalSearchModalMode === "quick_input" ? "bg-[#3F624D] text-white shadow-sm" : "text-stone-500"}`}
+                >
+                  ⚡ 빠른 입력 (다중 초안)
+                </button>
+              </div>
+              {globalSearchModalMode === "quick_input" && (
+                <div className="space-y-2 pt-1">
+                  <textarea
+                    rows={2}
+                    value={m22InputText}
+                    onChange={(e) => setM22InputText(e.target.value)}
+                    placeholder="예: 토요일 10시 시목 병원, 기저귀 2팩 사기, 주차 B2 17번"
+                    className="w-full p-2.5 rounded-xl border border-[#C9D8CC] bg-[#FAF8F3] text-[13px] font-bold text-stone-900"
+                  />
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10.5px] font-semibold text-stone-500">검토 후 선택한 항목만 저장 (항목별 독립 재시도)</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const parsed = parseUnifiedQuickInputRuleBased(m22InputText, { baseDateStr: getKstTodayStr(), vehicles: carNotebook?.vehicles || [] });
+                        setM22DraftBundle(parsed);
+                        showToast(`⚡ ${parsed.drafts.length}개 초안을 만들었습니다. 확인 후 저장해 주세요.`);
+                      }}
+                      className="px-3 py-1.5 rounded-xl bg-[#3F624D] text-white text-[11.5px] font-extrabold whitespace-nowrap"
+                    >
+                      초안 나누기
+                    </button>
+                  </div>
+                  {(m22DraftBundle.drafts || []).length > 0 && (
+                    <div className="space-y-1.5 max-h-56 overflow-y-auto pt-1">
+                      {(m22DraftBundle.drafts || []).map((dr) => (
+                        <div key={dr.id} className="p-2 rounded-xl border border-stone-200 bg-[#FAF8F3] space-y-1 text-[11.5px]">
+                          <div className="flex items-center justify-between gap-2">
+                            <label className="flex items-center gap-1.5 font-black text-stone-900 min-w-0">
+                              <input
+                                type="checkbox"
+                                checked={Boolean(dr.selected)}
+                                disabled={dr.status === "saved"}
+                                onChange={(e) => setM22DraftBundle((p) => ({ ...p, drafts: p.drafts.map((x) => x.id === dr.id ? { ...x, selected: e.target.checked } : x) }))}
+                              />
+                              <span className="truncate">
+                                [{dr.targetType === "schedule" ? "🗓️ 일정" : dr.targetType === "shopping" ? "🛒 장보기" : dr.targetType === "car_parking" ? "🚗 주차" : "📝 할일"}] {dr.fields?.title || dr.fields?.name || dr.fields?.memo}
+                              </span>
+                            </label>
+                            <span className={`px-1.5 py-0.5 rounded text-[10px] font-extrabold whitespace-nowrap ${dr.status === "saved" ? "bg-emerald-100 text-emerald-800" : dr.status === "failed" ? "bg-rose-100 text-rose-700" : "bg-white border border-stone-200 text-stone-600"}`}>
+                              {dr.status === "saved" ? "저장됨" : dr.status === "failed" ? "실패(재시도 가능)" : "초안"}
+                            </span>
+                          </div>
+                          {dr.resolvedHint && <div className="text-[10px] font-bold text-[#2F523E]">📅 {dr.resolvedHint}</div>}
+                          {dr.errorMsg && <div className="text-[10px] font-bold text-rose-600">⚠️ {dr.errorMsg}</div>}
+                        </div>
+                      ))}
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const targets = (m22DraftBundle.drafts || []).filter((d) => d.selected && d.status !== "saved");
+                          if (targets.length === 0) { showToast("저장할 초안이 없습니다."); return; }
+                          let okCnt = 0;
+                          let failCnt = 0;
+                          const nextDrafts = [...m22DraftBundle.drafts];
+                          let nextLedger = workflowState.operationLedger || {};
+                          for (let i = 0; i < nextDrafts.length; i++) {
+                            const dr = nextDrafts[i];
+                            if (!dr.selected || dr.status === "saved") continue;
+                            if (isOperationAlreadyApplied(nextLedger, dr.opId)) {
+                              nextDrafts[i] = { ...dr, status: "saved", errorMsg: "" };
+                              okCnt += 1;
+                              continue;
+                            }
+                            if (dr.tabKey && !canEditTab(dr.tabKey)) {
+                              nextDrafts[i] = { ...dr, status: "failed", errorMsg: "해당 메뉴 편집 권한이 없습니다." };
+                              failCnt += 1;
+                              continue;
+                            }
+                            try {
+                              if (dr.targetType === "shopping" && db) {
+                                const sid = `sh-${dr.opId}`;
+                                await setDoc(getDocRef("family_shopping_v4", sid), { id: sid, ...dr.fields, checked: false, lastOpId: dr.opId, updatedAtMs: Date.now() }, { merge: true });
+                              } else if ((dr.targetType === "schedule" || dr.targetType === "notice_or_todo") && db) {
+                                const scId = `sch-${dr.opId}`;
+                                await setDoc(getDocRef("family_schedules_v4", scId), { id: scId, ...dr.fields, done: false, lastOpId: dr.opId, updatedAtMs: Date.now() }, { merge: true });
+                              } else if (dr.targetType === "car_parking" && db && carNotebook) {
+                                const activeId = dr.fields.vehicleId || carNotebook.activeVehicleId || "default-car";
+                                const nextVehs = (carNotebook.vehicles || []).map((v) =>
+                                  v.id === activeId ? { ...v, parking: { ...(v.parking || {}), floor: dr.fields.floor, pillar: dr.fields.pillar, memo: dr.fields.memo, updatedAtMs: Date.now() } } : v
+                                );
+                                await setDoc(getDocRef("family_meta_v4", "car_notebook_v1"), { ...carNotebook, vehicles: nextVehs, updatedAtMs: Date.now() }, { merge: true });
+                              }
+                              nextLedger = recordOperationOutcome(nextLedger, dr.opId, { status: "applied", entityType: dr.targetType, ownerUid: user?.uid || "" });
+                              nextDrafts[i] = { ...dr, status: "saved", errorMsg: "" };
+                              okCnt += 1;
+                            } catch (e) {
+                              const info = classifyMutationError(e);
+                              nextDrafts[i] = { ...dr, status: "failed", errorMsg: `${info.label}: ${info.guidance}` };
+                              failCnt += 1;
+                            }
+                          }
+                          setM22DraftBundle((p) => ({ ...p, drafts: nextDrafts }));
+                          await saveWorkflowStatePatch({ operationLedger: nextLedger });
+                          showToast(failCnt > 0 ? `⚡ ${okCnt}건 저장, ${failCnt}건 실패 (실패 항목만 재시도 가능)` : `⚡ 선택한 ${okCnt}건을 모두 안전하게 저장했습니다.`);
+                        }}
+                        className="w-full py-2 rounded-xl bg-[#3F624D] text-white text-[12px] font-black"
+                      >
+                        선택 항목 저장 / 실패 항목만 재시도
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
               <div className="flex items-center gap-2">
                 <div className="relative flex-1 min-w-0">
                   <Search className="w-4 h-4 text-[#3F624D] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />

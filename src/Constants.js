@@ -1306,7 +1306,7 @@ export const compressDataUrlForFirestore = (dataUrl, maxSide = 720, quality = 0.
   });
 
 
-export const APP_CODE_VERSION = "v14.72";
+export const APP_CODE_VERSION = "v14.73";
 
 
 export const formatRoutineTimeLabel = (hhmm) => {
@@ -1323,7 +1323,7 @@ export const isRoutineTimeOverdue = (hhmm) => {
   const cur = getKstNowParts().hhmm;
   return cur > String(hhmm).trim();
 };
-export const APP_BUILD_DATE = "2026-11-28 23:00";
+export const APP_BUILD_DATE = "2026-11-29 14:00";
 export const UI_TOKENS = {
   ivoryBg: "bg-[#FAF8F3]",
   beigeSurface: "bg-[#F3EEE4]",
@@ -1393,6 +1393,19 @@ export const formatTime12Ko = (ms) => {
 
 
 export const INITIAL_PATCH_NOTES = [
+  {
+    id: "patch-v14.73",
+    version: "v14.73",
+    date: "2026-11-29",
+    title: "🚀 선택 19개 기능(M05~M12 · M14~M24) P0~P4 워크플로우 통합 구현 (부분구매·동시조리·AI비교·식비분석·일정준비·루틴예외·공지확인/투표·연결카드·나들이·수유/모유배치·진료/일기·살림대여·차량견적·비밀프로젝트·체성분이동평균·다중타이머·통합입력·경조사동명이인·복원검증)",
+    changes: [
+      "🛡️ [P0 공통 기반] 안정적 operation ID 멱등 원장, 원본 연결 계약(참조/고정복사/파생할일), 오류 분류(권한/이미반영/버전충돌/첨부/네트워크), 명확 단위 환산(kg↔g, L↔mL) 및 M24 실패 작업 재시도·복원 검증 기반을 구축했습니다.",
+      "🛒🍳🤖💰⏱️ [P1] M05 부분구매·배송대기·대체품·영수증 대조·멱등 입고, M08 실제결제/소비원가/폐기/참고절감 분리, M21 작업별 다중 타이머(실시각 복원·원본 취소 정리), M06 화구/도구 제약 동시조리, M07 재고우선/짧은조리/설거지적게 3안 AI 비교를 구현했습니다.",
+      "🗓️🔄📌🗂️🌟 [P2] M09 일정 준비목록·일정 이동 미리보기, M10 이번 회차만 루틴 예외(원본 규칙·내일·과거 이력 보존), M14 공지 유형·본인 확인/업무 완료 분리·기한 투표, M15 공유노트 원본 참조/고정 복사 연결 카드, M16 나들이 조건 비교·방문 회차/후기 분리를 구현했습니다.",
+      "🍼🩺🏠🚗🔒⚖️💌 [P3] M11 기록자·중복후보·자정넘김·유축 모유 배치(120→80/40mL 멱등), M12 진료 준비자료·사실 기반 일기 초안, M17 물건 대여/반납·소모품 교체/장보기 중복방지, M18 정비 견적 비교·예약/실결제 분리, M19 개인 프로젝트·근거 추적 AI, M20 측정조건 필터·이동평균·생활기록 대조, M23 동명이인 분리·인물 타임라인을 구현했습니다.",
+      "⚡💾 [P4] M22 통합검색/빠른입력 분리·한 문장 다중 초안·항목별 독립 재시도 및 M24 백업·복원 전후 건수/합계/연결/개인범위 대조 검증을 완성했습니다. (미선택 5개 신규 고도화 제외 · 기존 모든 메뉴·데이터·패치노트 100% 보존)"
+    ]
+  },
   {
     id: "patch-v14.72",
     version: "v14.72",
@@ -10883,5 +10896,1830 @@ export const computeRoutinePeriodSummary = (
     hasTarget,
     ratePct,
     daySummaries
+  };
+};
+
+
+// ============================================================================
+// v14.73 P0~P4 선택 19개 기능(M05~M12, M14~M24) 공통 엔진 및 데이터 계약
+// ============================================================================
+export const WORKFLOW_SCHEMA_VERSION = "14.73";
+
+// --- P0: 안정적 Operation ID · 멱등 원장 · 원본 연결 계약 · 오류 분류 · 단위 환산 ---
+export const createStableOperationId = (prefix = "op", seedParts = []) => {
+  const cleanPrefix = String(prefix || "op").replace(/[^a-zA-Z0-9_-]/g, "");
+  const parts = (Array.isArray(seedParts) ? seedParts : [seedParts])
+    .map((p) => String(p ?? "").trim())
+    .filter(Boolean);
+  if (parts.length > 0) {
+    const raw = parts.join("|");
+    let h = 2166136261;
+    for (let i = 0; i < raw.length; i++) {
+      h ^= raw.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return `${cleanPrefix}-${(h >>> 0).toString(36)}-${raw.length}`;
+  }
+  return `${cleanPrefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+};
+
+export const createSourceLink = ({
+  sourceType = "",
+  sourceId = "",
+  sourceVersion = 1,
+  linkMode = "reference", // "reference" | "snapshot" | "derived_task"
+  targetDate = "",
+  scope = "family",
+  snapshotAtMs = 0
+} = {}) => ({
+  sourceType: String(sourceType || ""),
+  sourceId: String(sourceId || ""),
+  sourceVersion: Math.max(1, Number(sourceVersion) || 1),
+  linkMode: ["reference", "snapshot", "derived_task"].includes(linkMode) ? linkMode : "reference",
+  targetDate: String(targetDate || ""),
+  scope: scope === "private" ? "private" : "family",
+  ...(linkMode === "snapshot" ? { snapshotAtMs: Number(snapshotAtMs) || Date.now() } : {})
+});
+
+export const isOperationAlreadyApplied = (ledgerMap, opId) => {
+  if (!opId || !ledgerMap || typeof ledgerMap !== "object") return false;
+  const entry = ledgerMap[opId];
+  return Boolean(entry && entry.status === "applied");
+};
+
+export const recordOperationOutcome = (ledgerMap, opId, outcome = {}) => {
+  const base = ledgerMap && typeof ledgerMap === "object" ? { ...ledgerMap } : {};
+  if (!opId) return base;
+  base[opId] = {
+    opId,
+    status: outcome.status || "applied", // "applied" | "failed" | "partial" | "conflict" | "permission_denied"
+    targetId: outcome.targetId || "",
+    entityType: outcome.entityType || "",
+    ownerUid: outcome.ownerUid || "",
+    summary: outcome.summary || "",
+    errorCode: outcome.errorCode || "",
+    updatedAtMs: Date.now()
+  };
+  // Prevent unbounded growth while retaining latest 400 applied operation records
+  const keys = Object.keys(base);
+  if (keys.length > 400) {
+    keys
+      .sort((a, b) => (Number(base[a]?.updatedAtMs) || 0) - (Number(base[b]?.updatedAtMs) || 0))
+      .slice(0, keys.length - 400)
+      .forEach((k) => { delete base[k]; });
+  }
+  return base;
+};
+
+export const classifyMutationError = (err) => {
+  const msg = String(err?.message || err || "");
+  const code = String(err?.code || "");
+  if (code === "permission-denied" || /permission|insufficient|권한/i.test(msg)) {
+    return { kind: "permission_denied", label: "권한 부족", retryable: false, guidance: "계정 권한을 확인한 뒤 다시 시도하세요." };
+  }
+  if (/ALREADY_APPLIED|already-applied|중복 반영/i.test(msg)) {
+    return { kind: "already_applied", label: "이미 반영됨", retryable: false, guidance: "서버에 이미 반영된 작업입니다. 새로고침해 확인하세요." };
+  }
+  if (/VERSION_CONFLICT|conflict|충돌/i.test(msg)) {
+    return { kind: "version_conflict", label: "버전 충돌", retryable: false, guidance: "다른 기기에서 먼저 수정되었습니다. 최신 내용을 확인하세요." };
+  }
+  if (/storage|attachment|첨부/i.test(msg)) {
+    return { kind: "attachment_failed", label: "첨부 실패", retryable: true, guidance: "첨부 파일 업로드에 실패했습니다. 파일 용량·네트워크를 확인 후 재시도하세요." };
+  }
+  return { kind: "network_retryable", label: "네트워크/임시 오류", retryable: true, guidance: "입력 내용은 보존되었습니다. 연결 확인 후 실패 항목만 재시도하세요." };
+};
+
+export const convertKnownUnit = (qty, fromUnit, toUnit) => {
+  const q = Number(qty);
+  const f = String(fromUnit || "").trim().toLowerCase();
+  const t = String(toUnit || "").trim().toLowerCase();
+  if (!Number.isFinite(q)) return { ok: false, value: null, reason: "수량 미확인" };
+  if (!f || !t) return { ok: false, value: null, reason: "확인 필요" };
+  if (f === t) return { ok: true, value: roundQty2(q), unit: toUnit };
+  if (f === "kg" && t === "g") return { ok: true, value: roundQty2(q * 1000), unit: "g" };
+  if (f === "g" && t === "kg") return { ok: true, value: roundQty2(q / 1000), unit: "kg" };
+  if (f === "l" && t === "ml") return { ok: true, value: roundQty2(q * 1000), unit: "mL" };
+  if (f === "ml" && t === "l") return { ok: true, value: roundQty2(q / 1000), unit: "L" };
+  return { ok: false, value: null, reason: `확인 필요 (${fromUnit}→${toUnit} 자동 환산 불가)` };
+};
+
+// --- P1 / M05: 장보기 — 부분 구매 · 배송 대기 · 대체품 · 영수증 대조 · 멱등 입고 ---
+export const parseQuantityAndUnit = (rawQty, fallbackUnit = "개") => {
+  if (typeof rawQty === "number" && Number.isFinite(rawQty)) {
+    return { qty: Math.max(0, roundQty2(rawQty)), unit: fallbackUnit };
+  }
+  const s = String(rawQty || "").trim();
+  const m = s.match(/(\d+(?:\.\d+)?)\s*([^\d\s].*)?/);
+  if (m) {
+    return { qty: Math.max(0, roundQty2(Number(m[1]))), unit: (m[2] || fallbackUnit).trim() || fallbackUnit };
+  }
+  return { qty: 1, unit: fallbackUnit };
+};
+
+export const normalizeShoppingPurchaseItem = (item = {}) => {
+  const parsed = parseQuantityAndUnit(item.quantity, item.unit || "개");
+  const neededQty = Number.isFinite(Number(item.neededQty)) && Number(item.neededQty) > 0
+    ? roundQty2(Number(item.neededQty))
+    : Math.max(1, parsed.qty || 1);
+  const purchasedQty = Number.isFinite(Number(item.purchasedQty))
+    ? Math.max(0, roundQty2(Number(item.purchasedQty)))
+    : (item.checked ? neededQty : 0);
+  const pendingDeliveryQty = Number.isFinite(Number(item.pendingDeliveryQty))
+    ? Math.max(0, roundQty2(Number(item.pendingDeliveryQty)))
+    : 0;
+  const stockedInQty = Number.isFinite(Number(item.stockedInQty))
+    ? Math.max(0, roundQty2(Number(item.stockedInQty)))
+    : 0;
+  const unpurchasedQty = item.purchaseStatus === "abandoned" || item.purchaseStatus === "cancelled"
+    ? 0
+    : Math.max(0, roundQty2(neededQty - purchasedQty));
+  const unit = String(item.unit || parsed.unit || "개");
+  let purchaseStatus = item.purchaseStatus || "planned";
+  if (!["planned", "partial", "pending_delivery", "purchased", "stocked_in", "substituted", "abandoned", "cancelled"].includes(purchaseStatus)) {
+    purchaseStatus = "planned";
+  }
+  if (purchaseStatus === "planned") {
+    if (stockedInQty >= neededQty && neededQty > 0) purchaseStatus = "stocked_in";
+    else if (pendingDeliveryQty > 0) purchaseStatus = "pending_delivery";
+    else if (purchasedQty > 0 && purchasedQty < neededQty) purchaseStatus = "partial";
+    else if (purchasedQty >= neededQty && neededQty > 0) purchaseStatus = "purchased";
+  }
+  return {
+    ...item,
+    neededQty,
+    purchasedQty,
+    unpurchasedQty,
+    pendingDeliveryQty,
+    stockedInQty,
+    unit,
+    tripId: String(item.tripId || ""),
+    tripLabel: String(item.tripLabel || "회차 미지정"),
+    vendor: String(item.vendor || ""),
+    buyer: String(item.buyer || ""),
+    paymentDate: String(item.paymentDate || ""),
+    receivedDate: String(item.receivedDate || ""),
+    purchaseSourceId: String(item.purchaseSourceId || ""),
+    purchaseStatus,
+    substitution: item.substitution || null,
+    appliedOpIds: Array.isArray(item.appliedOpIds) ? item.appliedOpIds : []
+  };
+};
+
+export const applyShoppingPurchaseAction = (rawItem, action = {}, opId = "") => {
+  const item = normalizeShoppingPurchaseItem(rawItem);
+  const stableOpId = opId || createStableOperationId("shop", [item.id, action.type, action.qty, action.date || ""]);
+  if (item.appliedOpIds.includes(stableOpId)) {
+    return { ok: true, idempotentSkip: true, item, stockInDelta: 0, expenseDelta: 0, opId: stableOpId };
+  }
+  const type = action.type;
+  const nextApplied = [...item.appliedOpIds.slice(-49), stableOpId];
+  let next = { ...item, appliedOpIds: nextApplied, updatedAtMs: Date.now() };
+  let stockInDelta = 0;
+  let expenseDelta = 0;
+
+  if (type === "buy_partial") {
+    const buyQty = Math.max(0, roundQty2(Number(action.qty) || 0));
+    if (buyQty <= 0) return { ok: false, error: "구매 수량을 0보다 크게 입력해 주세요.", item, stockInDelta: 0, expenseDelta: 0, opId: stableOpId };
+    const isDelivery = Boolean(action.isDelivery);
+    next.purchasedQty = roundQty2(item.purchasedQty + buyQty);
+    next.unpurchasedQty = Math.max(0, roundQty2(item.neededQty - next.purchasedQty));
+    if (isDelivery) {
+      // 배송 대기 물건은 수령 전 실제 보유재고로 입고하지 않음
+      next.pendingDeliveryQty = roundQty2(item.pendingDeliveryQty + buyQty);
+      next.purchaseStatus = next.unpurchasedQty > 0 ? "partial" : "pending_delivery";
+    } else {
+      next.purchaseStatus = next.unpurchasedQty > 0 ? "partial" : "purchased";
+    }
+    if (action.paymentDate) next.paymentDate = String(action.paymentDate).slice(0, 10);
+    if (action.vendor) next.vendor = String(action.vendor).trim();
+    if (action.buyer) next.buyer = String(action.buyer).trim();
+    if (action.purchaseSourceId) next.purchaseSourceId = String(action.purchaseSourceId);
+    if (Number(action.paidAmount) > 0) expenseDelta = Math.round(Number(action.paidAmount));
+    next.checked = next.unpurchasedQty <= 0 && next.pendingDeliveryQty <= 0 && next.stockedInQty >= next.neededQty;
+  } else if (type === "receive_delivery") {
+    const recvQty = Math.min(item.pendingDeliveryQty, Math.max(0, roundQty2(Number(action.qty ?? item.pendingDeliveryQty))));
+    if (recvQty <= 0) return { ok: false, error: "수령 대기 수량이 없습니다.", item, stockInDelta: 0, expenseDelta: 0, opId: stableOpId };
+    next.pendingDeliveryQty = Math.max(0, roundQty2(item.pendingDeliveryQty - recvQty));
+    next.stockedInQty = roundQty2(item.stockedInQty + recvQty);
+    next.receivedDate = String(action.receivedDate || getKstTodayStr()).slice(0, 10);
+    next.purchaseStatus = next.pendingDeliveryQty > 0 ? "pending_delivery" : (next.unpurchasedQty > 0 ? "partial" : "stocked_in");
+    next.checked = next.unpurchasedQty <= 0 && next.pendingDeliveryQty <= 0;
+    stockInDelta = recvQty;
+  } else if (type === "stock_in_purchased") {
+    const availableToStock = Math.max(0, roundQty2(item.purchasedQty - item.pendingDeliveryQty - item.stockedInQty));
+    const stockQty = Math.min(availableToStock, Math.max(0, roundQty2(Number(action.qty ?? availableToStock))));
+    if (stockQty <= 0) return { ok: false, error: "입고 가능한 구매 완료 수량이 없습니다 (배송 대기 품목은 수령 후 입고하세요).", item, stockInDelta: 0, expenseDelta: 0, opId: stableOpId };
+    next.stockedInQty = roundQty2(item.stockedInQty + stockQty);
+    next.receivedDate = String(action.receivedDate || getKstTodayStr()).slice(0, 10);
+    next.purchaseStatus = next.unpurchasedQty <= 0 && next.pendingDeliveryQty <= 0 ? "stocked_in" : "partial";
+    next.checked = next.unpurchasedQty <= 0 && next.pendingDeliveryQty <= 0;
+    stockInDelta = stockQty;
+  } else if (type === "substitute") {
+    const subName = String(action.substituteName || "").trim();
+    const subQty = Math.max(0, roundQty2(Number(action.qty) || item.unpurchasedQty || 1));
+    if (!subName || subQty <= 0) return { ok: false, error: "대체품 이름과 수량을 입력해 주세요.", item, stockInDelta: 0, expenseDelta: 0, opId: stableOpId };
+    next.substitution = {
+      originalName: item.name,
+      substituteName: subName,
+      qty: subQty,
+      unit: String(action.unit || item.unit || "개"),
+      reason: String(action.reason || "").trim(),
+      atMs: Date.now()
+    };
+    next.purchasedQty = roundQty2(item.purchasedQty + subQty);
+    next.unpurchasedQty = Math.max(0, roundQty2(item.neededQty - next.purchasedQty));
+    next.purchaseStatus = "substituted";
+    if (action.stockInNow) {
+      next.stockedInQty = roundQty2(item.stockedInQty + subQty);
+      stockInDelta = subQty;
+    }
+  } else if (type === "abandon" || type === "cancel_order") {
+    next.purchaseStatus = type === "abandon" ? "abandoned" : "cancelled";
+    next.pendingDeliveryQty = 0;
+    next.unpurchasedQty = 0;
+    next.cancelReason = String(action.reason || "").trim();
+  } else {
+    return { ok: false, error: `지원하지 않는 장보기 작업(${type})입니다.`, item, stockInDelta: 0, expenseDelta: 0, opId: stableOpId };
+  }
+
+  return { ok: true, idempotentSkip: false, item: next, stockInDelta, expenseDelta, opId: stableOpId };
+};
+
+export const reconcileReceiptWithShopping = (receiptLines = [], shoppingItems = [], existingExpenses = []) => {
+  const normShop = (Array.isArray(shoppingItems) ? shoppingItems : []).map(normalizeShoppingPurchaseItem);
+  const matched = [];
+  let linesGrossSum = 0;
+  let linesDiscountSum = 0;
+  let linesNetSum = 0;
+
+  for (const line of Array.isArray(receiptLines) ? receiptLines : []) {
+    const lName = String(line?.name || "").trim();
+    const lNorm = normalizeIngredientName(lName);
+    const gross = Number(line?.grossPrice ?? line?.price ?? 0) || 0;
+    const discount = Math.max(0, Number(line?.discount ?? 0) || 0);
+    const net = Number.isFinite(Number(line?.netPrice)) ? Number(line.netPrice) : Math.max(0, gross - discount);
+    linesGrossSum += gross;
+    linesDiscountSum += discount;
+    linesNetSum += net;
+
+    const shopHit = normShop.find((s) => {
+      const sNorm = normalizeIngredientName(s.name);
+      return sNorm && lNorm && (sNorm === lNorm || sNorm.includes(lNorm) || lNorm.includes(sNorm));
+    });
+
+    const dupCandidates = (Array.isArray(existingExpenses) ? existingExpenses : []).filter((ex) => {
+      if (!ex || ex.deletedAtMs) return false;
+      const sameAmount = Number(ex.price || ex.amount || 0) === net && net > 0;
+      const sameDate = line?.paymentDate && String(ex.date || "").slice(0, 10) === String(line.paymentDate).slice(0, 10);
+      return sameAmount && sameDate;
+    });
+
+    matched.push({
+      ...line,
+      grossPrice: gross,
+      discount,
+      netPrice: net,
+      matchedShoppingId: shopHit?.id || "",
+      matchedShoppingName: shopHit?.name || "",
+      duplicateCandidates: dupCandidates.map((d) => ({ id: d.id, title: d.title || d.name || "", date: d.date, amount: Number(d.price || d.amount || 0) }))
+    });
+  }
+  return {
+    lines: matched,
+    linesGrossSum: Math.round(linesGrossSum),
+    linesDiscountSum: Math.round(linesDiscountSum),
+    linesNetSum: Math.round(linesNetSum)
+  };
+};
+
+// --- P1 / M08: 식비 분석 — 실제 결제 · 소비원가 · 폐기 · 참고 절감액 · 예산 비교 분리 ---
+export const computeFoodCostAnalysis = ({
+  expenses = [],
+  fridge = [],
+  wasteLogs = [],
+  meals = [],
+  cookedLogs = [],
+  yearMonth = getCurrentYearMonth(),
+  monthlyBudget = 1000000
+} = {}) => {
+  const ym = String(yearMonth || getCurrentYearMonth()).slice(0, 7);
+  const seenSourceIds = new Set();
+  const dedupedPayments = [];
+  const unmatchedLegacy = [];
+  let actualPaymentTotal = 0;
+  let refundAdjustmentTotal = 0;
+  let duplicateBlockedCount = 0;
+
+  for (const ex of Array.isArray(expenses) ? expenses : []) {
+    if (!ex || ex.deletedAtMs) continue;
+    const dStr = String(ex.date || "").slice(0, 10);
+    if (!dStr.startsWith(ym)) continue;
+    const amt = Number(ex.amount ?? ex.price ?? 0);
+    if (!Number.isFinite(amt)) continue;
+
+    // 부분 취소·환불은 원거래와 연결된 실제 조정액으로 반영
+    if (ex.entryType === "refund" || amt < 0) {
+      const adj = amt < 0 ? amt : -Math.abs(amt);
+      refundAdjustmentTotal += adj;
+      actualPaymentTotal += adj;
+      dedupedPayments.push({ ...ex, effectiveAmount: adj, kind: "refund" });
+      continue;
+    }
+
+    const srcKey = String(ex.purchaseSourceId || ex.receiptOpId || "").trim();
+    if (srcKey) {
+      if (seenSourceIds.has(srcKey)) {
+        duplicateBlockedCount += 1;
+        continue;
+      }
+      seenSourceIds.add(srcKey);
+      actualPaymentTotal += amt;
+      dedupedPayments.push({ ...ex, effectiveAmount: amt, kind: "payment" });
+    } else {
+      // 출처 ID가 없는 기존 내역은 자동 병합하지 않고 대조 대상으로 보존
+      actualPaymentTotal += amt;
+      unmatchedLegacy.push(ex);
+      dedupedPayments.push({ ...ex, effectiveAmount: amt, kind: "legacy_unlinked" });
+    }
+  }
+
+  // 소비원가: 실제 확인된 사용량·구매 단가가 있을 때만 계산, 미확인은 0원으로 확정하지 않음
+  let confirmedConsumedCost = 0;
+  let unconfirmedConsumedCount = 0;
+  const consumedDetails = [];
+  const fridgeById = new Map((Array.isArray(fridge) ? fridge : []).filter((f) => f?.id).map((f) => [f.id, f]));
+
+  const usageRecords = [
+    ...(Array.isArray(cookedLogs) ? cookedLogs.filter((l) => l && l.type === "consume" && String(l.date || l.createdAt || "").slice(0, 7) === ym) : []),
+    ...(Array.isArray(meals) ? meals.filter((m) => m && String(m.date || "").slice(0, 7) === ym && Array.isArray(m.consumedIngredientRecords) && m.consumedIngredientRecords.length > 0).flatMap((m) => m.consumedIngredientRecords.map((r) => ({ ...r, mealId: m.id, date: m.date }))) : [])
+  ];
+
+  for (const u of usageRecords) {
+    const usedQty = Number(u.usedQty ?? u.qty);
+    const usedUnit = String(u.unit || "").trim();
+    const refItem = u.fridgeItemId ? fridgeById.get(u.fridgeItemId) : null;
+    const unitPrice = Number.isFinite(Number(u.unitPrice)) && Number(u.unitPrice) > 0
+      ? Number(u.unitPrice)
+      : (refItem && Number(refItem.price) > 0 && Number(refItem.initialQuantity || refItem.quantity) > 0
+          ? Number(refItem.price) / Number(refItem.initialQuantity || refItem.quantity)
+          : null);
+    const priceUnit = String(u.priceUnit || refItem?.unit || "").trim();
+
+    if (!Number.isFinite(usedQty) || usedQty <= 0 || !unitPrice) {
+      unconfirmedConsumedCount += 1;
+      consumedDetails.push({ ...u, estimatedCost: null, status: "미확인" });
+      continue;
+    }
+    if (usedUnit && priceUnit && usedUnit.toLowerCase() !== priceUnit.toLowerCase()) {
+      const conv = convertKnownUnit(usedQty, usedUnit, priceUnit);
+      if (!conv.ok) {
+        unconfirmedConsumedCount += 1;
+        consumedDetails.push({ ...u, estimatedCost: null, status: "단위 불일치(미확인)" });
+        continue;
+      }
+      const c = Math.round(conv.value * unitPrice);
+      confirmedConsumedCost += c;
+      consumedDetails.push({ ...u, estimatedCost: c, status: "추정 산출" });
+    } else {
+      const c = Math.round(usedQty * unitPrice);
+      confirmedConsumedCost += c;
+      consumedDetails.push({ ...u, estimatedCost: c, status: "추정 산출" });
+    }
+  }
+
+  // 폐기 추정액 (결제액에 중복 가산/차감하지 않음)
+  let wasteEstimateTotal = 0;
+  let wasteUnconfirmedCount = 0;
+  for (const w of Array.isArray(wasteLogs) ? wasteLogs : []) {
+    if (!w) continue;
+    const dStr = String(w.date || w.disposedAt || "").slice(0, 10);
+    if (!dStr.startsWith(ym)) continue;
+    const wPrice = Number(w.price ?? w.estimatedLoss);
+    if (Number.isFinite(wPrice) && wPrice > 0) wasteEstimateTotal += Math.round(wPrice);
+    else wasteUnconfirmedCount += 1;
+  }
+
+  // 참고 절감액 (실제 결제액에서 자동 차감하지 않음)
+  let referenceSavingsTotal = 0;
+  for (const ex of Array.isArray(expenses) ? expenses : []) {
+    if (!ex || !String(ex.date || "").startsWith(ym)) continue;
+    if (ex.entryType === "rescued_savings" && Number(ex.referenceSavings) > 0) {
+      referenceSavingsTotal += Math.round(Number(ex.referenceSavings));
+    }
+  }
+
+  const budget = Math.max(0, Number(monthlyBudget) || 0);
+  const budgetRemaining = budget > 0 ? budget - Math.round(actualPaymentTotal) : null;
+  const budgetUsagePct = budget > 0 ? Math.round((actualPaymentTotal / budget) * 100) : null;
+
+  return {
+    yearMonth: ym,
+    actualPaymentTotal: Math.round(actualPaymentTotal),
+    refundAdjustmentTotal: Math.round(refundAdjustmentTotal),
+    confirmedConsumedCost: unconfirmedConsumedCount > 0 && confirmedConsumedCost === 0 ? null : Math.round(confirmedConsumedCost),
+    unconfirmedConsumedCount,
+    wasteEstimateTotal: Math.round(wasteEstimateTotal),
+    wasteUnconfirmedCount,
+    referenceSavingsTotal: Math.round(referenceSavingsTotal),
+    budget,
+    budgetRemaining,
+    budgetUsagePct,
+    duplicateBlockedCount,
+    unmatchedLegacyCount: unmatchedLegacy.length,
+    paymentEntries: dedupedPayments,
+    consumedDetails,
+    basisNote: "실제 결제액(원본 출처 중복 제거·환불 보정 반영), 추정 소비원가, 폐기 추정액, 참고 절감액은 서로 합산·차감하지 않고 독립 집계합니다."
+  };
+};
+
+// --- P1 / M21: 작업별 다중 타이머 · 실측 시각 복원 · 원본 취소 정리 ---
+export const createMultiTimerItem = ({
+  id = "",
+  label = "타이머",
+  durationSec = 300,
+  sourceType = "standalone", // "standalone" | "cooking_step" | "schedule" | "routine" | "baby" | "house_loan" | "car_booking"
+  sourceId = "",
+  stepId = "",
+  occurrenceId = "",
+  autoStart = true,
+  nowMs = Date.now()
+} = {}) => {
+  const dur = Math.max(1, Math.round(Number(durationSec) || 60));
+  return {
+    id: id || `mt-${nowMs}-${Math.random().toString(36).slice(2, 6)}`,
+    label: String(label || "타이머").trim(),
+    sourceType,
+    sourceId: String(sourceId || ""),
+    stepId: String(stepId || ""),
+    occurrenceId: String(occurrenceId || ""),
+    durationSec: dur,
+    startedAtMs: autoStart ? nowMs : null,
+    targetEndMs: autoStart ? nowMs + dur * 1000 : null,
+    pausedRemainingSec: autoStart ? null : dur,
+    status: autoStart ? "running" : "paused", // "running" | "paused" | "finished" | "cancelled"
+    notifiedDeviceIds: [],
+    updatedAtMs: nowMs
+  };
+};
+
+export const computeMultiTimerRemainingSec = (timer, nowMs = Date.now()) => {
+  if (!timer) return 0;
+  if (timer.status === "finished" || timer.status === "cancelled") return 0;
+  if (timer.status === "paused") {
+    return Math.max(0, Math.round(Number(timer.pausedRemainingSec ?? timer.durationSec) || 0));
+  }
+  if (Number.isFinite(Number(timer.targetEndMs))) {
+    return Math.max(0, Math.ceil((Number(timer.targetEndMs) - nowMs) / 1000));
+  }
+  return Math.max(0, Math.round(Number(timer.durationSec) || 0));
+};
+
+export const reconcileMultiTimersAfterWake = (timers = [], nowMs = Date.now()) => {
+  return (Array.isArray(timers) ? timers : []).map((t) => {
+    if (!t || t.status !== "running") return t;
+    const rem = computeMultiTimerRemainingSec(t, nowMs);
+    if (rem <= 0) {
+      return { ...t, status: "finished", finishedAtMs: t.finishedAtMs || Number(t.targetEndMs) || nowMs, updatedAtMs: nowMs };
+    }
+    return t;
+  });
+};
+
+export const cancelLinkedAlarmsAndTimers = ({ timers = [], alarms = [], sourceType = "", sourceId = "", occurrenceId = "" } = {}) => {
+  if (!sourceType || !sourceId) return { timers, alarms, removedTimerIds: [], removedAlarmIds: [] };
+  const matchesTarget = (entry) => {
+    if (!entry) return false;
+    if (entry.sourceType !== sourceType || entry.sourceId !== sourceId) return false;
+    if (occurrenceId && entry.occurrenceId && entry.occurrenceId !== occurrenceId) return false;
+    return true;
+  };
+  const removedTimerIds = [];
+  const nextTimers = (Array.isArray(timers) ? timers : []).filter((t) => {
+    if (matchesTarget(t)) {
+      removedTimerIds.push(t.id);
+      return false;
+    }
+    return true;
+  });
+  const removedAlarmIds = [];
+  const nextAlarms = (Array.isArray(alarms) ? alarms : []).filter((a) => {
+    if (matchesTarget(a)) {
+      removedAlarmIds.push(a.id);
+      return false;
+    }
+    return true;
+  });
+  return { timers: nextTimers, alarms: nextAlarms, removedTimerIds, removedAlarmIds };
+};
+
+// --- P1 / M06: 동시조리 — 화구/도구 제약 · 단계별 타이머 · 사용자 수정 보존 ---
+export const DEFAULT_COOKING_RESOURCES = {
+  burners: 2,
+  microwave: 1,
+  pots: 2,
+  pans: 2
+};
+
+export const buildParallelCookingPlan = (recipes = [], resources = DEFAULT_COOKING_RESOURCES) => {
+  const cap = {
+    burner: Math.max(1, Number(resources?.burners) || 2),
+    microwave: Math.max(0, Number(resources?.microwave) || 1),
+    pot: Math.max(1, Number(resources?.pots) || 2),
+    pan: Math.max(1, Number(resources?.pans) || 2),
+    hands: 1
+  };
+  const allSteps = [];
+  (Array.isArray(recipes) ? recipes : []).forEach((rec, rIdx) => {
+    if (!rec) return;
+    const rawSteps = Array.isArray(rec.structuredSteps) && rec.structuredSteps.length > 0
+      ? rec.structuredSteps
+      : String(rec.stepsText || "")
+          .split(/\r?\n/)
+          .map((s) => s.trim())
+          .filter(Boolean)
+          .map((txt, sIdx) => ({
+            id: `${rec.id || `r${rIdx}`}-s${sIdx + 1}`,
+            title: txt,
+            phase: /썰|손질|씻|준비/.test(txt) ? "준비" : /끓|볶|굽|삶|찌|조림|데치/.test(txt) ? "조리" : /불리|식히|재우|대기/.test(txt) ? "대기" : "조리",
+            durationMin: (() => {
+              const m = txt.match(/(\d+)\s*분/);
+              return m ? Math.max(1, Number(m[1])) : 5;
+            })(),
+            isEstimatedTime: !/(\d+)\s*분/.test(txt),
+            needsHands: !/끓이|불리|식히|재우|대기|전자레인지/.test(txt),
+            tool: /전자레인지|렌지/.test(txt) ? "microwave" : /팬|볶|굽/.test(txt) ? "pan" : /끓|국|찌개|냄비|삶/.test(txt) ? "burner" : "none",
+            needsBurner: /끓|볶|굽|삶|찌|조림|데치|팬|냄비/.test(txt) && !/전자레인지|렌지/.test(txt)
+          }));
+    rawSteps.forEach((st, sIdx) => {
+      const sid = st.id || `${rec.id || `r${rIdx}`}-s${sIdx + 1}`;
+      allSteps.push({
+        id: sid,
+        recipeId: rec.id || `r${rIdx}`,
+        recipeTitle: rec.title || `요리 ${rIdx + 1}`,
+        orderInRecipe: sIdx,
+        prevStepId: sIdx > 0 ? (rawSteps[sIdx - 1].id || `${rec.id || `r${rIdx}`}-s${sIdx}`) : "",
+        title: String(st.title || "").trim(),
+        phase: st.phase || "조리",
+        durationMin: Math.max(1, Math.round(Number(st.durationMin) || 5)),
+        isEstimatedTime: Boolean(st.isEstimatedTime),
+        needsHands: st.needsHands !== false,
+        needsBurner: Boolean(st.needsBurner || st.tool === "burner" || st.tool === "pan" || st.tool === "pot"),
+        tool: st.tool || "none",
+        status: st.status || "pending"
+      });
+    });
+  });
+
+  // Discrete minute-by-minute resource-constrained scheduler (prevents burner/hands/tool conflicts)
+  const scheduled = [];
+  const endByStepId = new Map();
+  const usage = { burner: {}, microwave: {}, pot: {}, pan: {}, hands: {} };
+  let adjustedForResourceCount = 0;
+
+  const canPlace = (step, startMin) => {
+    for (let t = startMin; t < startMin + step.durationMin; t++) {
+      if (step.needsHands && (usage.hands[t] || 0) >= cap.hands) return false;
+      if (step.needsBurner && (usage.burner[t] || 0) >= cap.burner) return false;
+      if (step.tool === "microwave" && cap.microwave > 0 && (usage.microwave[t] || 0) >= cap.microwave) return false;
+      if (step.tool === "pot" && (usage.pot[t] || 0) >= cap.pot) return false;
+      if (step.tool === "pan" && (usage.pan[t] || 0) >= cap.pan) return false;
+    }
+    return true;
+  };
+
+  const place = (step, startMin) => {
+    for (let t = startMin; t < startMin + step.durationMin; t++) {
+      if (step.needsHands) usage.hands[t] = (usage.hands[t] || 0) + 1;
+      if (step.needsBurner) usage.burner[t] = (usage.burner[t] || 0) + 1;
+      if (step.tool === "microwave" && cap.microwave > 0) usage.microwave[t] = (usage.microwave[t] || 0) + 1;
+      if (step.tool === "pot") usage.pot[t] = (usage.pot[t] || 0) + 1;
+      if (step.tool === "pan") usage.pan[t] = (usage.pan[t] || 0) + 1;
+    }
+    const endMin = startMin + step.durationMin;
+    endByStepId.set(step.id, endMin);
+    scheduled.push({ ...step, startMin, endMin });
+  };
+
+  // Schedule step by step in interleaved order (longer-running dishes first)
+  const pending = [...allSteps];
+  let safety = 0;
+  while (pending.length > 0 && safety < 500) {
+    safety += 1;
+    const idx = pending.findIndex((s) => !s.prevStepId || endByStepId.has(s.prevStepId));
+    const step = pending.splice(idx >= 0 ? idx : 0, 1)[0];
+    const earliest = step.prevStepId ? (endByStepId.get(step.prevStepId) || 0) : 0;
+    let startMin = earliest;
+    while (!canPlace(step, startMin) && startMin < 600) {
+      startMin += 1;
+    }
+    if (startMin > earliest) adjustedForResourceCount += 1;
+    place(step, startMin);
+  }
+
+  scheduled.sort((a, b) => a.startMin - b.startMin || a.endMin - b.endMin);
+  const totalEstimatedMin = scheduled.reduce((mx, s) => Math.max(mx, s.endMin), 0);
+  const activeHandsMin = scheduled.filter((s) => s.needsHands).reduce((acc, s) => acc + s.durationMin, 0);
+  const peakBurners = Object.values(usage.burner).reduce((mx, v) => Math.max(mx, v), 0);
+
+  return {
+    steps: scheduled,
+    totalEstimatedMin,
+    activeHandsMin,
+    peakBurners,
+    maxBurners: cap.burner,
+    adjustedForResourceCount,
+    hasEstimatedTimes: scheduled.some((s) => s.isEstimatedTime)
+  };
+};
+
+export const advanceParallelCookingStep = (session, stepId, action = "complete") => {
+  if (!session || !Array.isArray(session.steps)) return session;
+  const nowMs = Date.now();
+  const nextSteps = session.steps.map((s) => {
+    if (s.id !== stepId) return s;
+    if (action === "complete") return { ...s, status: "done", completedAtMs: nowMs };
+    if (action === "skip") return { ...s, status: "skipped", updatedAtMs: nowMs };
+    if (action === "start") return { ...s, status: "active", startedAtMs: nowMs };
+    if (action === "reset") return { ...s, status: "pending", updatedAtMs: nowMs };
+    return s;
+  });
+  return { ...session, steps: nextSteps, updatedAtMs: nowMs };
+};
+
+// --- P1 / M07: AI 비교 — 재고 우선 / 짧은 조리 / 설거지 적게 ---
+export const DEFAULT_AI_COMPARE_STRATEGIES = [
+  { id: "stock_first", label: "재고 우선", priority: 1, focus: "보유·임박 재료를 최우선 활용해 추가 구매를 최소화" },
+  { id: "quick_cook", label: "짧은 조리", priority: 2, focus: "총 조리시간과 직접 손이 가는 시간을 최소화" },
+  { id: "less_dishes", label: "설거지 적게", priority: 3, focus: "원팬·원팟·전자레인지 등 조리 도구 수를 최소화" }
+];
+
+export const evaluateAiCompareCandidate = (candidate = {}, fridgeList = [], resources = DEFAULT_COOKING_RESOURCES) => {
+  const activeFridge = (Array.isArray(fridgeList) ? fridgeList : []).filter((it) => {
+    if (!it || it.disposedAtMs) return false;
+    if (Number(it.quantity ?? 0) <= 0) return false;
+    if (it.expiryDate && getDaysDiff(it.expiryDate) < 0) return false; // 확정 만료 제외
+    return true;
+  });
+  const ingredients = Array.isArray(candidate.ingredients)
+    ? candidate.ingredients
+    : String(candidate.ingredientsText || "").split(/[+,\n]+/).map((s) => s.trim()).filter(Boolean);
+
+  const confirmedInStock = [];
+  const needToBuy = [];
+  const unitCheckNeeded = [];
+
+  for (const rawIng of ingredients) {
+    const parsed = typeof rawIng === "string" ? parseRecipeIngredientToken(rawIng) : { name: rawIng.name || "", qty: rawIng.qty || 1, unit: rawIng.unit || "개" };
+    if (!parsed.name) continue;
+    const norm = normalizeIngredientName(parsed.name);
+    const hit = activeFridge.find((f) => {
+      const fn = normalizeIngredientName(f.name);
+      return fn && norm && (fn === norm || fn.includes(norm) || norm.includes(fn));
+    });
+    if (!hit) {
+      needToBuy.push({ name: parsed.name, qty: parsed.qty, unit: parsed.unit, estimatedPrice: rawIng.price ? Number(rawIng.price) : null });
+    } else {
+      const fUnit = String(hit.unit || "개");
+      const conv = convertKnownUnit(parsed.qty, parsed.unit, fUnit);
+      if (!conv.ok) {
+        unitCheckNeeded.push({ name: parsed.name, need: `${parsed.qty}${parsed.unit}`, stock: formatFridgeQtyUnit(hit.quantity, hit.unit), reason: "확인 필요" });
+      }
+      confirmedInStock.push({ name: hit.name, stock: formatFridgeQtyUnit(hit.quantity, hit.unit), expiryDate: hit.expiryDate || "" });
+    }
+  }
+
+  const hasAllPrices = needToBuy.length > 0 && needToBuy.every((x) => Number.isFinite(x.estimatedPrice) && x.estimatedPrice > 0);
+  const additionalCostLabel = needToBuy.length === 0
+    ? "0원 (추가 구매 없음)"
+    : hasAllPrices
+      ? `${needToBuy.reduce((a, b) => a + b.estimatedPrice, 0).toLocaleString()}원`
+      : "가격 미확인";
+
+  let totalTimeMin = Number(candidate.totalTimeMin) || null;
+  let activeTimeMin = Number(candidate.activeTimeMin) || null;
+  let timeVerifiedByM06 = false;
+  if (Array.isArray(candidate.structuredSteps) && candidate.structuredSteps.length > 0) {
+    const plan = buildParallelCookingPlan([candidate], resources);
+    totalTimeMin = plan.totalEstimatedMin;
+    activeTimeMin = plan.activeHandsMin;
+    timeVerifiedByM06 = !plan.hasEstimatedTimes;
+  }
+
+  return {
+    ...candidate,
+    confirmedInStock,
+    needToBuy,
+    unitCheckNeeded,
+    additionalCostLabel,
+    totalTimeMin,
+    activeTimeMin,
+    timeBasis: timeVerifiedByM06 ? "단계 검증됨" : "추정치",
+    toolCount: Number(candidate.toolCount) || (Array.isArray(candidate.tools) ? candidate.tools.length : null)
+  };
+};
+
+// --- P2 / M09: 일정 준비 목록 · 일정 이동 시 영향 미리보기 · 겹침 감지 ---
+export const createPrepItem = ({
+  id = "",
+  title = "",
+  offsetMinutesBefore = 60,
+  dueDate = "",
+  assignee = "공통",
+  sourceScheduleId = "",
+  sourceVersion = 1,
+  manuallyAdjusted = false
+} = {}) => ({
+  id: id || `prep-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+  title: String(title || "").trim(),
+  offsetMinutesBefore: Number.isFinite(Number(offsetMinutesBefore)) ? Number(offsetMinutesBefore) : 60,
+  dueDate: String(dueDate || ""),
+  assignee: String(assignee || "공통"),
+  done: false,
+  manuallyAdjusted: Boolean(manuallyAdjusted),
+  sourceLink: createSourceLink({ sourceType: "schedule", sourceId: sourceScheduleId, sourceVersion, linkMode: "derived_task" })
+});
+
+export const computeSchedulePrepImpact = ({
+  schedule = {},
+  newDate = "",
+  newTime = "",
+  prepItems = [],
+  allSchedules = [],
+  travelMinutes = null // 사용자 입력 또는 검증 경로값만 사용 (미입력 시 null)
+} = {}) => {
+  const oldDate = String(schedule.date || "").slice(0, 10);
+  const nextDate = String(newDate || oldDate).slice(0, 10);
+  const oldParsed = parseKstDateStr(oldDate);
+  const newParsed = parseKstDateStr(nextDate);
+  const deltaDays = oldParsed && newParsed ? Math.round((newParsed.utcMs - oldParsed.utcMs) / 86400000) : 0;
+
+  const autoMoveList = [];
+  const manualReviewList = [];
+
+  for (const p of Array.isArray(prepItems) ? prepItems : []) {
+    if (!p || p.sourceLink?.sourceId !== schedule.id) continue;
+    const nextDue = p.dueDate ? shiftKstDateStr(p.dueDate, deltaDays) : nextDate;
+    if (p.manuallyAdjusted) {
+      manualReviewList.push({ ...p, currentDueDate: p.dueDate || oldDate, suggestedDueDate: nextDue });
+    } else {
+      autoMoveList.push({ ...p, currentDueDate: p.dueDate || oldDate, nextDueDate: nextDue });
+    }
+  }
+
+  // 같은 담당자의 일정 겹침 및 준비시간 부족 점검
+  const targetMembers = toSafeArray(schedule.members);
+  const targetStartMin = newTime ? toTimeMinutes(newTime, -1) : (schedule.time ? toTimeMinutes(schedule.time, -1) : -1);
+  const overlaps = (Array.isArray(allSchedules) ? allSchedules : []).filter((s) => {
+    if (!s || s.id === schedule.id || String(s.date || "").slice(0, 10) !== nextDate) return false;
+    const sMembers = toSafeArray(s.members);
+    const sharedMember = targetMembers.length === 0 || sMembers.length === 0 || targetMembers.some((m) => sMembers.includes(m));
+    if (!sharedMember) return false;
+    if (targetStartMin >= 0 && s.time) {
+      const sMin = toTimeMinutes(s.time, -1);
+      return Math.abs(sMin - targetStartMin) < 60;
+    }
+    return false;
+  });
+
+  const maxPrepOffset = autoMoveList.reduce((mx, x) => Math.max(mx, Number(x.offsetMinutesBefore) || 0), 0);
+  const totalNeededLeadMin = maxPrepOffset + (Number.isFinite(Number(travelMinutes)) ? Number(travelMinutes) : 0);
+
+  return {
+    deltaDays,
+    autoMoveList,
+    manualReviewList,
+    overlaps,
+    travelMinutes: Number.isFinite(Number(travelMinutes)) ? Number(travelMinutes) : null,
+    totalNeededLeadMin
+  };
+};
+
+// --- P2 / M10: 루틴 이번 회차만 예외 (담당자 · 시각 · 건너뜀 · 메모) ---
+export const makeRoutineExceptionKey = (routineId, kstDateStr, occurrence = 1) => {
+  const id = String(routineId || "").trim();
+  const d = String(kstDateStr || getKstTodayStr()).slice(0, 10);
+  const occ = Math.max(1, Number(occurrence) || 1);
+  return `${id}__${d}__${occ}`;
+};
+
+export const resolveRoutineOccurrenceWithException = (rt, dateStr, occurrence = 1, exceptionsMap = {}, routineLogs = {}) => {
+  const dStr = String(dateStr || getKstTodayStr()).slice(0, 10);
+  const occ = Math.max(1, Number(occurrence) || 1);
+  const exKey = makeRoutineExceptionKey(rt?.id, dStr, occ);
+  const exc = exceptionsMap && typeof exceptionsMap === "object" ? exceptionsMap[exKey] || null : null;
+  const logKey = makeRoutineLogKey(rt?.id, dStr, occ);
+  const logEntry = routineLogs && typeof routineLogs === "object" ? routineLogs[logKey] || null : null;
+  const baseRule = getRoutineRuleForDate(rt, dStr) || rt || {};
+
+  // 이미 완료한 회차를 수정해도 완료 사실을 자동 취소하지 않음
+  const isDone = Boolean(logEntry && logEntry.done === true);
+  return {
+    exceptionKey: exKey,
+    hasException: Boolean(exc),
+    effectiveAssignee: exc?.assignee || (isDone && logEntry?.completedAssignee ? logEntry.completedAssignee : baseRule.assignee || "공통"),
+    effectiveTime: exc?.scheduledTime !== undefined && exc?.scheduledTime !== "" ? exc.scheduledTime : (baseRule.scheduledTime || ""),
+    effectiveSkipped: Boolean(exc?.skipped || logEntry?.skipped),
+    effectiveMemo: exc?.memo !== undefined ? exc.memo : (baseRule.memo || ""),
+    isDone,
+    completedAtMs: logEntry?.updatedAtMs || null,
+    exception: exc
+  };
+};
+
+// --- P2 / M14: 가족공지 — 유형 · 수신자별 확인/업무 완료 분리 · 기한 투표 ---
+export const NOTICE_WORKFLOW_TYPES = ["전달", "확인 요청", "할 일", "선택 요청"];
+
+export const recordNoticeAck = (notice, uid, actorName, ackType = "confirmed") => {
+  if (!notice || !uid) return { ok: false, error: "로그인 사용자 정보가 필요합니다.", notice };
+  const noticeVersion = Math.max(1, Number(notice.noticeVersion || notice.version) || 1);
+  const acks = notice.acks && typeof notice.acks === "object" ? { ...notice.acks } : {};
+  const prev = acks[uid] || {};
+  const nowMs = Date.now();
+  // 수신자는 자신의 확인 상태만 갱신 (타인 명의 불가)
+  acks[uid] = {
+    uid,
+    actorName: String(actorName || prev.actorName || "가족"),
+    viewedAtMs: prev.viewedAtMs || nowMs,
+    confirmedAtMs: ackType === "confirmed" ? nowMs : (prev.confirmedAtMs || null),
+    confirmedVersion: ackType === "confirmed" ? noticeVersion : (prev.confirmedVersion || 0)
+  };
+  return { ok: true, notice: { ...notice, noticeVersion, acks, updatedAtMs: nowMs } };
+};
+
+export const castNoticeVote = (notice, uid, optionId, nowMs = Date.now()) => {
+  if (!notice || !uid) return { ok: false, error: "로그인 사용자 정보가 필요합니다.", notice };
+  const poll = notice.poll;
+  if (!poll || !Array.isArray(poll.options) || !poll.options.some((o) => o.id === optionId)) {
+    return { ok: false, error: "유효한 투표 선택지가 아닙니다.", notice };
+  }
+  if (poll.deadlineMs && nowMs > Number(poll.deadlineMs)) {
+    return { ok: false, error: "투표 기한이 마감되었습니다.", notice };
+  }
+  if (Array.isArray(poll.allowedUids) && poll.allowedUids.length > 0 && !poll.allowedUids.includes(uid)) {
+    return { ok: false, error: "투표 참여 권한이 없습니다.", notice };
+  }
+  const votesByUid = poll.votesByUid && typeof poll.votesByUid === "object" ? { ...poll.votesByUid } : {};
+  // 중복 투표 방지 & 본인 선택만 수정
+  votesByUid[uid] = { optionId, votedAtMs: nowMs };
+  return {
+    ok: true,
+    notice: {
+      ...notice,
+      poll: { ...poll, votesByUid },
+      updatedAtMs: nowMs
+    }
+  };
+};
+
+export const updateNoticeWithVersionCheck = (prevNotice, nextFields = {}, requireReconfirm = false) => {
+  const prevVer = Math.max(1, Number(prevNotice?.noticeVersion || prevNotice?.version) || 1);
+  const nextVer = requireReconfirm ? prevVer + 1 : prevVer;
+  return {
+    ...prevNotice,
+    ...nextFields,
+    noticeVersion: nextVer,
+    lastMajorChangeAtMs: requireReconfirm ? Date.now() : (prevNotice?.lastMajorChangeAtMs || 0),
+    updatedAtMs: Date.now()
+  };
+};
+
+// --- P2 / M15: 공유노트 연결 카드 — 원본 참조 vs 작성 당시 고정 복사 ---
+export const LINKED_CARD_TYPES = [
+  { id: "meal_date", label: "🍽️ 선택 날짜 식단" },
+  { id: "routine_today", label: "🔄 오늘 루틴" },
+  { id: "outing_prep", label: "🌟 나들이 준비" },
+  { id: "house_location", label: "🏠 물건 위치" }
+];
+
+export const resolveSharedNoteLinkedCard = (card, liveContext = {}) => {
+  if (!card) return { status: "missing", title: "알 수 없는 카드", lines: [] };
+  const mode = card.linkMode === "snapshot" ? "snapshot" : "reference";
+  if (mode === "snapshot") {
+    return {
+      status: "snapshot",
+      title: card.snapshotTitle || card.title || "고정 복사 카드",
+      lines: Array.isArray(card.snapshotLines) ? card.snapshotLines : [],
+      sourceVersion: card.sourceVersion || 1,
+      snapshotAtMs: card.snapshotAtMs || 0,
+      badge: "📌 고정 복사"
+    };
+  }
+  const { meals = [], routines = [], routineLogs = {}, bucketList = [], houseItems = [], canViewTabFn = () => true, todayStr = getKstTodayStr() } = liveContext;
+  const effectiveDate = card.dateMode === "dynamic_today" ? todayStr : (card.targetDate || todayStr);
+
+  if (card.cardType === "meal_date") {
+    if (!canViewTabFn("daily")) return { status: "no_permission", title: "권한 없음", lines: ["이 항목을 볼 권한이 없습니다."], badge: "🔒 권한 없음" };
+    const dayMeals = meals.filter((m) => String(m.date || "").slice(0, 10) === effectiveDate);
+    return {
+      status: "live",
+      title: `🍽️ ${effectiveDate} 식단 (${card.dateMode === "dynamic_today" ? "오늘 연동" : "지정일"})`,
+      lines: dayMeals.length > 0 ? dayMeals.map((m) => `[${m.slot || "식사"}] ${m.menu || ""}`) : ["등록된 식단이 없습니다."],
+      badge: "🔗 원본 참조"
+    };
+  }
+  if (card.cardType === "routine_today") {
+    if (!canViewTabFn("routines")) return { status: "no_permission", title: "권한 없음", lines: ["이 항목을 볼 권한이 없습니다."], badge: "🔒 권한 없음" };
+    const summary = computeRoutineDaySummary(routines, effectiveDate, routineLogs, { todayStr });
+    return {
+      status: "live",
+      title: `🔄 ${effectiveDate} 루틴 (${summary.doneCount}/${summary.scheduledCount})`,
+      lines: summary.scheduledItems.slice(0, 8).map((x) => `${x.status.done ? "☑" : "☐"} ${x.routine.title}`),
+      badge: "🔗 원본 참조"
+    };
+  }
+  if (card.cardType === "outing_prep") {
+    if (!canViewTabFn("bucket")) return { status: "no_permission", title: "권한 없음", lines: ["이 항목을 볼 권한이 없습니다."], badge: "🔒 권한 없음" };
+    const place = bucketList.find((b) => b.id === card.sourceId);
+    if (!place) return { status: "deleted", title: "삭제되거나 이동된 나들이", lines: ["원본 나들이 항목을 찾을 수 없습니다."], badge: "⚠️ 원본 없음" };
+    return {
+      status: "live",
+      title: `🌟 ${place.title || "나들이"}`,
+      lines: [
+        place.address ? `위치: ${place.address}` : "",
+        place.memo ? `메모: ${place.memo}` : "",
+        place.outingInfo?.parking ? `주차: ${place.outingInfo.parking}` : ""
+      ].filter(Boolean),
+      badge: "🔗 원본 참조"
+    };
+  }
+  if (card.cardType === "house_location") {
+    if (!canViewTabFn("house")) return { status: "no_permission", title: "권한 없음", lines: ["이 항목을 볼 권한이 없습니다."], badge: "🔒 권한 없음" };
+    const hi = houseItems.find((h) => h.id === card.sourceId);
+    if (!hi) return { status: "deleted", title: "삭제된 물건", lines: ["원본 살림수첩 물건을 찾을 수 없습니다."], badge: "⚠️ 원본 없음" };
+    return {
+      status: "live",
+      title: `🏠 ${hi.title || "물건"}`,
+      lines: [
+        `원래 위치: ${hi.room || ""} ${hi.detailLoc || ""}`.trim(),
+        hi.itemStatus ? `현재 상태: ${hi.itemStatus}` : ""
+      ].filter(Boolean),
+      badge: "🔗 원본 참조"
+    };
+  }
+  return { status: "missing", title: "연결 카드", lines: [], badge: "⚠️ 미지원" };
+};
+
+// --- P2 / M16: 나들이 — 조건 비교 · 방문 회차 분리 · 회고 ---
+export const compareOutingCandidates = (places = [], criteria = {}) => {
+  const { indoorOnly = false, strollerRequired = false, maxBudget = null, nursingRoomRequired = false } = criteria || {};
+  return (Array.isArray(places) ? places : [])
+    .filter((p) => p && !p.deletedAtMs)
+    .map((p) => {
+      const info = p.outingInfo || {};
+      const visits = Array.isArray(p.visits) ? p.visits : [];
+      const revisitScore = visits.reduce((acc, v) => acc + (v.wouldRevisit === "yes" ? 2 : v.wouldRevisit === "maybe" ? 1 : 0), 0);
+      let fitScore = 0;
+      const warnings = [];
+      const verifyChecklist = [];
+
+      if (indoorOnly && info.indoorOutdoor === "야외") warnings.push("야외 장소");
+      else fitScore += 2;
+      if (strollerRequired && info.strollerAccess === "불편") warnings.push("유모차 불편");
+      else if (info.strollerAccess === "편함") fitScore += 2;
+      if (nursingRoomRequired && info.nursingRoom !== "있음") warnings.push("수유실 확인 필요");
+      if (maxBudget && Number(info.actualSpend) > Number(maxBudget)) warnings.push("예산 초과 가능");
+
+      if (!info.verifiedHoursDate) verifyChecklist.push("영업시간 확인 필요");
+      if (!info.verifiedPriceDate) verifyChecklist.push("입장료/가격 확인 필요");
+
+      return {
+        place: p,
+        fitScore: fitScore + revisitScore,
+        visitCount: visits.length,
+        warnings,
+        verifyChecklist
+      };
+    })
+    .sort((a, b) => b.fitScore - a.fitScore);
+};
+
+export const createOutingVisitSession = (place, visitData = {}) => {
+  const prevVisits = Array.isArray(place?.visits) ? place.visits : [];
+  const visitId = visitData.visitId || `visit-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+  const newVisit = {
+    visitId,
+    visitNo: prevVisits.length + 1,
+    date: String(visitData.date || getKstTodayStr()).slice(0, 10),
+    attendees: toSafeArray(visitData.attendees),
+    status: visitData.status || "planned", // "planned" | "prepping" | "visited"
+    linkedScheduleId: String(visitData.linkedScheduleId || ""),
+    linkedNoteId: String(visitData.linkedNoteId || ""),
+    actualDurationMin: visitData.actualDurationMin ? Number(visitData.actualDurationMin) : null,
+    actualSpend: visitData.actualSpend ? Number(visitData.actualSpend) : null,
+    wouldRevisit: visitData.wouldRevisit || "", // "yes" | "maybe" | "no"
+    kidReaction: String(visitData.kidReaction || ""),
+    reviewMemo: String(visitData.reviewMemo || ""),
+    createdAtMs: Date.now()
+  };
+  return {
+    ...place,
+    visits: [...prevVisits, newVisit],
+    updatedAtMs: Date.now()
+  };
+};
+
+// --- P3 / M11: 수유·생활 — 기록자 · 중복 후보 · 자정 넘김 · 유축 모유 배치 ---
+export const detectBabyActivityDuplicates = (existing = [], candidate = {}, windowMin = 20) => {
+  if (!candidate || !candidate.type || !candidate.childId) return [];
+  const cStart = Number(candidate.startMs) || Date.now();
+  const winMs = Math.max(1, Number(windowMin) || 20) * 60000;
+  return (Array.isArray(existing) ? existing : [])
+    .filter((a) => {
+      if (!a || (candidate.id && a.id === candidate.id)) return false;
+      if (a.childId !== candidate.childId || a.type !== candidate.type) return false;
+      const aStart = Number(a.startMs) || 0;
+      return Math.abs(aStart - cStart) <= winMs;
+    })
+    .map((a) => ({
+      existing: a,
+      diffMin: Math.round(Math.abs((Number(a.startMs) || 0) - cStart) / 60000),
+      sameAmount: Number(a.amount || 0) === Number(candidate.amount || 0)
+    }));
+};
+
+export const computeBabyCrossMidnightStats = (activities = [], targetDateStr = getKstTodayStr(), nowMs = Date.now()) => {
+  const dayStartMs = new Date(`${String(targetDateStr).slice(0, 10)}T00:00:00+09:00`).getTime();
+  const dayEndMs = dayStartMs + 86400000;
+  const rolling24StartMs = nowMs - 86400000;
+
+  let dailySleepMin = 0;
+  let rolling24SleepMin = 0;
+  let dailyFeedMl = 0;
+  let rolling24FeedMl = 0;
+
+  const overlapMin = (s, e, winS, winE) => {
+    const ov = Math.min(e, winE) - Math.max(s, winS);
+    return ov > 0 ? Math.round(ov / 60000) : 0;
+  };
+
+  for (const a of Array.isArray(activities) ? activities : []) {
+    if (!a) continue;
+    const s = Number(a.startMs);
+    if (!Number.isFinite(s)) continue;
+    const e = Number.isFinite(Number(a.endMs)) && Number(a.endMs) > s
+      ? Number(a.endMs)
+      : s + Math.max(0, Number(a.durationMin) || 0) * 60000;
+    if (a.type === "수면") {
+      dailySleepMin += overlapMin(s, e, dayStartMs, dayEndMs);
+      rolling24SleepMin += overlapMin(s, e, rolling24StartMs, nowMs);
+    }
+    if (["분유", "유축수유"].includes(a.type) && Number(a.amount) > 0) {
+      if (s >= dayStartMs && s < dayEndMs) dailyFeedMl += Number(a.amount);
+      if (s >= rolling24StartMs && s <= nowMs) rolling24FeedMl += Number(a.amount);
+    }
+  }
+  return {
+    targetDateStr,
+    dailySleepMin,
+    rolling24SleepMin,
+    dailyFeedMl,
+    rolling24FeedMl
+  };
+};
+
+export const createBreastmilkBatchFromPump = (pumpActivity, existingBatches = [], opts = {}) => {
+  if (!pumpActivity || !pumpActivity.id) return { ok: false, error: "유축 기록 정보가 필요합니다." };
+  const dup = (Array.isArray(existingBatches) ? existingBatches : []).find((b) => b && b.pumpActivityId === pumpActivity.id);
+  if (dup) {
+    return { ok: true, alreadyExists: true, batch: dup };
+  }
+  const initialMl = Math.max(0, roundQty2(Number(opts.initialMl ?? pumpActivity.amount) || 0));
+  if (initialMl <= 0) return { ok: false, error: "유축량(mL)이 0보다 커야 배치를 생성할 수 있습니다." };
+  const nowMs = Date.now();
+  return {
+    ok: true,
+    alreadyExists: false,
+    batch: {
+      id: `bm-${nowMs}-${Math.random().toString(36).slice(2, 6)}`,
+      pumpActivityId: pumpActivity.id,
+      childId: pumpActivity.childId || "시율",
+      pumpedAtMs: Number(pumpActivity.startMs) || nowMs,
+      initialMl,
+      remainingMl: initialMl,
+      transferredOutMl: 0,
+      fedMl: 0,
+      discardedMl: 0,
+      container: String(opts.container || "저장팩"),
+      storageLocation: String(opts.storageLocation || "냉장실"), // "실온" | "냉장실" | "냉동실"
+      storageGuidelineStatus: String(opts.storageGuidelineStatus || "확인 필요"),
+      status: "stored", // "stored" | "thawed" | "depleted" | "discarded"
+      transfers: [],
+      appliedOpIds: [],
+      logs: [{ type: "create", ml: initialMl, atMs: nowMs, memo: "유축 배치 생성" }],
+      updatedAtMs: nowMs
+    }
+  };
+};
+
+export const applyBreastmilkBatchOperation = (batch, op = {}) => {
+  if (!batch) return { ok: false, error: "모유 배치를 찾을 수 없습니다." };
+  const opId = op.opId || createStableOperationId("bmop", [batch.id, op.type, op.ml, op.targetBottleId || ""]);
+  const applied = Array.isArray(batch.appliedOpIds) ? batch.appliedOpIds : [];
+  if (applied.includes(opId)) {
+    return { ok: true, idempotentSkip: true, batch, opId };
+  }
+  const ml = Math.max(0, roundQty2(Number(op.ml) || 0));
+  const nowMs = Date.now();
+  const next = {
+    ...batch,
+    appliedOpIds: [...applied.slice(-49), opId],
+    transfers: Array.isArray(batch.transfers) ? [...batch.transfers] : [],
+    logs: Array.isArray(batch.logs) ? [...batch.logs] : [],
+    updatedAtMs: nowMs
+  };
+
+  if (op.type === "transfer_to_bottle") {
+    if (ml <= 0 || ml > next.remainingMl) {
+      return { ok: false, error: `잔량(${next.remainingMl}mL) 범위 내에서 덜어낼 양을 입력해 주세요.`, batch, opId };
+    }
+    next.remainingMl = roundQty2(next.remainingMl - ml);
+    next.transferredOutMl = roundQty2((next.transferredOutMl || 0) + ml);
+    next.transfers.push({
+      transferId: op.targetBottleId || `btl-${nowMs}`,
+      opId,
+      ml,
+      fedMl: 0,
+      discardedMl: 0,
+      contactedMouth: false,
+      status: "ready", // "ready" | "fed" | "discarded"
+      atMs: nowMs
+    });
+    next.logs.push({ type: "transfer_to_bottle", opId, ml, atMs: nowMs, memo: op.memo || `수유용 ${ml}mL 덜어냄` });
+  } else if (op.type === "record_bottle_feed_or_discard") {
+    // 아기 입에 접촉한 수유 잔량은 보관 배치로 자동 반환하지 않음
+    const idx = next.transfers.findIndex((t) => t.transferId === op.targetBottleId);
+    if (idx < 0) return { ok: false, error: "덜어낸 용기 기록을 찾을 수 없습니다.", batch, opId };
+    const tr = { ...next.transfers[idx] };
+    const fed = Math.max(0, Math.min(tr.ml, roundQty2(Number(op.fedMl) || 0)));
+    const disc = Math.max(0, roundQty2(tr.ml - fed));
+    tr.fedMl = fed;
+    tr.discardedMl = disc;
+    tr.contactedMouth = true;
+    tr.status = "completed";
+    next.transfers[idx] = tr;
+    next.fedMl = roundQty2((next.fedMl || 0) + fed);
+    next.discardedMl = roundQty2((next.discardedMl || 0) + disc);
+    next.logs.push({ type: "bottle_complete", opId, fedMl: fed, discardedMl: disc, atMs: nowMs, memo: op.memo || `실제 수유 ${fed}mL / 잔량 폐기 ${disc}mL` });
+  } else if (op.type === "discard_batch") {
+    const disc = ml > 0 ? Math.min(next.remainingMl, ml) : next.remainingMl;
+    next.remainingMl = roundQty2(next.remainingMl - disc);
+    next.discardedMl = roundQty2((next.discardedMl || 0) + disc);
+    next.logs.push({ type: "discard", opId, ml: disc, atMs: nowMs, memo: op.memo || "보관 폐기" });
+  } else if (op.type === "move_storage") {
+    next.storageLocation = String(op.storageLocation || next.storageLocation);
+    if (op.thawed) next.status = "thawed";
+    next.logs.push({ type: "move_storage", opId, to: next.storageLocation, atMs: nowMs, memo: op.memo || "" });
+  } else if (op.type === "adjust") {
+    const newRem = Math.max(0, roundQty2(Number(op.newRemainingMl)));
+    const delta = roundQty2(newRem - next.remainingMl);
+    next.remainingMl = newRem;
+    next.logs.push({ type: "adjust", opId, delta, atMs: nowMs, memo: op.memo || "수량 정정" });
+  } else {
+    return { ok: false, error: `지원하지 않는 모유 배치 작업(${op.type})입니다.`, batch, opId };
+  }
+
+  if (next.remainingMl <= 0 && next.status !== "discarded") {
+    next.status = "depleted";
+  }
+  return { ok: true, idempotentSkip: false, batch: next, opId };
+};
+
+// --- P3 / M12: 육아 기록 활용 — 진료 준비 자료 · 사실 기반 일기 초안 ---
+export const buildClinicVisitPrepPacket = ({
+  child = {},
+  startDate = "",
+  endDate = "",
+  activities = [],
+  medicalNotes = [],
+  growthLogs = [],
+  selectedIds = null,
+  questions = []
+} = {}) => {
+  const sD = String(startDate || getOffsetDateStr(getKstTodayStr(), -7)).slice(0, 10);
+  const eD = String(endDate || getKstTodayStr()).slice(0, 10);
+  const selSet = Array.isArray(selectedIds) && selectedIds.length > 0 ? new Set(selectedIds) : null;
+  const inRange = (d) => {
+    const ds = String(d || "").slice(0, 10);
+    return ds >= sD && ds <= eD;
+  };
+  const items = [];
+
+  (Array.isArray(medicalNotes) ? medicalNotes : [])
+    .filter((n) => n && (!child.id || n.childId === child.id) && inRange(n.date))
+    .forEach((n) => {
+      if (selSet && !selSet.has(n.id)) return;
+      items.push({
+        id: n.id,
+        sourceType: "baby_health",
+        date: n.date,
+        recordedBy: n.recordedBy || n.author || "가족",
+        factType: "실제 관찰/진료 기록",
+        text: `[진료/체온] ${n.temp ? `${n.temp}°C ` : ""}${n.title || ""} ${n.memo || ""}`.trim()
+      });
+    });
+
+  // 실제 투약/수유/수면 기록만 포함 (예정 알림은 절대 실제 투약으로 섞지 않음)
+  (Array.isArray(activities) ? activities : [])
+    .filter((a) => a && (!child.id || a.childId === child.id) && !a.isScheduledReminder && inRange(a.date || formatDate(new Date(a.startMs || 0))))
+    .forEach((a) => {
+      if (selSet && !selSet.has(a.id)) return;
+      const d = a.date || formatDate(new Date(a.startMs || 0));
+      items.push({
+        id: a.id,
+        sourceType: "baby_activity",
+        date: d,
+        recordedBy: a.recordedBy || a.actorName || "가족",
+        factType: "실제 생활 기록",
+        text: `[${a.type}] ${a.amount ? `${a.amount}${a.type === "이유식" ? "g" : "mL"} ` : ""}${a.durationMin ? `${a.durationMin}분 ` : ""}${a.memo || ""}`.trim()
+      });
+    });
+
+  (Array.isArray(growthLogs) ? growthLogs : [])
+    .filter((g) => g && (!child.id || g.childId === child.id) && inRange(g.date))
+    .forEach((g) => {
+      if (selSet && !selSet.has(g.id)) return;
+      items.push({
+        id: g.id,
+        sourceType: "baby_growth",
+        date: g.date,
+        recordedBy: g.recordedBy || "가족",
+        factType: "실측 성장 기록",
+        text: `[성장] 키 ${g.height || "미기록"}cm · 체중 ${g.weight || "미기록"}kg`
+      });
+    });
+
+  items.sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  const cleanQuestions = (Array.isArray(questions) ? questions : []).map((q) => String(q || "").trim()).filter(Boolean);
+
+  return {
+    id: `clinic-pkt-${Date.now()}`,
+    childId: child.id || "",
+    childName: child.name || "",
+    period: { startDate: sD, endDate: eD },
+    items,
+    questions: cleanQuestions,
+    createdAtMs: Date.now(),
+    disclaimer: "실제 저장된 관찰·투약·성장 기록만 포함되며, 예정 알림이나 미기록 약명/용량/진단은 생성하지 않습니다."
+  };
+};
+
+export const buildDiaryDraftFromRecords = ({ child = {}, dateStr = getKstTodayStr(), activities = [], meals = [], growthLogs = [] } = {}) => {
+  const dStr = String(dateStr || getKstTodayStr()).slice(0, 10);
+  const facts = [];
+  const dayActs = (Array.isArray(activities) ? activities : []).filter((a) => a && (!child.id || a.childId === child.id) && (a.date === dStr || formatDate(new Date(a.startMs || 0)) === dStr));
+  const feedCnt = dayActs.filter((a) => ["모유", "분유", "유축수유"].includes(a.type)).length;
+  const sleepCnt = dayActs.filter((a) => a.type === "수면").length;
+  if (feedCnt > 0) facts.push(`수유 ${feedCnt}회 기록됨`);
+  if (sleepCnt > 0) facts.push(`수면 ${sleepCnt}회 기록됨`);
+  const dayMeals = (Array.isArray(meals) ? meals : []).filter((m) => String(m.date || "").slice(0, 10) === dStr && (!child.id || toSafeArray(m.members).includes(child.id)));
+  if (dayMeals.length > 0) facts.push(`식단: ${dayMeals.map((m) => m.menu).filter(Boolean).join(", ")}`);
+  const dayGrowth = (Array.isArray(growthLogs) ? growthLogs : []).find((g) => g && g.date === dStr && (!child.id || g.childId === child.id));
+  if (dayGrowth) facts.push(`성장 측정: 키 ${dayGrowth.height || "-"}cm, 체중 ${dayGrowth.weight || "-"}kg`);
+
+  return {
+    date: dStr,
+    title: `${dStr} ${child.name || "아이"} 하루 기록 초안`,
+    facts,
+    bodyDraft: facts.length > 0
+      ? `[실제 기록 근거]\n- ${facts.join("\n- ")}\n\n[보호자 느낌·메모]\n(여기에 오늘의 소감을 덧붙여 주세요)`
+      : "[실제 기록 근거]\n해당 날짜에 저장된 기록이 없습니다.\n\n[보호자 느낌·메모]\n",
+    isDraft: true
+  };
+};
+
+// --- P3 / M17: 살림수첩 — 물건 대여 · 반납 · 소모품 교체 이력 ---
+export const HOUSE_ITEM_STATUSES = ["보관중", "사용중", "대여중", "반납완료", "처분"];
+
+export const applyHouseLoanAction = (item, action = {}) => {
+  if (!item) return { ok: false, error: "물건 정보가 없습니다." };
+  const nowMs = Date.now();
+  const originalLocation = item.originalLocation || `${item.room || ""} ${item.detailLoc || ""}`.trim();
+  const loanHistory = Array.isArray(item.loanHistory) ? [...item.loanHistory] : [];
+
+  if (action.type === "lend") {
+    const borrower = String(action.borrower || "").trim();
+    if (!borrower) return { ok: false, error: "대여 상대를 입력해 주세요." };
+    const loanId = action.loanId || `loan-${nowMs}-${Math.random().toString(36).slice(2, 5)}`;
+    const newLoan = {
+      loanId,
+      borrower,
+      startDate: String(action.startDate || getKstTodayStr()).slice(0, 10),
+      dueDate: String(action.dueDate || "").slice(0, 10),
+      returnedDate: "",
+      memo: String(action.memo || "").trim(),
+      status: "대여중"
+    };
+    return {
+      ok: true,
+      loanId,
+      item: {
+        ...item,
+        originalLocation,
+        currentLocation: `대여중 (${borrower})`,
+        itemStatus: "대여중",
+        activeLoanId: loanId,
+        loanHistory: [newLoan, ...loanHistory],
+        updatedAtMs: nowMs
+      }
+    };
+  }
+  if (action.type === "return") {
+    const targetId = action.loanId || item.activeLoanId;
+    const retDate = String(action.returnedDate || getKstTodayStr()).slice(0, 10);
+    const updatedHist = loanHistory.map((l) => (l.loanId === targetId ? { ...l, returnedDate: retDate, status: "반납완료" } : l));
+    return {
+      ok: true,
+      loanId: targetId,
+      item: {
+        ...item,
+        originalLocation,
+        currentLocation: originalLocation,
+        itemStatus: "보관중",
+        activeLoanId: "",
+        loanHistory: updatedHist,
+        updatedAtMs: nowMs
+      }
+    };
+  }
+  return { ok: false, error: "지원하지 않는 대여 동작입니다." };
+};
+
+export const recordConsumableReplacement = (item, replacement = {}, existingShopping = []) => {
+  if (!item) return { ok: false, error: "대상 물건 정보가 없습니다." };
+  const nowMs = Date.now();
+  const reqOpId = replacement.requestOpId || createStableOperationId("cons", [item.id, replacement.consumableName, replacement.replacedDate || getKstTodayStr()]);
+  const history = Array.isArray(item.consumableHistory) ? [...item.consumableHistory] : [];
+  if (history.some((h) => h.requestOpId === reqOpId)) {
+    return { ok: true, idempotentSkip: true, item, shoppingDraft: null, existingShoppingMatch: null };
+  }
+  const entry = {
+    id: `rep-${nowMs}`,
+    requestOpId: reqOpId,
+    consumableName: String(replacement.consumableName || item.title || "").trim(),
+    replacedDate: String(replacement.replacedDate || getKstTodayStr()).slice(0, 10),
+    qty: Math.max(1, Number(replacement.qty) || 1),
+    nextCheckDate: String(replacement.nextCheckDate || "").slice(0, 10),
+    cycleBasis: String(replacement.cycleBasis || "사용자 입력"),
+    memo: String(replacement.memo || "").trim()
+  };
+  const cNorm = normalizeIngredientName(entry.consumableName);
+  const existingMatch = (Array.isArray(existingShopping) ? existingShopping : []).find((s) => {
+    const ns = normalizeShoppingPurchaseItem(s);
+    if (ns.unpurchasedQty <= 0 && ns.pendingDeliveryQty <= 0) return false;
+    const sn = normalizeIngredientName(ns.name);
+    return sn && cNorm && (sn === cNorm || sn.includes(cNorm) || cNorm.includes(sn));
+  });
+  return {
+    ok: true,
+    idempotentSkip: false,
+    item: { ...item, consumableHistory: [entry, ...history], updatedAtMs: nowMs },
+    existingShoppingMatch: existingMatch || null,
+    shoppingDraft: existingMatch
+      ? null
+      : {
+          name: entry.consumableName,
+          neededQty: entry.qty,
+          quantity: `${entry.qty}개`,
+          category: "기타",
+          memo: `${item.title} 소모품 보충`,
+          requestOpId: reqOpId
+        }
+  };
+};
+
+// --- P3 / M18: 차량관리 — 견적 비교 · 예약 · 실제 정비/결제 분리 ---
+export const compareVehicleQuotes = (quotes = []) => {
+  const list = (Array.isArray(quotes) ? quotes : []).filter(Boolean);
+  const scopeSet = new Set(list.map((q) => String(q.workScope || "").trim().toLowerCase()).filter(Boolean));
+  const scopeComparable = scopeSet.size <= 1;
+  const rows = list.map((q) => ({
+    ...q,
+    totalAmount: Math.max(0, Number(q.totalAmount ?? ((Number(q.partsCost) || 0) + (Number(q.laborCost) || 0))) || 0),
+    vatIncluded: q.vatIncluded !== false
+  }));
+  return {
+    scopeComparable,
+    warning: scopeComparable ? "" : "작업 범위가 다른 견적이 섞여 있어 총액만으로 우열을 확정할 수 없습니다.",
+    rows: scopeComparable ? [...rows].sort((a, b) => a.totalAmount - b.totalAmount) : rows
+  };
+};
+
+export const finalizeVehicleMaintenanceFromQuote = (quoteCase = {}, actual = {}) => {
+  const actualAmount = Number(actual.actualAmount);
+  if (!Number.isFinite(actualAmount) || actualAmount < 0) {
+    return { ok: false, error: "실제 결제 금액을 올바르게 입력해 주세요." };
+  }
+  const caseId = quoteCase.caseId || `mcase-${Date.now()}`;
+  const selectedQuote = (Array.isArray(quoteCase.quotes) ? quoteCase.quotes : []).find((q) => q.id === quoteCase.selectedQuoteId);
+  const quotedAmount = selectedQuote ? Number(selectedQuote.totalAmount || 0) : null;
+  const diffAmount = quotedAmount !== null ? actualAmount - quotedAmount : null;
+  const nowMs = Date.now();
+  return {
+    ok: true,
+    updatedCase: {
+      ...quoteCase,
+      caseId,
+      status: "paid", // "quoted" | "booked" | "in_progress" | "completed" | "paid" | "cancelled"
+      actualAmount,
+      diffAmount,
+      diffReason: String(actual.diffReason || "").trim(),
+      paidDate: String(actual.paidDate || getKstTodayStr()).slice(0, 10),
+      updatedAtMs: nowMs
+    },
+    maintenanceRecord: {
+      id: `carrec-${caseId}`,
+      caseId,
+      vehicleId: quoteCase.vehicleId || "default-car",
+      date: String(actual.paidDate || getKstTodayStr()).slice(0, 10),
+      type: quoteCase.type || "정비·오일",
+      title: quoteCase.title || "차량 정비",
+      cost: actualAmount, // 실제 결제액만 유지비 원장에 반영 (견적액 제외)
+      mileage: actual.mileage ? Number(actual.mileage) : undefined,
+      nextDate: actual.nextDate || "",
+      nextMileage: actual.nextMileage ? Number(actual.nextMileage) : undefined,
+      memo: [
+        quotedAmount !== null ? `견적 ${quotedAmount.toLocaleString()}원 → 실결제 ${actualAmount.toLocaleString()}원` : "",
+        actual.diffReason ? `차이 사유: ${actual.diffReason}` : ""
+      ].filter(Boolean).join(" / "),
+      updatedAtMs: nowMs
+    }
+  };
+};
+
+// --- P3 / M19: 비밀노트 — 개인 프로젝트 · 근거 추적 AI ---
+export const createPersonalProject = ({ ownerUid = "", title = "", goal = "", reviewDate = "", noteIds = [], nextActions = [] } = {}) => ({
+  id: `pproj-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+  ownerUid: String(ownerUid || ""),
+  scope: "private",
+  title: String(title || "새 개인 프로젝트").trim(),
+  goal: String(goal || "").trim(),
+  reviewDate: String(reviewDate || "").slice(0, 10),
+  noteIds: Array.isArray(noteIds) ? noteIds : [],
+  nextActions: Array.isArray(nextActions) ? nextActions : [],
+  createdAtMs: Date.now(),
+  updatedAtMs: Date.now()
+});
+
+export const buildGroundedNoteQaContext = (notes = [], selectedNoteIds = null, ownerUid = "") => {
+  const selSet = Array.isArray(selectedNoteIds) && selectedNoteIds.length > 0 ? new Set(selectedNoteIds) : null;
+  const scopedNotes = (Array.isArray(notes) ? notes : []).filter((n) => {
+    if (!n || n.deletedAtMs) return false;
+    if (ownerUid && n.ownerUid && n.ownerUid !== ownerUid) return false;
+    if (selSet && !selSet.has(n.id)) return false;
+    return true;
+  });
+  return scopedNotes.map((n) => ({
+    noteId: n.id,
+    title: n.title || "제목 없음",
+    updatedAtMs: Number(n.updatedAtMs) || 0,
+    version: Number(n.version) || 1,
+    hasUnreadExternalLink: Boolean(n.url && !String(n.content || "").trim()),
+    content: filterSensitiveTextForAi(n.content || "").safeText
+  }));
+};
+
+export const verifyNoteCitationsStatus = (citations = [], currentNotes = [], ownerUid = "") => {
+  const byId = new Map((Array.isArray(currentNotes) ? currentNotes : []).map((n) => [n.id, n]));
+  return (Array.isArray(citations) ? citations : []).map((c) => {
+    const cur = byId.get(c.noteId);
+    if (!cur) return { ...c, currentStatus: "deleted_or_missing", statusLabel: "원본 삭제됨" };
+    if (ownerUid && cur.ownerUid && cur.ownerUid !== ownerUid) return { ...c, currentStatus: "no_access", statusLabel: "접근 권한 없음" };
+    if (c.version && Number(cur.version || 1) !== Number(c.version)) return { ...c, currentStatus: "modified", statusLabel: "인용 후 수정됨" };
+    return { ...c, currentStatus: "valid", statusLabel: "원본 일치" };
+  });
+};
+
+// --- P3 / M20: 체성분 — 측정 조건 필터 · 이동 평균 · 생활기록 대조 ---
+export const filterBodyLogsByCondition = (logs = [], { device = "전체", timeWindow = "전체", fasting = "전체" } = {}) => {
+  return (Array.isArray(logs) ? logs : []).filter((row) => {
+    if (!row) return false;
+    const rowDev = String(row.device || "").trim() || "미기록";
+    const rowTime = String(row.measureTimeWindow || "").trim() || "미기록";
+    const rowFast = String(row.fastingState || "").trim() || "미기록";
+    if (device && device !== "전체" && rowDev !== device) return false;
+    if (timeWindow && timeWindow !== "전체" && rowTime !== timeWindow) return false;
+    if (fasting && fasting !== "전체" && rowFast !== fasting) return false;
+    return true;
+  });
+};
+
+export const computeBodyMovingAverage = (logs = [], metricKey = "weight", { windowDays = 7, sameDayPolicy = "latest" } = {}) => {
+  // 하루 여러 측정값의 대표값 처리 정책 명시, 결측일은 0이나 임의 수치로 채우지 않음
+  const byDate = new Map();
+  for (const r of Array.isArray(logs) ? logs : []) {
+    if (!r) continue;
+    const val = Number(r[metricKey]);
+    if (!Number.isFinite(val)) continue;
+    const d = String(r.date || r.measuredAt || "").slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) continue;
+    if (!byDate.has(d)) byDate.set(d, []);
+    byDate.get(d).push({ ts: Number(r.timestampMs) || 0, val });
+  }
+  const dailyPoints = Array.from(byDate.entries())
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([date, arr]) => {
+      arr.sort((a, b) => a.ts - b.ts);
+      const repVal = sameDayPolicy === "mean"
+        ? arr.reduce((s, x) => s + x.val, 0) / arr.length
+        : arr[arr.length - 1].val;
+      return { date, rawValue: roundQty2(repVal), sameDayCount: arr.length };
+    });
+
+  const wDays = Math.max(2, Number(windowDays) || 7);
+  const points = dailyPoints.map((pt, idx) => {
+    const curMs = parseKstDateStr(pt.date)?.utcMs || 0;
+    const winStartMs = curMs - (wDays - 1) * 86400000;
+    const inWin = dailyPoints.slice(0, idx + 1).filter((p) => {
+      const pm = parseKstDateStr(p.date)?.utcMs || 0;
+      return pm >= winStartMs && pm <= curMs;
+    });
+    const avg = inWin.reduce((s, x) => s + x.rawValue, 0) / Math.max(1, inWin.length);
+    return {
+      ...pt,
+      movingAvg: roundQty2(avg),
+      sampleCount: inWin.length
+    };
+  });
+
+  return {
+    metricKey,
+    windowDays: wDays,
+    sameDayPolicy,
+    totalSamples: points.length,
+    points
+  };
+};
+
+export const alignBodyWithSelfCare = (bodyLogs = [], selfCareDailyHistory = {}, startDate = "", endDate = "") => {
+  const sD = String(startDate || getOffsetDateStr(getKstTodayStr(), -30)).slice(0, 10);
+  const eD = String(endDate || getKstTodayStr()).slice(0, 10);
+  const dates = new Set();
+  (Array.isArray(bodyLogs) ? bodyLogs : []).forEach((b) => {
+    const d = String(b?.date || "").slice(0, 10);
+    if (d >= sD && d <= eD) dates.add(d);
+  });
+  Object.keys(selfCareDailyHistory || {}).forEach((d) => {
+    if (d >= sD && d <= eD) dates.add(d);
+  });
+  const rows = Array.from(dates).sort().map((d) => {
+    const bMatch = (Array.isArray(bodyLogs) ? bodyLogs : []).filter((b) => String(b?.date || "").slice(0, 10) === d);
+    const latestB = bMatch.length > 0 ? bMatch[bMatch.length - 1] : null;
+    const sc = selfCareDailyHistory?.[d] || null;
+    return {
+      date: d,
+      weight: latestB?.weight ?? null,
+      bodyFatPct: latestB?.bodyFatPct ?? null,
+      waterCount: sc?.waterCount ?? null,
+      doneItems: Array.isArray(sc?.doneLabels) ? sc.doneLabels : [],
+      conditionMemo: sc?.conditionMemo || ""
+    };
+  });
+  return {
+    rows,
+    cautionNote: "같은 날짜의 체성분과 생활기록을 나란히 관찰하는 용도이며, 동시 변화만으로 인과관계나 효과를 단정하지 않습니다."
+  };
+};
+
+// --- P3 / M23: 경조사비 — 동명이인 구분 · 인물 타임라인 · 재가져오기 중복 후보 ---
+export const normalizeCondolencePersonKey = (entry = {}) => {
+  if (entry.personId) return String(entry.personId);
+  const name = String(entry.name || "").trim();
+  const group = String(entry.group || "").trim();
+  const org = String(entry.org || entry.relation || "").trim();
+  return `person::${name}::${group}::${org}`;
+};
+
+export const splitCondolenceHomonym = (entries = [], targetEntryIds = [], newProfile = {}) => {
+  const targetSet = new Set(Array.isArray(targetEntryIds) ? targetEntryIds : []);
+  const newPersonId = newProfile.personId || `cperson-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+  const nextEntries = (Array.isArray(entries) ? entries : []).map((e) => {
+    if (!e || !targetSet.has(e.id)) return e;
+    return {
+      ...e,
+      personId: newPersonId,
+      relation: newProfile.relation ?? e.relation ?? "",
+      org: newProfile.org ?? e.org ?? "",
+      personLabel: newProfile.personLabel || `${e.name}${newProfile.org ? ` (${newProfile.org})` : ""}`,
+      updatedAtMs: Date.now()
+    };
+  });
+  return { newPersonId, entries: nextEntries };
+};
+
+export const buildCondolencePersonTimeline = (entries = [], personKey = "") => {
+  const matched = (Array.isArray(entries) ? entries : [])
+    .filter((e) => e && normalizeCondolencePersonKey(e) === personKey)
+    .sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
+  let totalIn = 0;
+  let totalOut = 0;
+  matched.forEach((e) => {
+    const amt = Number(e.amount) || 0;
+    if (e.type === "in" || e.direction === "수입" || e.direction === "입금") totalIn += amt;
+    else totalOut += amt;
+  });
+  return {
+    personKey,
+    count: matched.length,
+    totalIn,
+    totalOut,
+    netDiff: totalIn - totalOut,
+    timeline: matched,
+    note: "입출금 합계 차이는 단순 누적 참고값이며 채권·채무나 권장 부조액을 의미하지 않습니다."
+  };
+};
+
+export const detectCondolenceImportDuplicates = (existing = [], incoming = []) => {
+  const candidates = [];
+  const cleanNew = [];
+  for (const inc of Array.isArray(incoming) ? incoming : []) {
+    const hit = (Array.isArray(existing) ? existing : []).find((ex) => {
+      if (!ex) return false;
+      const sameSourceRow = inc.importSignature && ex.importSignature && inc.importSignature === ex.importSignature;
+      const sameCore = String(ex.date || "").slice(0, 10) === String(inc.date || "").slice(0, 10) &&
+        String(ex.name || "").trim() === String(inc.name || "").trim() &&
+        Number(ex.amount || 0) === Number(inc.amount || 0) &&
+        String(ex.category || "") === String(inc.category || "");
+      return sameSourceRow || sameCore;
+    });
+    if (hit) {
+      candidates.push({ incoming: inc, existing: hit, exactRowMatch: Boolean(inc.importSignature && hit.importSignature === inc.importSignature) });
+    } else {
+      cleanNew.push(inc);
+    }
+  }
+  return { cleanNew, candidates };
+};
+
+// --- P4 / M22: 통합 빠른 입력 — 규칙 기반 다중 초안 파싱 + 항목별 operation ID ---
+export const parseUnifiedQuickInputRuleBased = (rawText = "", { baseDateStr = getKstTodayStr(), vehicles = [] } = {}) => {
+  const text = String(rawText || "").trim();
+  if (!text) return { batchOpId: "", drafts: [] };
+  const batchOpId = createStableOperationId("qbatch", [text, baseDateStr]);
+  const segments = text.split(/[,/\n]+/).map((s) => s.trim()).filter(Boolean);
+  const drafts = [];
+
+  const resolveKoreanRelativeDate = (seg) => {
+    const base = parseKstDateStr(baseDateStr) || parseKstDateStr(getKstTodayStr());
+    if (/오늘/.test(seg)) return { date: base.dateStr, ambiguous: false };
+    if (/내일/.test(seg)) return { date: shiftKstDateStr(base.dateStr, 1), ambiguous: false };
+    if (/모레/.test(seg)) return { date: shiftKstDateStr(base.dateStr, 2), ambiguous: false };
+    const dm = seg.match(/(\d{4})[-./](\d{1,2})[-./](\d{1,2})/);
+    if (dm) return { date: `${dm[1]}-${String(dm[2]).padStart(2, "0")}-${String(dm[3]).padStart(2, "0")}`, ambiguous: false };
+    const wkMap = { 일요일: 0, 월요일: 1, 화요일: 2, 수요일: 3, 목요일: 4, 금요일: 5, 토요일: 6 };
+    for (const [label, dow] of Object.entries(wkMap)) {
+      if (seg.includes(label)) {
+        const delta = (dow - base.dow + 7) % 7 || 7;
+        return { date: shiftKstDateStr(base.dateStr, delta), ambiguous: true, resolvedHint: `${label} → ${shiftKstDateStr(base.dateStr, delta)}` };
+      }
+    }
+    return { date: base.dateStr, ambiguous: false };
+  };
+
+  segments.forEach((seg, idx) => {
+    const opId = createStableOperationId("qitem", [batchOpId, idx, seg]);
+    // 1. 주차 패턴
+    if (/주차|지하|기둥|B[1-5]/i.test(seg)) {
+      const floorMatch = seg.match(/(B[1-5]|지하\s*\d+층?|지상|야외)/i);
+      const pillarMatch = seg.match(/(\d+\s*번|[A-Z]-?\d+)/i);
+      drafts.push({
+        id: `qd-${idx}`,
+        opId,
+        targetType: "car_parking",
+        executionMode: "independent",
+        tabKey: "house",
+        selected: true,
+        status: "draft",
+        rawSegment: seg,
+        fields: {
+          vehicleId: vehicles[0]?.id || "default-car",
+          floor: floorMatch ? floorMatch[1].toUpperCase() : "",
+          pillar: pillarMatch ? pillarMatch[1] : "",
+          memo: seg
+        }
+      });
+      return;
+    }
+    // 2. 장보기 패턴
+    if (/사기|구매|장보기|사오|팩|개|모|봉|단|병|캔/.test(seg) && !/병원|예약|진료|검진|어린이집/.test(seg)) {
+      const cleaned = seg.replace(/(?:사기|구매하기|구매|사오기|장보기)$/g, "").trim();
+      const parsed = parseRecipeIngredientToken(cleaned);
+      drafts.push({
+        id: `qd-${idx}`,
+        opId,
+        targetType: "shopping",
+        executionMode: "independent",
+        tabKey: "shopping",
+        selected: true,
+        status: "draft",
+        rawSegment: seg,
+        fields: {
+          name: parsed.name || cleaned,
+          neededQty: parsed.qty || 1,
+          unit: parsed.unit || "개",
+          quantity: parsed.qtyText || "1개",
+          category: "기타"
+        }
+      });
+      return;
+    }
+    // 3. 일정 패턴 (시간/요일/병원/예약/방문 등)
+    const timeMatch = seg.match(/(\d{1,2})\s*시(?:\s*(\d{1,2})\s*분)?|(\d{1,2}):(\d{2})/);
+    const dateInfo = resolveKoreanRelativeDate(seg);
+    if (timeMatch || /병원|예약|방문|검진|접종|일정|약속|요일|내일|모레/.test(seg)) {
+      const hh = timeMatch ? String(Number(timeMatch[1] || timeMatch[3])).padStart(2, "0") : "";
+      const mm = timeMatch ? String(Number(timeMatch[2] || timeMatch[4] || 0)).padStart(2, "0") : "";
+      const members = [];
+      if (seg.includes("시목")) members.push("시목");
+      if (seg.includes("시율")) members.push("시율");
+      if (seg.includes("수혁")) members.push("수혁");
+      if (seg.includes("아리")) members.push("아리나");
+      drafts.push({
+        id: `qd-${idx}`,
+        opId,
+        targetType: "schedule",
+        executionMode: "independent",
+        tabKey: "schedule",
+        selected: true,
+        status: "draft",
+        rawSegment: seg,
+        resolvedHint: dateInfo.resolvedHint || "",
+        fields: {
+          title: seg,
+          date: dateInfo.date,
+          time: hh ? `${hh}:${mm}` : "",
+          category: /병원|검진|접종/.test(seg) ? "육아/병원" : "할일(To-Do)",
+          members,
+          scope: "family"
+        }
+      });
+      return;
+    }
+    // 4. 기본 메모/할 일
+    drafts.push({
+      id: `qd-${idx}`,
+      opId,
+      targetType: "notice_or_todo",
+      executionMode: "independent",
+      tabKey: "schedule",
+      selected: true,
+      status: "draft",
+      rawSegment: seg,
+      fields: {
+        title: seg,
+        date: dateInfo.date,
+        category: "할일(To-Do)",
+        scope: "family"
+      }
+    });
+  });
+
+  return { batchOpId, drafts };
+};
+
+// --- P4 / M24: 백업·복원 전후 검증 요약 (건수 · 합계 · 연결 · 첨부 · 개인범위) ---
+export const buildBackupRestoreVerificationSummary = (currentData = {}, incomingData = {}, { currentUid = "" } = {}) => {
+  const summarize = (d = {}) => {
+    const shopping = Array.isArray(d.shoppingList) ? d.shoppingList : [];
+    const fridge = Array.isArray(d.fridge) ? d.fridge : [];
+    const expenses = Array.isArray(d.expenses) ? d.expenses : [];
+    const cookedPortions = Array.isArray(d.cookedPortions) ? d.cookedPortions : [];
+    const multiTimers = Array.isArray(d.multiTimers) ? d.multiTimers : [];
+    const breastmilkBatches = Array.isArray(d.breastmilkBatches) ? d.breastmilkBatches : [];
+    const routineExceptions = d.routineExceptions && typeof d.routineExceptions === "object" ? Object.keys(d.routineExceptions).length : 0;
+    const opLedgerCount = d.operationLedger && typeof d.operationLedger === "object" ? Object.keys(d.operationLedger).length : 0;
+    const expenseSum = expenses.reduce((s, e) => s + (Number(e?.amount ?? e?.price) || 0), 0);
+    const fridgeQtySum = roundQty2(fridge.reduce((s, f) => s + (Number(f?.quantity) || 0), 0));
+    const milkMlSum = roundQty2(breastmilkBatches.reduce((s, b) => s + (Number(b?.remainingMl) || 0), 0));
+    return {
+      shoppingCount: shopping.length,
+      fridgeCount: fridge.length,
+      fridgeQtySum,
+      expenseCount: expenses.length,
+      expenseSum: Math.round(expenseSum),
+      cookedPortionsCount: cookedPortions.length,
+      multiTimersCount: multiTimers.length,
+      breastmilkBatchesCount: breastmilkBatches.length,
+      milkMlSum,
+      routineExceptionsCount: routineExceptions,
+      opLedgerCount
+    };
+  };
+
+  const cur = summarize(currentData);
+  const inc = summarize(incomingData);
+  const expiredTimersSkipped = (Array.isArray(incomingData?.multiTimers) ? incomingData.multiTimers : []).filter(
+    (t) => t && t.status === "running" && Number(t.targetEndMs) > 0 && Number(t.targetEndMs) <= Date.now()
+  ).length;
+  const uidMismatchWarning = Boolean(
+    incomingData?.ownerUid && currentUid && incomingData.ownerUid !== currentUid
+  );
+
+  return {
+    current: cur,
+    incoming: inc,
+    expiredTimersSkipped,
+    uidMismatchWarning,
+    attachmentScopeNote: "첨부파일 메타데이터·클라우드 URL은 백업에 포함되며, 스토리지 원본 바이트는 Firebase Storage에 유지됩니다.",
+    safeRestorePolicy: "복원 시 경과한 타이머와 이미 완료된 쓰기 대기열은 자동 재실행하지 않으며, 삭제 표식(tombstone)을 존중합니다."
   };
 };
