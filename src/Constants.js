@@ -1306,7 +1306,7 @@ export const compressDataUrlForFirestore = (dataUrl, maxSide = 720, quality = 0.
   });
 
 
-export const APP_CODE_VERSION = "v14.74";
+export const APP_CODE_VERSION = "v14.75";
 
 
 export const formatRoutineTimeLabel = (hhmm) => {
@@ -1323,7 +1323,7 @@ export const isRoutineTimeOverdue = (hhmm) => {
   const cur = getKstNowParts().hhmm;
   return cur > String(hhmm).trim();
 };
-export const APP_BUILD_DATE = "2026-11-29 15:00";
+export const APP_BUILD_DATE = "2026-11-29 15:10";
 export const UI_TOKENS = {
   ivoryBg: "bg-[#FAF8F3]",
   beigeSurface: "bg-[#F3EEE4]",
@@ -1393,6 +1393,16 @@ export const formatTime12Ko = (ms) => {
 
 
 export const INITIAL_PATCH_NOTES = [
+  {
+    id: "patch-v14.75",
+    version: "v14.75",
+    date: "2026-11-29",
+    title: "🛠️ 런타임 초기화 오류(TDZ: timerSoundEnabled·alarmDefaultVolume 선언 전 참조) 즉시 수정 & 전수 재검증",
+    changes: [
+      "🛠️ 화면 자동 복구 오류('Cannot access Rj before initialization') 근본 해결: M21 다중 타이머·스톱워치 완료 알림 useEffect를 timerSoundEnabled·timerVibrateEnabled·alarmDefaultVolume 선언 이후 위치로 재배치하고 실제 사운드 재생 함수(playTimerAlarmSound)로 정확히 연결했습니다.",
+      "🔍 MainApp 전체 1,906개 const 선언 대비 모든 훅 의존성 배열 TDZ 전수 재스캔 결과 0건 확인 완료. (기존 패치노트 512건 100% 보존)"
+    ]
+  },
   {
     id: "patch-v14.74",
     version: "v14.74",

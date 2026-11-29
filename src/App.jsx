@@ -7793,52 +7793,7 @@ function MainApp() {
     return { ok: true };
   };
 
-  // M21 Multi-timer & Multi-stopwatch wall-clock ticker + visibilitychange wake recovery + completion alert
-  useEffect(() => {
-    const hasRunning = (workflowState.multiTimers || []).some((t) => t && t.status === "running");
-    const syncWake = () => {
-      const now = Date.now();
-      setM21TickNow(now);
-      const newlyFinishedLabels = [];
-      setWorkflowState((prev) => {
-        const prevList = prev.multiTimers || [];
-        const reconciled = reconcileMultiTimersAfterWake(prevList, now);
-        let changed = false;
-        reconciled.forEach((t, i) => {
-          if (t?.status !== prevList[i]?.status) {
-            changed = true;
-            if (t?.status === "finished" && prevList[i]?.status === "running") {
-              newlyFinishedLabels.push(t.label || "타이머");
-            }
-          }
-        });
-        if (!changed) return prev;
-        const next = { ...prev, multiTimers: reconciled };
-        try { localStorage.setItem("kim_workflow_state_v1473", JSON.stringify(next)); } catch {}
-        return next;
-      });
-      if (newlyFinishedLabels.length > 0) {
-        const summaryTitle = newlyFinishedLabels.length === 1
-          ? `'${newlyFinishedLabels[0]}' 타이머 완료!`
-          : `'${newlyFinishedLabels[0]}' 외 ${newlyFinishedLabels.length - 1}건 타이머 완료!`;
-        setTimerCompletedAlert(summaryTitle);
-        setCompletedAlertUrl("");
-        if (timerSoundEnabled) {
-          try { playAlarmSound("chime", { volume: alarmDefaultVolume }); } catch {}
-        }
-        if (timerVibrateEnabled && typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
-          try { navigator.vibrate([260, 120, 260, 120, 420]); } catch {}
-        }
-        showToast(`🔔 ${summaryTitle}`);
-        try { showStatusBarNotification(`⏱️ ${summaryTitle}`, "다중 타이머 현황판에서 확인해 주세요.", "alarm"); } catch {}
-      }
-    };
-    const onVis = () => { if (document.visibilityState === "visible") syncWake(); };
-    document.addEventListener("visibilitychange", onVis);
-    if (!hasRunning) return () => document.removeEventListener("visibilitychange", onVis);
-    const iv = setInterval(syncWake, 1000);
-    return () => { clearInterval(iv); document.removeEventListener("visibilitychange", onVis); };
-  }, [workflowState.multiTimers, timerSoundEnabled, timerVibrateEnabled, alarmDefaultVolume]);
+  // (M21 다중 타이머·스톱워치 실시간 틱 및 완료 알림 useEffect는 timerSoundEnabled/alarmDefaultVolume 선언 이후로 배치)
 
   const handleM21StartTimer = async (opts) => {
     const now = Date.now();
@@ -8649,6 +8604,53 @@ function MainApp() {
       return Number.isFinite(v) ? Math.max(0, Math.min(100, v)) : 85;
     } catch (e) { return 85; }
   });
+
+  // M21 Multi-timer & Multi-stopwatch wall-clock ticker + visibilitychange wake recovery + completion alert
+  useEffect(() => {
+    const hasRunning = (workflowState.multiTimers || []).some((t) => t && t.status === "running");
+    const syncWake = () => {
+      const now = Date.now();
+      setM21TickNow(now);
+      const newlyFinishedLabels = [];
+      setWorkflowState((prev) => {
+        const prevList = prev.multiTimers || [];
+        const reconciled = reconcileMultiTimersAfterWake(prevList, now);
+        let changed = false;
+        reconciled.forEach((t, i) => {
+          if (t?.status !== prevList[i]?.status) {
+            changed = true;
+            if (t?.status === "finished" && prevList[i]?.status === "running") {
+              newlyFinishedLabels.push(t.label || "타이머");
+            }
+          }
+        });
+        if (!changed) return prev;
+        const next = { ...prev, multiTimers: reconciled };
+        try { localStorage.setItem("kim_workflow_state_v1473", JSON.stringify(next)); } catch {}
+        return next;
+      });
+      if (newlyFinishedLabels.length > 0) {
+        const summaryTitle = newlyFinishedLabels.length === 1
+          ? `'${newlyFinishedLabels[0]}' 타이머 완료!`
+          : `'${newlyFinishedLabels[0]}' 외 ${newlyFinishedLabels.length - 1}건 타이머 완료!`;
+        setTimerCompletedAlert(summaryTitle);
+        setCompletedAlertUrl("");
+        if (timerSoundEnabled) {
+          try { playTimerAlarmSound("timer", "chime", alarmDefaultVolume); } catch {}
+        }
+        if (timerVibrateEnabled && typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
+          try { navigator.vibrate([260, 120, 260, 120, 420]); } catch {}
+        }
+        showToast(`🔔 ${summaryTitle}`);
+        try { showStatusBarNotification(`⏱️ ${summaryTitle}`, "다중 타이머 현황판에서 확인해 주세요.", "alarm"); } catch {}
+      }
+    };
+    const onVis = () => { if (document.visibilityState === "visible") syncWake(); };
+    document.addEventListener("visibilitychange", onVis);
+    if (!hasRunning) return () => document.removeEventListener("visibilitychange", onVis);
+    const iv = setInterval(syncWake, 1000);
+    return () => { clearInterval(iv); document.removeEventListener("visibilitychange", onVis); };
+  }, [workflowState.multiTimers, timerSoundEnabled, timerVibrateEnabled, alarmDefaultVolume]);
   const [alarmSheetMode, setAlarmSheetMode] = useState("");
   const [editingAlarmId, setEditingAlarmId] = useState(null);
   const [alarmDaysDraft, setAlarmDaysDraft] = useState([0, 1, 2, 3, 4, 5, 6]);
