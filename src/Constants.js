@@ -1306,7 +1306,7 @@ export const compressDataUrlForFirestore = (dataUrl, maxSide = 720, quality = 0.
   });
 
 
-export const APP_CODE_VERSION = "v14.73";
+export const APP_CODE_VERSION = "v14.74";
 
 
 export const formatRoutineTimeLabel = (hhmm) => {
@@ -1323,7 +1323,7 @@ export const isRoutineTimeOverdue = (hhmm) => {
   const cur = getKstNowParts().hhmm;
   return cur > String(hhmm).trim();
 };
-export const APP_BUILD_DATE = "2026-11-29 14:00";
+export const APP_BUILD_DATE = "2026-11-29 15:00";
 export const UI_TOKENS = {
   ivoryBg: "bg-[#FAF8F3]",
   beigeSurface: "bg-[#F3EEE4]",
@@ -1393,6 +1393,17 @@ export const formatTime12Ko = (ms) => {
 
 
 export const INITIAL_PATCH_NOTES = [
+  {
+    id: "patch-v14.74",
+    version: "v14.74",
+    date: "2026-11-29",
+    title: "⏱️ 통합 다중 타이머·다중 스톱워치 동시 계측 현황판 신설 + 탭 오배치 버그(M11~M21) 전면 교정 + 개인 프로젝트 Firebase 이관 & 복원/폰트/겹침 정돈",
+    changes: [
+      "⏱️ [다중 타이머·다중 스톱워치 통합 현황판] 플로팅 타이머에 [타이머 | 스톱워치 | 동시 N] 3탭 통합 현황판을 신설하고, 타이머·스톱워치 모두 여러 항목을 동시에 시작·일시정지·재개·+1분 연장·랩 기록·일괄 제어할 수 있도록 고도화했습니다. 상단 유틸 바 칩과 단일 플로팅 미니배지에 진행 중인 총 개수와 가장 임박한 항목을 통합 표시해 몇 개를 보고 있는지 한눈에 파악할 수 있으며, 카운트다운 종료 시 소리·진동·완료 배너 알림이 자동 울립니다.",
+      "🐛 [치명적 탭 오배치 & 복원 버그 전면 수정] ① 월간·식비 탭에 잘못 들어가 있던 M17(살림 대여/소모품)·M18(차량 견적)을 살림수첩으로, M11(모유 배치)·M12(진료 자료)를 육아수첩으로, M16(나들이 비교)을 버킷리스트로 제자리에 이동 ② 육아수첩에 잘못 들어가 있던 M19(개인 프로젝트)·M20(체성분 이동평균)을 나만의 공간으로, M21(다중 타이머·스톱워치)을 모닝콜·알람 탭으로 이동 ③ JSON 복원에서 workflowState가 stopwatchRecords 조건 안에 중첩돼 누락되던 버그 및 플로팅 프리셋 ⚙️ 권한 오매핑(notices→alarm)을 수정했습니다.",
+      "☁️🔓 [Firebase 이관 · 시스템 자유도 · 겹침/폰트 통일] ① 로컬 전용이던 개인 프로젝트(personalProjects)를 users/{uid}/private_space/data 실시간 동기화 및 개인/전체 백업·복원으로 이관 ② 다중 스톱워치 빠른 라벨 프리셋(stopwatch_presets)을 통합 세부 분류 관리(추가·수정·삭제·순서변경·클라우드 동기화)에 추가 ③ 좌하단 중복 M21 배지 겹침을 제거하고 잔여 초소형 폰트(8.5px·9.5px→10px)를 통일했습니다. (기존 패치노트 511건 100% 보존)"
+    ]
+  },
   {
     id: "patch-v14.73",
     version: "v14.73",
@@ -8688,6 +8699,7 @@ export const DEFAULT_BABY_HEALTH_TAGS = ["미열", "고열", "콧물", "기침",
 export const DEFAULT_SCHEDULE_PLACES = ["이진소아과", "신당동어린이집", "친정", "시댁", "마트"];
 export const DEFAULT_HOUSE_WARRANTY_BRANDS = ["LG", "삼성", "다이슨", "부가부", "스토케", "필립스", "애플", "기타"];
 export const DEFAULT_TIMER_PRESETS = ["30초", "1분", "3분", "5분", "10분"];
+export const DEFAULT_STOPWATCH_PRESETS = ["요리 조리시간", "아기 낮잠", "유축 시간", "운동·스트레칭"];
 export const DEFAULT_QUICK_ALARM_PRESETS = ["1분", "5분", "10분", "15분", "30분", "1시간"];
 export const DEFAULT_BABY_DIARY_MOODS = ["😊 행복", "🥰 감동", "😴 잘잠", "🍼 잘먹음", "🤒 컨디션관리", "🎉 첫성공"];
 export const DEFAULT_AI_MEAL_STYLES = ["일반 집밥", "다이어트·저탄수", "고단백·체력보충", "간편 원플레이트"];
@@ -8953,8 +8965,8 @@ export const APP_FEATURE_GUIDES = [
     steps: [
       "⏰ 모닝콜·알람: 다음 알람까지 남은 카운트다운을 보여주고, 요일 반복 알람과 누적 퀵 알람(+1/5/10/15/30분/1시간)을 등록해요.",
       "취침 대기 모드(화면 꺼짐 방지)와 [📱 폰 시계 / .ics 캘린더 등록]으로 앱이 꺼져도 울리게 연동할 수 있어요.",
-      "⏱️ 플로팅 타이머·스톱워치: 빠른실행(+)이나 레시피에서 열 수 있고, 창·미니배지 모두 손가락으로 드래그해 원하는 위치에 둘 수 있어요.",
-      "원형 다이얼·프리셋으로 초단위 타이머를 맞추고, 스톱워치 실행 중에는 상태표시줄에 경과 시간이 실시간 표시돼요."
+      "⏱️ 플로팅 타이머·스톱워치·동시 현황판: [타이머 | 스톱워치 | 동시 N] 3탭으로 여러 타이머와 스톱워치를 동시에 실행·랩 기록·일괄 제어할 수 있고, 상단 바와 단일 미니배지에서 진행 개수를 한눈에 확인해요.",
+      "원형 다이얼·맞춤 프리셋(⚙️ 자유편집)으로 초단위 타이머를 맞추고, 종료 시 소리·진동·완료 배너 알림이 울립니다."
     ],
     tips: "내장 멜로디 5종 외에 직접 업로드한 오디오/URL 음악이나 아기꿈나라 링크를 알람음으로 연결할 수 있어요."
   },
@@ -11335,8 +11347,10 @@ export const computeFoodCostAnalysis = ({
 // --- P1 / M21: 작업별 다중 타이머 · 실측 시각 복원 · 원본 취소 정리 ---
 export const createMultiTimerItem = ({
   id = "",
-  label = "타이머",
+  kind = "countdown", // "countdown" | "stopwatch"
+  label = "",
   durationSec = 300,
+  initialElapsedSec = 0,
   sourceType = "standalone", // "standalone" | "cooking_step" | "schedule" | "routine" | "baby" | "house_loan" | "car_booking"
   sourceId = "",
   stepId = "",
@@ -11344,18 +11358,44 @@ export const createMultiTimerItem = ({
   autoStart = true,
   nowMs = Date.now()
 } = {}) => {
+  const safeKind = kind === "stopwatch" ? "stopwatch" : "countdown";
+  const defaultLabel = safeKind === "stopwatch" ? "스톱워치" : "타이머";
+  if (safeKind === "stopwatch") {
+    const initEl = Math.max(0, Math.round(Number(initialElapsedSec) || 0));
+    return {
+      id: id || `msw-${nowMs}-${Math.random().toString(36).slice(2, 6)}`,
+      kind: "stopwatch",
+      label: String(label || defaultLabel).trim() || defaultLabel,
+      sourceType,
+      sourceId: String(sourceId || ""),
+      stepId: String(stepId || ""),
+      occurrenceId: String(occurrenceId || ""),
+      durationSec: 0,
+      accumulatedSec: initEl,
+      startedAtMs: autoStart ? nowMs : null,
+      targetEndMs: null,
+      pausedRemainingSec: null,
+      laps: [],
+      status: autoStart ? "running" : "paused", // "running" | "paused" | "cancelled"
+      notifiedDeviceIds: [],
+      updatedAtMs: nowMs
+    };
+  }
   const dur = Math.max(1, Math.round(Number(durationSec) || 60));
   return {
     id: id || `mt-${nowMs}-${Math.random().toString(36).slice(2, 6)}`,
-    label: String(label || "타이머").trim(),
+    kind: "countdown",
+    label: String(label || defaultLabel).trim() || defaultLabel,
     sourceType,
     sourceId: String(sourceId || ""),
     stepId: String(stepId || ""),
     occurrenceId: String(occurrenceId || ""),
     durationSec: dur,
+    accumulatedSec: 0,
     startedAtMs: autoStart ? nowMs : null,
     targetEndMs: autoStart ? nowMs + dur * 1000 : null,
     pausedRemainingSec: autoStart ? null : dur,
+    laps: [],
     status: autoStart ? "running" : "paused", // "running" | "paused" | "finished" | "cancelled"
     notifiedDeviceIds: [],
     updatedAtMs: nowMs
@@ -11363,7 +11403,7 @@ export const createMultiTimerItem = ({
 };
 
 export const computeMultiTimerRemainingSec = (timer, nowMs = Date.now()) => {
-  if (!timer) return 0;
+  if (!timer || timer.kind === "stopwatch") return 0;
   if (timer.status === "finished" || timer.status === "cancelled") return 0;
   if (timer.status === "paused") {
     return Math.max(0, Math.round(Number(timer.pausedRemainingSec ?? timer.durationSec) || 0));
@@ -11374,9 +11414,30 @@ export const computeMultiTimerRemainingSec = (timer, nowMs = Date.now()) => {
   return Math.max(0, Math.round(Number(timer.durationSec) || 0));
 };
 
+export const computeMultiTimerElapsedSec = (timer, nowMs = Date.now()) => {
+  if (!timer) return 0;
+  if (timer.kind !== "stopwatch") {
+    const dur = Math.max(0, Number(timer.durationSec) || 0);
+    return Math.max(0, dur - computeMultiTimerRemainingSec(timer, nowMs));
+  }
+  const acc = Math.max(0, Math.floor(Number(timer.accumulatedSec) || 0));
+  if (timer.status === "running" && Number.isFinite(Number(timer.startedAtMs))) {
+    return acc + Math.max(0, Math.floor((nowMs - Number(timer.startedAtMs)) / 1000));
+  }
+  return acc;
+};
+
+export const formatMultiTimerClock = (totalSec) => {
+  const s = Math.max(0, Math.floor(Number(totalSec) || 0));
+  const hh = Math.floor(s / 3600);
+  const mm = String(Math.floor((s % 3600) / 60)).padStart(2, "0");
+  const ss = String(s % 60).padStart(2, "0");
+  return hh > 0 ? `${hh}:${mm}:${ss}` : `${mm}:${ss}`;
+};
+
 export const reconcileMultiTimersAfterWake = (timers = [], nowMs = Date.now()) => {
   return (Array.isArray(timers) ? timers : []).map((t) => {
-    if (!t || t.status !== "running") return t;
+    if (!t || t.status !== "running" || t.kind === "stopwatch") return t;
     const rem = computeMultiTimerRemainingSec(t, nowMs);
     if (rem <= 0) {
       return { ...t, status: "finished", finishedAtMs: t.finishedAtMs || Number(t.targetEndMs) || nowMs, updatedAtMs: nowMs };
