@@ -45908,106 +45908,6 @@ time: "", location: "",
               <>
                 {/* 상단 통합 검색 바 (중복 홈·새페이지 버튼 정리) */}
                 <div className="relative">
-            {/* M15: 공유노트 연결 카드 — 원본 참조(실시간) vs 작성 당시 고정 복사 (기존 페이지·섹션·표·첨부 100% 보존) */}
-            <div className="bg-white rounded-2xl border border-[#C9D8CC] shadow-sm overflow-hidden mb-3">
-              <button
-                type="button"
-                onClick={() => setWorkflowPanelOpen((p) => ({ ...p, m15: !p.m15 }))}
-                className="w-full px-3 py-2 flex items-center justify-between gap-2 bg-[#EEF3EE]/70 text-left"
-              >
-                <span className="text-[12.5px] font-black text-[#2F523E] whitespace-nowrap">
-                  🔗 연결 카드 ({Array.isArray(currentPage.linkedCards) ? currentPage.linkedCards.length : 0}개 · 참조/고정복사)
-                </span>
-                <span className="text-[11px] font-bold text-[#35503C] whitespace-nowrap shrink-0">{workflowPanelOpen.m15 ? "접기 ▾" : "펼치기 ▸"}</span>
-              </button>
-              {workflowPanelOpen.m15 && (
-                <div className="p-3 space-y-2 border-t border-stone-100">
-                  <div className="flex flex-wrap gap-1.5">
-                    <select
-                      value={m15CardDraft.cardType}
-                      onChange={(e) => setM15CardDraft((p) => ({ ...p, cardType: e.target.value }))}
-                      className="h-8 px-2 rounded-lg border border-stone-200 text-[11px] font-bold"
-                    >
-                      {LINKED_CARD_TYPES.map((ct) => <option key={ct.id} value={ct.id}>{ct.label}</option>)}
-                    </select>
-                    <select
-                      value={m15CardDraft.linkMode}
-                      onChange={(e) => setM15CardDraft((p) => ({ ...p, linkMode: e.target.value }))}
-                      className="h-8 px-2 rounded-lg border border-stone-200 text-[11px] font-bold"
-                    >
-                      <option value="reference">🔗 원본 참조(갱신됨)</option>
-                      <option value="snapshot">📌 고정 복사(유지)</option>
-                    </select>
-                    <select
-                      value={m15CardDraft.dateMode}
-                      onChange={(e) => setM15CardDraft((p) => ({ ...p, dateMode: e.target.value }))}
-                      className="h-8 px-2 rounded-lg border border-stone-200 text-[11px] font-bold"
-                    >
-                      <option value="dynamic_today">오늘 따라가기</option>
-                      <option value="fixed_date">날짜 고정</option>
-                    </select>
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        if (!canEditTab("pages")) { showToast("편집 권한이 필요합니다."); return; }
-                        const livePreview = resolveSharedNoteLinkedCard(
-                          { ...m15CardDraft, linkMode: "reference" },
-                          { meals, routines: familyRoutines, routineLogs, bucketList, houseItems, canViewTabFn: canViewTab, todayStr: getKstTodayStr() }
-                        );
-                        const newCard = {
-                          id: `lcard-${Date.now()}`,
-                          ...m15CardDraft,
-                          snapshotTitle: livePreview.title,
-                          snapshotLines: livePreview.lines,
-                          snapshotAtMs: Date.now(),
-                          sourceVersion: 1
-                        };
-                        const nextCards = [...(Array.isArray(currentPage.linkedCards) ? currentPage.linkedCards : []), newCard];
-                        if (db) await setDoc(getDocRef("family_pages_v1", currentPage.id), { ...currentPage, linkedCards: nextCards, updatedAtMs: Date.now() }, { merge: true });
-                        showToast("🔗 연결 카드를 페이지에 추가했습니다.");
-                      }}
-                      className="h-8 px-2.5 rounded-lg bg-[#3F624D] text-white text-[11px] font-extrabold whitespace-nowrap"
-                    >
-                      + 카드 삽입
-                    </button>
-                  </div>
-                  {(Array.isArray(currentPage.linkedCards) ? currentPage.linkedCards : []).map((card) => {
-                    const resolved = resolveSharedNoteLinkedCard(card, {
-                      meals,
-                      routines: familyRoutines,
-                      routineLogs,
-                      bucketList,
-                      houseItems,
-                      canViewTabFn: canViewTab,
-                      todayStr: getKstTodayStr()
-                    });
-                    return (
-                      <div key={card.id} className="p-2.5 rounded-xl bg-[#FAF8F3] border border-stone-200 space-y-1">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-[12px] font-black text-stone-900">{resolved.title}</span>
-                          <div className="flex items-center gap-1.5">
-                            <span className="px-1.5 py-0.5 rounded bg-white border border-stone-200 text-[10px] font-bold text-[#2F523E]">{resolved.badge}</span>
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                const nextCards = (currentPage.linkedCards || []).filter((x) => x.id !== card.id);
-                                if (db) await setDoc(getDocRef("family_pages_v1", currentPage.id), { ...currentPage, linkedCards: nextCards, updatedAtMs: Date.now() }, { merge: true });
-                              }}
-                              className="text-[10.5px] font-bold text-stone-400 hover:text-rose-600"
-                            >
-                              삭제
-                            </button>
-                          </div>
-                        </div>
-                        <div className="text-[11px] text-stone-700 space-y-0.5">
-                          {(resolved.lines || []).map((ln, idx) => <div key={idx}>• {ln}</div>)}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
                   <Search className="w-4 h-4 text-stone-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     type="text"
@@ -46344,6 +46244,112 @@ time: "", location: "",
                         >
                           + 섹션
                         </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* M15: 공유노트 연결 카드 — 원본 참조(실시간) vs 작성 당시 고정 복사 */}
+                  <div className="mx-2.5 mt-2 bg-white rounded-xl border border-[#C9D8CC] overflow-hidden">
+                    <button
+                      type="button"
+                      onClick={() => setWorkflowPanelOpen((p) => ({ ...p, m15: !p.m15 }))}
+                      className="w-full px-3 py-2 flex items-center justify-between gap-2 bg-[#EEF3EE]/70 text-left"
+                    >
+                      <span className="text-[12px] font-black text-[#2F523E] truncate min-w-0">
+                        🔗 연결 카드 ({Array.isArray(currentPage?.linkedCards) ? currentPage.linkedCards.length : 0}개 · 참조/고정복사)
+                      </span>
+                      <span className="text-[11px] font-bold text-[#35503C] whitespace-nowrap shrink-0">{workflowPanelOpen.m15 ? "접기 ▾" : "펼치기 ▸"}</span>
+                    </button>
+                    {workflowPanelOpen.m15 && (
+                      <div className="p-2.5 space-y-2 border-t border-stone-100">
+                        {canEditTab("pages") && (
+                          <div className="flex flex-wrap gap-1.5">
+                            <select
+                              value={m15CardDraft.cardType}
+                              onChange={(e) => setM15CardDraft((p) => ({ ...p, cardType: e.target.value }))}
+                              className="h-8 px-2 rounded-lg border border-stone-200 text-[11px] font-bold min-w-0"
+                            >
+                              {LINKED_CARD_TYPES.map((ct) => <option key={ct.id} value={ct.id}>{ct.label}</option>)}
+                            </select>
+                            <select
+                              value={m15CardDraft.linkMode}
+                              onChange={(e) => setM15CardDraft((p) => ({ ...p, linkMode: e.target.value }))}
+                              className="h-8 px-2 rounded-lg border border-stone-200 text-[11px] font-bold min-w-0"
+                            >
+                              <option value="reference">🔗 원본 참조(갱신됨)</option>
+                              <option value="snapshot">📌 고정 복사(유지)</option>
+                            </select>
+                            <select
+                              value={m15CardDraft.dateMode}
+                              onChange={(e) => setM15CardDraft((p) => ({ ...p, dateMode: e.target.value }))}
+                              className="h-8 px-2 rounded-lg border border-stone-200 text-[11px] font-bold min-w-0"
+                            >
+                              <option value="dynamic_today">오늘 따라가기</option>
+                              <option value="fixed_date">날짜 고정</option>
+                            </select>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                if (!requireEditorAccess("pages")) return;
+                                const livePreview = resolveSharedNoteLinkedCard(
+                                  { ...m15CardDraft, linkMode: "reference" },
+                                  { meals, routines: familyRoutines, routineLogs, bucketList, houseItems, canViewTabFn: canViewTab, todayStr: getKstTodayStr() }
+                                );
+                                const newCard = {
+                                  id: `lcard-${Date.now()}`,
+                                  ...m15CardDraft,
+                                  snapshotTitle: livePreview.title,
+                                  snapshotLines: livePreview.lines,
+                                  snapshotAtMs: Date.now(),
+                                  sourceVersion: 1
+                                };
+                                const nextCards = [...(Array.isArray(currentPage?.linkedCards) ? currentPage.linkedCards : []), newCard];
+                                await savePageToCloud({ ...currentPage, linkedCards: nextCards, updatedAtMs: Date.now() });
+                                showToast("🔗 연결 카드를 페이지에 추가했습니다.");
+                              }}
+                              className="h-8 px-2.5 rounded-lg bg-[#3F624D] text-white text-[11px] font-extrabold whitespace-nowrap shrink-0"
+                            >
+                              + 카드 삽입
+                            </button>
+                          </div>
+                        )}
+                        {(Array.isArray(currentPage?.linkedCards) ? currentPage.linkedCards : []).map((card) => {
+                          const resolved = resolveSharedNoteLinkedCard(card, {
+                            meals,
+                            routines: familyRoutines,
+                            routineLogs,
+                            bucketList,
+                            houseItems,
+                            canViewTabFn: canViewTab,
+                            todayStr: getKstTodayStr()
+                          });
+                          return (
+                            <div key={card.id} className="p-2.5 rounded-xl bg-[#FAF8F3] border border-stone-200 space-y-1">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-[12px] font-black text-stone-900 truncate min-w-0">{resolved.title}</span>
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <span className="px-1.5 py-0.5 rounded bg-white border border-stone-200 text-[10px] font-bold text-[#2F523E] whitespace-nowrap">{resolved.badge}</span>
+                                  {canEditTab("pages") && (
+                                    <button
+                                      type="button"
+                                      onClick={async () => {
+                                        if (!requireEditorAccess("pages")) return;
+                                        const nextCards = (Array.isArray(currentPage?.linkedCards) ? currentPage.linkedCards : []).filter((x) => x.id !== card.id);
+                                        await savePageToCloud({ ...currentPage, linkedCards: nextCards, updatedAtMs: Date.now() });
+                                      }}
+                                      className="text-[10.5px] font-bold text-stone-400 hover:text-rose-600 whitespace-nowrap"
+                                    >
+                                      삭제
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                              <div className="text-[11px] text-stone-700 space-y-0.5">
+                                {(resolved.lines || []).map((ln, idx) => <div key={idx}>• {ln}</div>)}
+                              </div>
+                            </div>
+                          );
+                        })}
                       </div>
                     )}
                   </div>

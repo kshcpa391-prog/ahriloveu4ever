@@ -1306,7 +1306,7 @@ export const compressDataUrlForFirestore = (dataUrl, maxSide = 720, quality = 0.
   });
 
 
-export const APP_CODE_VERSION = "v14.76";
+export const APP_CODE_VERSION = "v14.77";
 
 
 export const formatRoutineTimeLabel = (hhmm) => {
@@ -1323,7 +1323,7 @@ export const isRoutineTimeOverdue = (hhmm) => {
   const cur = getKstNowParts().hhmm;
   return cur > String(hhmm).trim();
 };
-export const APP_BUILD_DATE = "2026-11-29 15:40";
+export const APP_BUILD_DATE = "2026-11-29 23:30";
 export const UI_TOKENS = {
   ivoryBg: "bg-[#FAF8F3]",
   beigeSurface: "bg-[#F3EEE4]",
@@ -1393,6 +1393,16 @@ export const formatTime12Ko = (ms) => {
 
 
 export const INITIAL_PATCH_NOTES = [
+  {
+    id: "patch-v14.77",
+    version: "v14.77",
+    date: "2026-11-29",
+    title: "🛠️ 공유노트 진입 오류(M15 연결 카드 null 참조 위치 오류) 즉시 수정 & 권한 가드 보완",
+    changes: [
+      "🛠️ 공유노트 목록 화면(!currentPage)의 검색창 내부에 잘못 배치되어 currentPage.linkedCards null 참조 오류를 일으키던 M15 연결 카드 패널을 실제 페이지 상세 화면(currentPage 분기)으로 이동해 공유노트 진입·검색을 정상 복구했습니다.",
+      "🛡️ M15 연결 카드 삽입·삭제에 savePageToCloud 즉시 반영 및 pages 편집 권한 가드를 보강했습니다. (기존 패치노트 514건 100% 보존)"
+    ]
+  },
   {
     id: "patch-v14.76",
     version: "v14.76",
