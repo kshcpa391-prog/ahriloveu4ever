@@ -904,6 +904,10 @@ const SharedNoteRichEditor = React.memo(({
   const isComposingRef = useRef(false);
   const loadedPageIdRef = useRef("");
   const loadedUpdatedAtRef = useRef(0);
+  const latestAttachmentsRef = useRef(Array.isArray(page?.attachments) ? page.attachments : []);
+  useEffect(() => {
+    latestAttachmentsRef.current = Array.isArray(page?.attachments) ? page.attachments : [];
+  }, [page?.id, page?.attachments]);
   const saveTimerRef = useRef(null);
   const historyTimerRef = useRef(null);
   const historyRef = useRef({ stack: [], index: -1 });
@@ -1128,9 +1132,13 @@ const SharedNoteRichEditor = React.memo(({
         migrationFields.legacyNoteBody = page.noteBody;
       }
       // Keep page.blocks completely intact so Sections and items are never lost!
+      const mergedAtts = Array.isArray(latestAttachmentsRef.current) && latestAttachmentsRef.current.length > 0
+        ? latestAttachmentsRef.current
+        : (Array.isArray(page.attachments) ? page.attachments : []);
       const nextPage = {
         ...page,
         ...migrationFields,
+        attachments: mergedAtts,
         noteHtml: cleanHtml,
         noteBody: plainMd,
         updatedAtMs: nowMs
@@ -1526,9 +1534,18 @@ const SharedNoteRichEditor = React.memo(({
   const insertInlineEmbedAtCursor = (att) => {
     const el = editorRef.current;
     if (!el || !att) return;
-    const range = restoreSelection();
-    if (!range) return;
-    const isImg = String(att.mimeType || "").startsWith("image/") || /^data:image\//.test(String(att.dataUrl || ""));
+    let range = restoreSelection();
+    if (!range) {
+      el.focus();
+      range = document.createRange();
+      range.selectNodeContents(el);
+      range.collapse(false);
+    }
+    const imgSrc = att.url || att.dataUrl || "";
+    const isImg =
+      String(att.mimeType || "").startsWith("image/") ||
+      /^data:image\//.test(imgSrc) ||
+      /\.(png|jpe?g|gif|webp|bmp|heic)(\?|$)/i.test(String(att.name || imgSrc));
     const span = document.createElement("span");
     span.className = isImg ? "sn-embed-card sn-embed-img" : "sn-embed-card sn-embed-file";
     span.setAttribute("data-sn-embed", isImg ? "image" : "file");
@@ -1538,7 +1555,7 @@ const SharedNoteRichEditor = React.memo(({
     span.setAttribute("contenteditable", "false");
     if (isImg) {
       const img = document.createElement("img");
-      img.src = att.dataUrl || "";
+      img.src = imgSrc;
       img.alt = att.name || "첨부 사진";
       span.appendChild(img);
     } else {
@@ -1680,12 +1697,17 @@ const SharedNoteRichEditor = React.memo(({
       const attId = embedCard.getAttribute("data-att-id");
       const attObj = (Array.isArray(page?.attachments) ? page.attachments : []).find((a) => a.id === attId);
       if (kind === "image") {
-        const imgUrl = attObj?.dataUrl || embedCard.querySelector("img")?.getAttribute("src") || "";
+        const imgUrl = attObj?.url || attObj?.dataUrl || embedCard.querySelector("img")?.getAttribute("src") || "";
         if (imgUrl && onOpenImageLightbox) onOpenImageLightbox(imgUrl);
       } else if (kind === "file") {
-        if (attObj?.dataUrl) {
+        const fileHref = attObj?.url || attObj?.dataUrl || "";
+        if (fileHref) {
           const dl = document.createElement("a");
-          dl.href = attObj.dataUrl;
+          dl.href = fileHref;
+          if (attObj?.url) {
+            dl.target = "_blank";
+            dl.rel = "noopener noreferrer";
+          }
           dl.download = attObj.name || "첨부파일";
           document.body.appendChild(dl);
           dl.click();
@@ -1798,7 +1820,7 @@ const SharedNoteRichEditor = React.memo(({
         }}
         onKeyDown={handleEditorKeyDown}
         onClick={handleEditorClick}
-        className="sn-editor w-full min-h-[180px] px-1 py-1 text-[15px] leading-relaxed text-stone-800"
+        className="sn-editor w-full min-h-[180px] px-1 py-1 text-[14px] leading-relaxed text-stone-800"
       />
 
       {/* 보조 정보: 본문 시작 위치를 차지하지 않고 하단에 작게 표시 */}
@@ -2094,7 +2116,12 @@ const SharedNoteRichEditor = React.memo(({
                       setActivePanel("");
                       if (files && files.length > 0 && onInlineAttachFiles) {
                         const added = await onInlineAttachFiles(files);
-                        if (Array.isArray(added)) added.forEach((att) => insertInlineEmbedAtCursor(att));
+                        if (Array.isArray(added) && added.length > 0) {
+                          const prevMap = new Map((latestAttachmentsRef.current || []).map((a) => [a.id, a]));
+                          added.forEach((a) => prevMap.set(a.id, a));
+                          latestAttachmentsRef.current = Array.from(prevMap.values());
+                          added.forEach((att) => insertInlineEmbedAtCursor(att));
+                        }
                       }
                       e.target.value = "";
                     }}
@@ -2110,7 +2137,12 @@ const SharedNoteRichEditor = React.memo(({
                       setActivePanel("");
                       if (files && files.length > 0 && onInlineAttachFiles) {
                         const added = await onInlineAttachFiles(files);
-                        if (Array.isArray(added)) added.forEach((att) => insertInlineEmbedAtCursor(att));
+                        if (Array.isArray(added) && added.length > 0) {
+                          const prevMap = new Map((latestAttachmentsRef.current || []).map((a) => [a.id, a]));
+                          added.forEach((a) => prevMap.set(a.id, a));
+                          latestAttachmentsRef.current = Array.from(prevMap.values());
+                          added.forEach((att) => insertInlineEmbedAtCursor(att));
+                        }
                       }
                       e.target.value = "";
                     }}
@@ -2952,24 +2984,30 @@ const ScheduleFormModal = React.memo(({
           {(draft.attachments || []).length > 0 && (
             <div className="space-y-1.5">
               {(draft.attachments || []).map((att) => {
-                const isImg = String(att.mimeType || "").startsWith("image/") || /^data:image\//.test(String(att.dataUrl || ""));
+                const mediaUrl = att.url || att.dataUrl || "";
+                const isImg =
+                  String(att.mimeType || "").startsWith("image/") ||
+                  /^data:image\//.test(mediaUrl) ||
+                  /\.(png|jpe?g|gif|webp|bmp|heic)(\?|$)/i.test(String(att.name || mediaUrl));
                 return (
                   <div key={att.id} className="flex items-center justify-between gap-2 bg-white px-2.5 py-1.5 rounded-xl border border-stone-200 text-[12px]">
                     <div className="flex items-center gap-2 min-w-0 flex-1">
-                      {isImg && att.dataUrl ? (
+                      {isImg && mediaUrl ? (
                         <img
-                          src={att.dataUrl}
+                          src={mediaUrl}
                           alt={att.name}
                           loading="lazy"
                           decoding="async"
-                          onClick={() => onPreviewImage(att.dataUrl)}
+                          onClick={() => onPreviewImage(mediaUrl)}
                           className="w-8 h-8 rounded-lg object-cover border border-stone-200 cursor-pointer shrink-0"
                         />
                       ) : (
                         <span className="text-sm shrink-0">📄</span>
                       )}
                       <a
-                        href={att.dataUrl}
+                        href={mediaUrl}
+                        target={att.url ? "_blank" : undefined}
+                        rel={att.url ? "noopener noreferrer" : undefined}
                         download={att.name}
                         className="font-bold text-stone-700 truncate hover:underline"
                       >
@@ -26485,21 +26523,25 @@ ${item.memo}` : `${item.title} 다녀옴!`,
             {adminNoteAttachments.length > 0 && (
               <div className="flex flex-wrap gap-1.5">
                 {adminNoteAttachments.map((att) => {
-                  const isImg = String(att.mimeType || "").startsWith("image/");
+                  const mediaUrl = att.url || att.dataUrl || "";
+                  const isImg = String(att.mimeType || "").startsWith("image/") || /^data:image\//.test(mediaUrl);
                   return (
                     <div
                       key={att.id}
                       className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-stone-50 border border-stone-200 text-[10.5px] font-bold text-stone-700 max-w-full"
                     >
-                      {isImg && att.dataUrl ? (
-                        <img src={att.dataUrl} alt={att.name} className="w-5 h-5 rounded object-cover shrink-0" />
+                      {isImg && mediaUrl ? (
+                        <img src={mediaUrl} alt={att.name} className="w-5 h-5 rounded object-cover shrink-0" />
                       ) : (
                         <span>📄</span>
                       )}
                       <span className="truncate max-w-[140px]">{att.name}</span>
                       <button
                         type="button"
-                        onClick={() => setAdminNoteAttachments((prev) => prev.filter((x) => x.id !== att.id))}
+                        onClick={() => {
+                          if (att?.storagePath) deleteAttachmentFromCloud(att.storagePath);
+                          setAdminNoteAttachments((prev) => prev.filter((x) => x.id !== att.id));
+                        }}
                         className="text-stone-400 hover:text-rose-600 font-black ml-0.5"
                         aria-label="첨부 삭제"
                       >
@@ -32536,16 +32578,22 @@ time: "", location: "",
                                 {Array.isArray(ev.attachments) && ev.attachments.length > 0 && (
                                   <div className="flex flex-wrap gap-1 pt-0.5">
                                     {ev.attachments.map((att) => {
-                                      const isImg = String(att.mimeType || "").startsWith("image/") || /^data:image\//.test(String(att.dataUrl || ""));
+                                      const mediaUrl = att.url || att.dataUrl || "";
+                                      const isImg =
+                                        String(att.mimeType || "").startsWith("image/") ||
+                                        /^data:image\//.test(mediaUrl) ||
+                                        /\.(png|jpe?g|gif|webp|bmp|heic)(\?|$)/i.test(String(att.name || mediaUrl));
                                       return (
                                         <a
                                           key={att.id}
-                                          href={att.dataUrl}
+                                          href={mediaUrl}
+                                          target={att.url ? "_blank" : undefined}
+                                          rel={att.url ? "noopener noreferrer" : undefined}
                                           download={att.name}
                                           onClick={(e) => {
-                                            if (isImg) {
+                                            if (isImg && mediaUrl) {
                                               e.preventDefault();
-                                              setDiaryLightboxUrl(att.dataUrl);
+                                              setDiaryLightboxUrl(mediaUrl);
                                             }
                                           }}
                                           className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-900 text-[11px] font-bold max-w-[180px]"
@@ -46370,7 +46418,7 @@ time: "", location: "",
                         <button
                           type="button"
                           onClick={() => handleSendPageTodosToShopping(currentPage)}
-                          className="px-2 py-0.5 rounded-full bg-amber-50 whitespace-nowrap shrink-0 border border-amber-200 text-amber-900 text-[10px] font-extrabold whitespace-nowrap"
+                          className="px-2 py-0.5 rounded-full bg-amber-50 whitespace-nowrap shrink-0 border border-amber-200 text-amber-900 text-[10px] font-extrabold"
                         >
                           🛒 장보기
                         </button>
@@ -46442,16 +46490,20 @@ time: "", location: "",
                   <div className="px-3 py-2.5 space-y-3">
                     {(() => {
                       const pageAttachments = Array.isArray(currentPage.attachments) ? currentPage.attachments : [];
-                      const imgAttachments = pageAttachments.filter(
-                        (att) => String(att?.mimeType || "").startsWith("image/") || /^data:image\//.test(String(att?.dataUrl || ""))
-                      );
-                      const fileAttachments = pageAttachments.filter(
-                        (att) => !(String(att?.mimeType || "").startsWith("image/") || /^data:image\//.test(String(att?.dataUrl || "")))
-                      );
+                      const isImageAtt = (att) => {
+                        const u = String(att?.url || att?.dataUrl || "");
+                        return (
+                          String(att?.mimeType || "").startsWith("image/") ||
+                          /^data:image\//.test(u) ||
+                          /\.(png|jpe?g|gif|webp|bmp|heic)(\?|$)/i.test(String(att?.name || u))
+                        );
+                      };
+                      const imgAttachments = pageAttachments.filter(isImageAtt);
+                      const fileAttachments = pageAttachments.filter((att) => !isImageAtt(att));
                       const handlePageAttachFiles = async (fileList) => {
                         if (!requireEditorAccess("pages") || !fileList || fileList.length === 0) return [];
                         const prevIds = new Set(pageAttachments.map((a) => a.id));
-                        const res = await readAttachmentsFromFiles(fileList, pageAttachments, 350000);
+                        const res = await readAttachmentsFromFiles(fileList, pageAttachments, 350000, { scope: "pages" });
                         if (res.skippedLarge > 0) {
                           showToast("⚠️ 350KB 초과 일반 파일은 제외되었습니다. (사진은 자동 압축)");
                         }
@@ -46985,66 +47037,92 @@ time: "", location: "",
                               </div>
                               {imgAttachments.length > 0 && (
                                 <div className="grid grid-cols-3 gap-2">
-                                  {imgAttachments.map((att) => (
-                                    <div key={att.id} className="relative rounded-xl overflow-hidden border border-stone-200 bg-white aspect-square">
-                                      <button type="button" onClick={() => setDiaryLightboxUrl(att.dataUrl)} className="w-full h-full block">
-                                        <img src={att.dataUrl} alt={att.name || "첨부 사진"} className="w-full h-full object-cover" />
-                                      </button>
-                                      {canEditTab("pages") && (
-                                        <>
-                                          <button
-                                            type="button"
-                                            onClick={() => {
-                                              if (inlineEmbedInsertRef.current) {
-                                                inlineEmbedInsertRef.current(att);
-                                                showToast("📷 본문에 사진을 삽입했습니다.");
-                                              }
-                                            }}
-                                            className="absolute bottom-1 left-1 px-1.5 py-0.5 rounded bg-black/65 text-white text-[10px] font-extrabold"
-                                            title="본문 커서 위치에 삽입"
-                                          >
-                                            본문삽입
-                                          </button>
-                                          <button
-                                            type="button"
-                                            onClick={async () => {
-                                              const nextAtts = pageAttachments.filter((x) => x.id !== att.id);
-                                              await savePageToCloud({ ...currentPage, attachments: nextAtts, updatedAtMs: Date.now() });
-                                              showToast("첨부 사진을 삭제했습니다.");
-                                            }}
-                                            className="absolute top-1 right-1 w-5 h-5 rounded-full bg-black/60 text-white text-[11px] font-bold flex items-center justify-center"
-                                          >
-                                            ×
-                                          </button>
-                                        </>
-                                      )}
-                                    </div>
-                                  ))}
+                                  {imgAttachments.map((att) => {
+                                    const imgSrc = att.url || att.dataUrl || "";
+                                    return (
+                                      <div key={att.id} className="relative rounded-xl overflow-hidden border border-stone-200 bg-white aspect-square">
+                                        <button type="button" onClick={() => imgSrc && setDiaryLightboxUrl(imgSrc)} className="w-full h-full block">
+                                          {imgSrc ? (
+                                            <img src={imgSrc} alt={att.name || "첨부 사진"} loading="lazy" decoding="async" className="w-full h-full object-cover" />
+                                          ) : (
+                                            <span className="w-full h-full flex items-center justify-center text-[11px] text-stone-400">이미지 없음</span>
+                                          )}
+                                        </button>
+                                        {canEditTab("pages") && (
+                                          <>
+                                            <button
+                                              type="button"
+                                              onClick={() => {
+                                                if (inlineEmbedInsertRef.current) {
+                                                  inlineEmbedInsertRef.current(att);
+                                                  showToast("📷 본문에 사진을 삽입했습니다.");
+                                                }
+                                              }}
+                                              className="absolute bottom-1 left-1 px-1.5 py-0.5 rounded bg-black/65 text-white text-[10px] font-extrabold whitespace-nowrap"
+                                              title="본문 커서 위치에 삽입"
+                                            >
+                                              본문삽입
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={async () => {
+                                                if (att?.storagePath) deleteAttachmentFromCloud(att.storagePath);
+                                                const nextAtts = pageAttachments.filter((x) => x.id !== att.id);
+                                                const safeId = String(att.id || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+                                                const nextHtml = safeId && typeof currentPage.noteHtml === "string"
+                                                  ? currentPage.noteHtml.replace(new RegExp(`<span[^>]*data-att-id="${safeId}"[^>]*>[\\s\\S]*?<\\/span>`, "gi"), "")
+                                                  : currentPage.noteHtml;
+                                                await savePageToCloud({ ...currentPage, attachments: nextAtts, ...(typeof nextHtml === "string" ? { noteHtml: nextHtml } : {}), updatedAtMs: Date.now() });
+                                                showToast("첨부 사진을 삭제했습니다.");
+                                              }}
+                                              className="absolute top-1 right-1 w-5 h-5 rounded-full bg-black/60 text-white text-[11px] font-bold flex items-center justify-center"
+                                            >
+                                              ×
+                                            </button>
+                                          </>
+                                        )}
+                                      </div>
+                                    );
+                                  })}
                                 </div>
                               )}
                               {fileAttachments.length > 0 && (
                                 <div className="space-y-1">
-                                  {fileAttachments.map((att) => (
-                                    <div key={att.id} className="flex items-center justify-between gap-2 bg-white px-2.5 py-1.5 rounded-lg border border-stone-200 text-[11.5px]">
-                                      <a href={att.dataUrl} download={att.name || "첨부파일"} className="flex items-center gap-1.5 min-w-0 flex-1 font-bold text-[#35503C] truncate">
-                                        <span>📄</span>
-                                        <span className="truncate">{att.name || "첨부파일"}</span>
-                                      </a>
-                                      {canEditTab("pages") && (
-                                        <button
-                                          type="button"
-                                          onClick={async () => {
-                                            const nextAtts = pageAttachments.filter((x) => x.id !== att.id);
-                                            await savePageToCloud({ ...currentPage, attachments: nextAtts, updatedAtMs: Date.now() });
-                                            showToast("첨부 파일을 삭제했습니다.");
-                                          }}
-                                          className="text-stone-400 hover:text-rose-600 font-bold px-1 shrink-0"
+                                  {fileAttachments.map((att) => {
+                                    const fileHref = att.url || att.dataUrl || "";
+                                    return (
+                                      <div key={att.id} className="flex items-center justify-between gap-2 bg-white px-2.5 py-1.5 rounded-lg border border-stone-200 text-[11.5px]">
+                                        <a
+                                          href={fileHref}
+                                          target={att.url ? "_blank" : undefined}
+                                          rel={att.url ? "noopener noreferrer" : undefined}
+                                          download={att.name || "첨부파일"}
+                                          className="flex items-center gap-1.5 min-w-0 flex-1 font-bold text-[#35503C] truncate"
                                         >
-                                          ×
-                                        </button>
-                                      )}
-                                    </div>
-                                  ))}
+                                          <span>📄</span>
+                                          <span className="truncate">{att.name || "첨부파일"}</span>
+                                        </a>
+                                        {canEditTab("pages") && (
+                                          <button
+                                            type="button"
+                                            onClick={async () => {
+                                              if (att?.storagePath) deleteAttachmentFromCloud(att.storagePath);
+                                              const nextAtts = pageAttachments.filter((x) => x.id !== att.id);
+                                              const safeId = String(att.id || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+                                              const nextHtml = safeId && typeof currentPage.noteHtml === "string"
+                                                ? currentPage.noteHtml.replace(new RegExp(`<span[^>]*data-att-id="${safeId}"[^>]*>[\\s\\S]*?<\\/span>`, "gi"), "")
+                                                : currentPage.noteHtml;
+                                              await savePageToCloud({ ...currentPage, attachments: nextAtts, ...(typeof nextHtml === "string" ? { noteHtml: nextHtml } : {}), updatedAtMs: Date.now() });
+                                              showToast("첨부 파일을 삭제했습니다.");
+                                            }}
+                                            className="text-stone-400 hover:text-rose-600 font-bold px-1 shrink-0"
+                                          >
+                                            ×
+                                          </button>
+                                        )}
+                                      </div>
+                                    );
+                                  })}
                                 </div>
                               )}
                             </div>
@@ -53446,16 +53524,22 @@ time: "", location: "",
                         <div className="text-[11.5px] font-extrabold text-stone-400 mb-1">첨부파일</div>
                         <div className="flex flex-wrap gap-1.5">
                           {activeDetail.attachments.map((att) => {
-                            const isImg = String(att.mimeType || "").startsWith("image/") || /^data:image\//.test(String(att.dataUrl || ""));
+                            const mediaUrl = att.url || att.dataUrl || "";
+                            const isImg =
+                              String(att.mimeType || "").startsWith("image/") ||
+                              /^data:image\//.test(mediaUrl) ||
+                              /\.(png|jpe?g|gif|webp|bmp|heic)(\?|$)/i.test(String(att.name || mediaUrl));
                             return (
                               <a
                                 key={att.id}
-                                href={att.dataUrl}
+                                href={mediaUrl}
+                                target={att.url ? "_blank" : undefined}
+                                rel={att.url ? "noopener noreferrer" : undefined}
                                 download={att.name}
                                 onClick={(e) => {
-                                  if (isImg) {
+                                  if (isImg && mediaUrl) {
                                     e.preventDefault();
-                                    setDiaryLightboxUrl(att.dataUrl);
+                                    setDiaryLightboxUrl(mediaUrl);
                                   }
                                 }}
                                 className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-900 text-[11.5px] font-bold max-w-[200px]"
@@ -54588,29 +54672,35 @@ time: "", location: "",
               {newRoutineAttachments.length > 0 && (
                 <div className="space-y-1.5">
                   {newRoutineAttachments.map((att) => {
-                    const isImg = String(att.mimeType || "").startsWith("image/") || /^data:image\//.test(String(att.dataUrl || ""));
+                    const mediaUrl = att.url || att.dataUrl || "";
+                    const isImg =
+                      String(att.mimeType || "").startsWith("image/") ||
+                      /^data:image\//.test(mediaUrl) ||
+                      /\.(png|jpe?g|gif|webp|bmp|heic)(\?|$)/i.test(String(att.name || mediaUrl));
                     return (
                       <div key={att.id} className="flex items-center justify-between gap-2 bg-white px-2.5 py-1.5 rounded-xl border border-stone-200 text-[12px]">
                         <div className="flex items-center gap-2 min-w-0 flex-1">
-                          {isImg && att.dataUrl ? (
+                          {isImg && mediaUrl ? (
                             <img
                               loading="lazy"
                               decoding="async"
-                              src={att.dataUrl}
+                              src={mediaUrl}
                               alt={att.name}
-                              onClick={() => setDiaryLightboxUrl(att.dataUrl)}
+                              onClick={() => setDiaryLightboxUrl(mediaUrl)}
                               className="w-8 h-8 rounded-lg object-cover border border-stone-200 cursor-pointer shrink-0"
                             />
                           ) : (
                             <span className="text-sm shrink-0">📄</span>
                           )}
                           <a
-                            href={att.dataUrl}
+                            href={mediaUrl}
+                            target={att.url ? "_blank" : undefined}
+                            rel={att.url ? "noopener noreferrer" : undefined}
                             download={att.name}
                             onClick={(e) => {
-                              if (isImg) {
+                              if (isImg && mediaUrl) {
                                 e.preventDefault();
-                                setDiaryLightboxUrl(att.dataUrl);
+                                setDiaryLightboxUrl(mediaUrl);
                               }
                             }}
                             className="font-bold text-stone-800 hover:underline truncate"
@@ -59514,23 +59604,26 @@ time: "", location: "",
                       {Array.isArray(n.attachments) && n.attachments.length > 0 && (
                         <div className="flex flex-wrap gap-1.5 pt-1">
                           {n.attachments.map((att, idx) => {
-                            const isImg = String(att.mimeType || "").startsWith("image/");
-                            return isImg && att.dataUrl ? (
+                            const mediaUrl = att.url || att.dataUrl || "";
+                            const isImg = String(att.mimeType || "").startsWith("image/") || /^data:image\//.test(mediaUrl);
+                            return isImg && mediaUrl ? (
                               <a
                                 key={att.id || idx}
-                                href={att.dataUrl}
+                                href={mediaUrl}
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 download={att.name || "image.jpg"}
                                 className="block rounded-lg overflow-hidden border border-stone-200 bg-white"
                                 title={`${att.name || "이미지"} 보기/저장`}
                               >
-                                <img src={att.dataUrl} alt={att.name || "첨부 이미지"} className="w-16 h-16 object-cover" />
+                                <img src={mediaUrl} alt={att.name || "첨부 이미지"} loading="lazy" decoding="async" className="w-16 h-16 object-cover" />
                               </a>
                             ) : (
                               <a
                                 key={att.id || idx}
-                                href={att.dataUrl}
+                                href={mediaUrl}
+                                target={att.url ? "_blank" : undefined}
+                                rel={att.url ? "noopener noreferrer" : undefined}
                                 download={att.name || "attachment"}
                                 className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white border border-stone-200 text-[10.5px] font-bold text-stone-700 hover:bg-stone-100"
                               >

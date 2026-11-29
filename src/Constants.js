@@ -1306,7 +1306,7 @@ export const compressDataUrlForFirestore = (dataUrl, maxSide = 720, quality = 0.
   });
 
 
-export const APP_CODE_VERSION = "v14.77";
+export const APP_CODE_VERSION = "v14.78";
 
 
 export const formatRoutineTimeLabel = (hhmm) => {
@@ -1323,7 +1323,7 @@ export const isRoutineTimeOverdue = (hhmm) => {
   const cur = getKstNowParts().hhmm;
   return cur > String(hhmm).trim();
 };
-export const APP_BUILD_DATE = "2026-11-29 23:30";
+export const APP_BUILD_DATE = "2026-11-29 23:55";
 export const UI_TOKENS = {
   ivoryBg: "bg-[#FAF8F3]",
   beigeSurface: "bg-[#F3EEE4]",
@@ -1393,6 +1393,18 @@ export const formatTime12Ko = (ms) => {
 
 
 export const INITIAL_PATCH_NOTES = [
+  {
+    id: "patch-v14.78",
+    version: "v14.78",
+    date: "2026-11-29",
+    title: "📷 공유노트·전 메뉴 클라우드 사진/파일 첨부 깨짐 전면 수정 + 본문 저장 경합 차단 & 폰트/코드 위생 정비",
+    changes: [
+      "📷 [공유노트 사진첨부 전면 복구] Firebase Storage 업로드 시 att.url만 채워지고 att.dataUrl이 비어 있을 때 본문 인라인 이미지(insertInlineEmbedAtCursor)·하단 사진 썸네일·라이트박스 확대·파일 다운로드가 모두 깨지던 버그를 att.url || att.dataUrl 통합 참조로 완전 수정했습니다.",
+      "🛡️ [저장 경합·커서 없음·삭제 정리] ① 본문 툴바 사진·파일 첨부 직후 persistEditorContent가 구버전 attachments로 덮어쓰던 경합을 latestAttachmentsRef 동기화로 차단 ② 본문 커서 미선택 상태에서 [본문삽입] 클릭 시 에디터 끝 위치에 자동 삽입 ③ 하단 첨부 삭제 시 Storage 고아 파일 정리 및 본문 내 깨진 임베드 태그 자동 제거를 추가했습니다.",
+      "🔗 [전 메뉴 클라우드 첨부 일괄 복구] 공유노트 노션 표 모달, 일정 목록, 조르테 일정 상세, 루틴 모달, 관리자 쪽지 보내기/쪽지함 등 6곳의 .dataUrl 단독 참조를 att.url || att.dataUrl로 일괄 교정했습니다.",
+      "🎨 [폰트·코드 위생] 공유노트 본문 비표준 text-[15px]를 표준 text-[14px]로 통일하고 중복 whitespace-nowrap 클래스를 정리했습니다. (기존 패치노트 515건 100% 보존)"
+    ]
+  },
   {
     id: "patch-v14.77",
     version: "v14.77",
