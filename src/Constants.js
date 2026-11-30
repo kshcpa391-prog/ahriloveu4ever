@@ -1306,7 +1306,7 @@ export const compressDataUrlForFirestore = (dataUrl, maxSide = 720, quality = 0.
   });
 
 
-export const APP_CODE_VERSION = "v14.78";
+export const APP_CODE_VERSION = "v14.79";
 
 
 export const formatRoutineTimeLabel = (hhmm) => {
@@ -1323,7 +1323,7 @@ export const isRoutineTimeOverdue = (hhmm) => {
   const cur = getKstNowParts().hhmm;
   return cur > String(hhmm).trim();
 };
-export const APP_BUILD_DATE = "2026-11-29 23:55";
+export const APP_BUILD_DATE = "2026-11-30 15:30";
 export const UI_TOKENS = {
   ivoryBg: "bg-[#FAF8F3]",
   beigeSurface: "bg-[#F3EEE4]",
@@ -1393,6 +1393,17 @@ export const formatTime12Ko = (ms) => {
 
 
 export const INITIAL_PATCH_NOTES = [
+  {
+    id: "patch-v14.79",
+    version: "v14.79",
+    date: "2026-11-30",
+    title: "❄️ 냉장고 식재료 입고시점 전면 추가 + ✂️ 레시피북 사진 크기조절(크롭) 전면 수정 + ⚡ 어플 속도 대폭 개선 (렌더링·검색·타이머 병목 해소)",
+    changes: [
+      "❄️ [냉장고 식재료 입고시점 추가 & 오저장 버그 수정] 냉장고 등록·수정 모달과 장보기→냉장고 입고 모달에 📥 입고일 입력 및 원탭 버튼(오늘·어제·2일전·1주전)을 추가하고, 리스트 카드·더보기 시트·퀵시트에 입고일과 경과일(오늘/어제/N일째)을 표시했습니다. 퀵시트에서 입고일을 즉시 수정할 수 있고, 냉장고 정렬을 4종(임박순·입고최신순·입고오래된순·이름순 · Firebase 동기화/백업 연동)으로 확장했으며, 신규 입고·영수증 스캔·장보기 입고 시 식단 탭 날짜(selectedDate)가 잘못 들어가던 버그 7곳을 교정했습니다.",
+      "✂️ [레시피북 사진 크기조절(크롭) 오류 근본 수정] 크롭 모달을 React.memo 독립 컴포넌트(RecipePhotoCropModal)로 분리해 드래그 중 메인 앱 리렌더링(60fps 버벅임)을 0회로 없애고, Pointer Events(setPointerCapture)+touch-none+44px 터치 영역의 8방향 핸들(4모서리+4변)+정확한 앵커 기반 고정비율(1:1·4:3·16:9) 리사이즈 수학+90° 회전+실시간 출력 해상도 표시를 적용했습니다. 버튼 색감도 세이지그린(#3F624D)으로 통일했습니다.",
+      "⚡ [어플 속도 대폭 개선] ① 통합검색 인덱스(globalSearchCorpus)가 검색창이 닫혀 있을 때도 20개 컬렉션 수천 건을 상시 재계산하던 병목을 열림 시 지연 빌드로 0ms화 ② 수유/수면 타이머 1초 틱(activityTimerTick)을 홈·육아 탭 활성 시에만 실행 ③ 주방 타이머 500ms+Web Worker 이중 틱을 단일 1초 틱으로 통합 ④ 다중 타이머 UI 비표시 시 불필요한 1초 전체 리렌더링 제거 ⑤ 임박 레시피 대조(urgentMatchedRecipes)를 홈·냉장고 탭으로 스코핑했습니다. (기존 패치노트 516건 100% 보존)"
+    ]
+  },
   {
     id: "patch-v14.78",
     version: "v14.78",
@@ -8876,7 +8887,7 @@ export const APP_FEATURE_GUIDES = [
     steps: [
       "상단 [전체 / 🥬 식재료 / 🍲 만든음식] 탭으로 원재료와 소분 반찬을 분리 관리하고, 📋 리스트 뷰와 🧊 칸별 뷰를 전환해 볼 수 있어요.",
       "칸별 뷰에서 재료 칩을 길게 눌러 드래그하거나 [☑️ 다중 이동]으로 여러 재료를 한 번에 다른 칸으로 옮길 수 있어요.",
-      "상단 [📖 D-2 임박 레시피] 바에서 임박 재료로 바로 만들 수 있는 레시피를 확인하고, 재료 카드에서 [- / +], [🌗 반만], [다먹음], [+장보기], [🗑️ 폐기]와 소비기한 [1일·3일·1주·1달·3달]을 빠르게 처리해요.",
+      "상단 [📖 D-2 임박 레시피] 바에서 임박 재료로 바로 만들 수 있는 레시피를 확인하고, 재료 등록·입고·퀵시트에서 📥 입고일(오늘·어제 등)과 소비기한 [1일·3일·1주·1달·3달], 정렬(임박순·입고최신/오래된순)을 빠르게 관리해요.",
       "[🧾 영수증 AI 스캔]에서 카메라로 바로 촬영하거나 앨범 이미지를 올려 품목·수량·금액·보관위치를 자동 분석하고 일괄 입고·식비 기록까지 처리해요."
     ],
     tips: "소비기한 D-3 이하 임박 재료를 버리지 않고 '다먹음' 처리하면 월간 식비 가계부의 [임박 재료 구출 저금통]에 아낀 금액이 누적돼요."
@@ -8907,7 +8918,7 @@ export const APP_FEATURE_GUIDES = [
       "카테고리·난이도·정렬(최신순·별점순·조리시간순)과 [🎲 랜덤 추천]으로 오늘 만들 요리를 쉽게 고를 수 있어요.",
       "레시피 재료와 현재 냉장고 재고를 자동 대조해 보유 여부(✓)를 보여주고, [🛒 부족재료] 버튼으로 없는 재료만 장보기에 바로 담아요.",
       "[⏱️ 타이머]를 누르면 레시피 조리시간(예: 20분, 3분 30초)이 플로팅 타이머에 자동 세팅돼요.",
-      "[🍽️ 식단 재현]으로 오늘·원하는 날짜 식단에 바로 등록할 수 있어요."
+      "사진 업로드 시 8방향 핸들(자유·1:1·4:3·16:9 비율 유지)과 90° 회전으로 원하는 요리 영역만 깔끔하게 잘라 올리고, [🍽️ 식단 재현]으로 식단에 바로 등록해요."
     ],
     tips: "레시피 카드의 [🗂️] 버튼으로 재료 체크리스트·조리순서를 공유노트 페이지로 1탭 저장할 수 있고, 난이도도 ⚙️에서 자유 편집할 수 있어요."
   },
@@ -9546,6 +9557,17 @@ export const computeCookedBatchLedger = (batch, portions = [], logs = [], planne
 // ============================================================================
 // v14.51 냉장고 중복 재료 탐지 · 기존 중복 그룹핑 · '01개' 수량/단위 정규화 엔진
 // ============================================================================
+export const formatFridgeStockedLabel = (purchaseDateStr) => {
+  const raw = String(purchaseDateStr || "").slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) return "";
+  const mmdd = `${Number(raw.slice(5, 7))}/${Number(raw.slice(8, 10))}`;
+  const diff = getDaysDiff(raw);
+  if (diff === 0) return `입고 ${mmdd}(오늘)`;
+  if (diff === -1) return `입고 ${mmdd}(어제)`;
+  if (diff < -1) return `입고 ${mmdd}(${Math.abs(diff) + 1}일째)`;
+  return `입고 ${mmdd}`;
+};
+
 export const formatFridgeQtyUnit = (quantity, unit) => {
   const rawUnit = String(unit || "개").trim();
   const rawQtyStr = quantity === null || quantity === undefined ? "" : String(quantity).trim();

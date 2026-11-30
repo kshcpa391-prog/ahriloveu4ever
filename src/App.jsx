@@ -232,6 +232,7 @@ import {
   DEFAULT_HOUSE_MED_EXPIRY_PRESETS,
   parseExpiryPresetToken,
   formatFridgeQtyUnit,
+  formatFridgeStockedLabel,
   findDuplicateFridgeCandidates,
   groupDuplicateFridgeItems,
   matchUrgentFridgeRecipes,
@@ -4124,6 +4125,406 @@ const FeatureGuideModal = React.memo(({
   );
 });
 
+
+// ============================================================================
+// v14.79 레시피북 전용 독립 사진 크기조절(크롭)·회전 모달 (React.memo · PointerCapture · 8방향 핸들)
+// ============================================================================
+const RecipePhotoCropModal = React.memo(({ srcUrl, onClose, onApply }) => {
+  const [workingUrl, setWorkingUrl] = useState(srcUrl || "");
+  const [cropRect, setCropRect] = useState({ x: 0.08, y: 0.08, w: 0.84, h: 0.84 });
+  const [cropAspect, setCropAspect] = useState("free"); // free | 1:1 | 4:3 | 16:9
+  const [natSize, setNatSize] = useState({ w: 0, h: 0 });
+  const [isApplying, setIsApplying] = useState(false);
+  const imgRef = useRef(null);
+  const dragRef = useRef(null);
+
+  useEffect(() => {
+    setWorkingUrl(srcUrl || "");
+    setCropAspect("free");
+    setCropRect({ x: 0.08, y: 0.08, w: 0.84, h: 0.84 });
+    setNatSize({ w: 0, h: 0 });
+  }, [srcUrl]);
+
+  const RATIO_MAP = { "1:1": 1, "4:3": 4 / 3, "16:9": 16 / 9 };
+
+  const applyAspectPreset = (arId) => {
+    setCropAspect(arId);
+    if (arId === "free") return;
+    const imgEl = imgRef.current;
+    const rect = imgEl?.getBoundingClientRect();
+    const imgRatio =
+      rect && rect.height > 0
+        ? rect.width / rect.height
+        : natSize.h > 0
+        ? natSize.w / natSize.h
+        : 1;
+    const targetRatio = RATIO_MAP[arId] || 1;
+    setCropRect((prev) => {
+      const cx = prev.x + prev.w / 2;
+      const cy = prev.y + prev.h / 2;
+      let w = prev.w;
+      let h = (w * imgRatio) / targetRatio;
+      if (h > 0.92) {
+        h = 0.92;
+        w = (h * targetRatio) / imgRatio;
+      }
+      if (w > 0.92) {
+        w = 0.92;
+        h = (w * imgRatio) / targetRatio;
+      }
+      w = Math.max(0.15, Math.min(1, w));
+      h = Math.max(0.15, Math.min(1, h));
+      const x = Math.max(0, Math.min(1 - w, cx - w / 2));
+      const y = Math.max(0, Math.min(1 - h, cy - h / 2));
+      return { x, y, w, h };
+    });
+  };
+
+  const handleRotate90 = () => {
+    const img = imgRef.current;
+    if (!img || !img.naturalWidth || !img.naturalHeight) return;
+    try {
+      const canvas = document.createElement("canvas");
+      canvas.width = img.naturalHeight;
+      canvas.height = img.naturalWidth;
+      const ctx = canvas.getContext("2d");
+      ctx.translate(canvas.width / 2, canvas.height / 2);
+      ctx.rotate(Math.PI / 2);
+      ctx.drawImage(img, -img.naturalWidth / 2, -img.naturalHeight / 2);
+      const rotatedUrl = canvas.toDataURL("image/jpeg", 0.9);
+      setWorkingUrl(rotatedUrl);
+      setCropRect({ x: 0.08, y: 0.08, w: 0.84, h: 0.84 });
+    } catch {}
+  };
+
+  const handlePointerDown = (mode, e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const imgEl = imgRef.current;
+    const box = imgEl?.getBoundingClientRect();
+    if (!box || box.width <= 10 || box.height <= 10) return;
+    try {
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+    } catch {}
+    dragRef.current = {
+      mode,
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      boxW: box.width,
+      boxH: box.height,
+      aspect: cropAspect,
+      init: { ...cropRect }
+    };
+  };
+
+  const handlePointerMove = (e) => {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    e.preventDefault();
+    const dx = (e.clientX - drag.startX) / drag.boxW;
+    const dy = (e.clientY - drag.startY) / drag.boxH;
+    const minSize = 0.1;
+    const { x: ix, y: iy, w: iw, h: ih } = drag.init;
+
+    if (drag.mode === "move") {
+      const nx = Math.max(0, Math.min(1 - iw, ix + dx));
+      const ny = Math.max(0, Math.min(1 - ih, iy + dy));
+      setCropRect({ x: nx, y: ny, w: iw, h: ih });
+      return;
+    }
+
+    if (drag.aspect === "free") {
+      let left = ix;
+      let top = iy;
+      let right = ix + iw;
+      let bottom = iy + ih;
+      if (drag.mode.includes("w")) left = Math.max(0, Math.min(right - minSize, ix + dx));
+      if (drag.mode.includes("e")) right = Math.min(1, Math.max(left + minSize, ix + iw + dx));
+      if (drag.mode.includes("n")) top = Math.max(0, Math.min(bottom - minSize, iy + dy));
+      if (drag.mode.includes("s")) bottom = Math.min(1, Math.max(top + minSize, iy + ih + dy));
+      setCropRect({ x: left, y: top, w: right - left, h: bottom - top });
+      return;
+    }
+
+    // 고정 비율(1:1, 4:3, 16:9): 반대편 앵커를 고정하고 주 변화축을 따라 비율 100% 유지
+    const targetRatio = RATIO_MAP[drag.aspect] || 1;
+    const imgRatio = drag.boxW / Math.max(1, drag.boxH);
+    const hPerW = imgRatio / targetRatio; // h = w * hPerW
+
+    const hasW = drag.mode.includes("w");
+    const hasE = drag.mode.includes("e");
+    const hasN = drag.mode.includes("n");
+    const hasS = drag.mode.includes("s");
+
+    const anchorX = hasW ? ix + iw : hasE ? ix : ix + iw / 2;
+    const anchorY = hasN ? iy + ih : hasS ? iy : iy + ih / 2;
+
+    let candW = iw;
+    let candH = ih;
+    if (hasW) candW = iw - dx;
+    else if (hasE) candW = iw + dx;
+    if (hasN) candH = ih - dy;
+    else if (hasS) candH = ih + dy;
+
+    let desiredW;
+    if ((hasW || hasE) && (hasN || hasS)) {
+      const wFromH = candH / hPerW;
+      desiredW = Math.abs(dx) >= Math.abs(dy) ? candW : wFromH;
+    } else if (hasW || hasE) {
+      desiredW = candW;
+    } else {
+      desiredW = candH / hPerW;
+    }
+
+    const maxWByX = hasW ? anchorX : hasE ? 1 - anchorX : Math.min(anchorX, 1 - anchorX) * 2;
+    const maxHByY = hasN ? anchorY : hasS ? 1 - anchorY : Math.min(anchorY, 1 - anchorY) * 2;
+    const maxW = Math.min(maxWByX, maxHByY / hPerW);
+    const minW = Math.max(minSize, minSize / hPerW);
+    const finalW = Math.max(minW, Math.min(maxW, desiredW));
+    const finalH = finalW * hPerW;
+
+    const nx = hasW ? anchorX - finalW : hasE ? anchorX : anchorX - finalW / 2;
+    const ny = hasN ? anchorY - finalH : hasS ? anchorY : anchorY - finalH / 2;
+    setCropRect({
+      x: Math.max(0, Math.min(1 - finalW, nx)),
+      y: Math.max(0, Math.min(1 - finalH, ny)),
+      w: finalW,
+      h: finalH
+    });
+  };
+
+  const handlePointerUp = (e) => {
+    if (dragRef.current && dragRef.current.pointerId === e.pointerId) {
+      dragRef.current = null;
+      try {
+        e.currentTarget.releasePointerCapture?.(e.pointerId);
+      } catch {}
+    }
+  };
+
+  const handleConfirmCrop = async () => {
+    const img = imgRef.current;
+    if (!workingUrl || !img || isApplying) return;
+    const natW = img.naturalWidth || img.width;
+    const natH = img.naturalHeight || img.height;
+    if (!natW || !natH) return;
+    setIsApplying(true);
+    try {
+      const sx = Math.max(0, Math.min(natW - 1, Math.round(cropRect.x * natW)));
+      const sy = Math.max(0, Math.min(natH - 1, Math.round(cropRect.y * natH)));
+      const sw = Math.max(20, Math.min(natW - sx, Math.round(cropRect.w * natW)));
+      const sh = Math.max(20, Math.min(natH - sy, Math.round(cropRect.h * natH)));
+
+      const maxSide = 720;
+      let dw = sw;
+      let dh = sh;
+      if (dw > dh && dw > maxSide) {
+        dh = Math.round((dh * maxSide) / dw);
+        dw = maxSide;
+      } else if (dh >= dw && dh > maxSide) {
+        dw = Math.round((dw * maxSide) / dh);
+        dh = maxSide;
+      }
+
+      const canvas = document.createElement("canvas");
+      canvas.width = dw;
+      canvas.height = dh;
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(img, sx, sy, sw, sh, 0, 0, dw, dh);
+      const croppedRaw = canvas.toDataURL("image/jpeg", 0.72);
+      const safeUrl = await compressDataUrlForFirestore(croppedRaw, 720, 0.65);
+      onApply(safeUrl || croppedRaw, true);
+    } finally {
+      setIsApplying(false);
+    }
+  };
+
+  const handleUseOriginal = async () => {
+    if (!workingUrl || isApplying) return;
+    setIsApplying(true);
+    try {
+      const safeUrl = await compressDataUrlForFirestore(workingUrl, 720, 0.65);
+      onApply(safeUrl || workingUrl, false);
+    } finally {
+      setIsApplying(false);
+    }
+  };
+
+  const outPxW = natSize.w ? Math.max(20, Math.round(cropRect.w * natSize.w)) : 0;
+  const outPxH = natSize.h ? Math.max(20, Math.round(cropRect.h * natSize.h)) : 0;
+
+  return (
+    <div
+      className="fixed inset-0 z-[60] bg-black/75 backdrop-blur-sm flex items-center justify-center p-3"
+      onClick={onClose}
+    >
+      <div
+        className="bg-white w-full max-w-md rounded-3xl p-4 space-y-3 shadow-2xl max-h-[94vh] overflow-y-auto"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <h3 className="text-[13.5px] font-black text-stone-900">✂️ 사진 영역 자르기</h3>
+            <p className="text-[11px] font-bold text-stone-500">
+              모서리·변을 끌어 크기 조절, 안쪽을 끌어 이동
+              {outPxW > 0 && outPxH > 0 ? ` · ${outPxW}×${outPxH}px` : ""}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1.5 rounded-xl bg-stone-100 text-stone-600 shrink-0"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="flex items-center gap-1 flex-wrap">
+          {[
+            { id: "free", label: "자유" },
+            { id: "1:1", label: "1:1" },
+            { id: "4:3", label: "4:3" },
+            { id: "16:9", label: "16:9" }
+          ].map((ar) => (
+            <button
+              type="button"
+              key={ar.id}
+              onClick={() => applyAspectPreset(ar.id)}
+              className={`px-2.5 py-1 rounded-full text-[11.5px] font-extrabold border whitespace-nowrap transition ${
+                cropAspect === ar.id
+                  ? "bg-[#3F624D] text-white border-[#3F624D]"
+                  : "bg-stone-50 text-stone-600 border-stone-200 hover:bg-stone-100"
+              }`}
+            >
+              {ar.label}
+            </button>
+          ))}
+          <button
+            type="button"
+            onClick={handleRotate90}
+            className="px-2.5 py-1 rounded-full text-[11.5px] font-extrabold bg-stone-100 hover:bg-stone-200 text-stone-700 border border-stone-200 whitespace-nowrap"
+          >
+            ↻ 회전
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setCropAspect("free");
+              setCropRect({ x: 0, y: 0, w: 1, h: 1 });
+            }}
+            className="px-2.5 py-1 rounded-full text-[11.5px] font-extrabold bg-[#EEF3EE] text-[#35503C] border border-[#C9D8CC] ml-auto whitespace-nowrap"
+          >
+            전체
+          </button>
+        </div>
+
+        <div className="flex justify-center items-center bg-stone-900 rounded-2xl p-5 overflow-hidden select-none touch-none">
+          <div className="relative inline-block select-none touch-none">
+            <img
+              ref={imgRef}
+              loading="eager"
+              decoding="sync"
+              src={workingUrl}
+              alt="자르기 대상"
+              draggable={false}
+              onLoad={(e) => {
+                const el = e.currentTarget;
+                setNatSize({ w: el.naturalWidth || 0, h: el.naturalHeight || 0 });
+              }}
+              className="max-h-[48vh] max-w-full block rounded pointer-events-none select-none"
+            />
+            <div
+              onPointerDown={(e) => handlePointerDown("move", e)}
+              onPointerMove={handlePointerMove}
+              onPointerUp={handlePointerUp}
+              onPointerCancel={handlePointerUp}
+              style={{
+                left: `${cropRect.x * 100}%`,
+                top: `${cropRect.y * 100}%`,
+                width: `${cropRect.w * 100}%`,
+                height: `${cropRect.h * 100}%`,
+                boxShadow: "0 0 0 9999px rgba(0,0,0,0.58)"
+              }}
+              className="absolute border-2 border-white cursor-move touch-none"
+            >
+              {/* 3분할 구도 가이드선 */}
+              <div className="pointer-events-none absolute inset-0 grid grid-cols-3 grid-rows-3 opacity-35">
+                <div className="border-r border-b border-white/80" />
+                <div className="border-r border-b border-white/80" />
+                <div className="border-b border-white/80" />
+                <div className="border-r border-b border-white/80" />
+                <div className="border-r border-b border-white/80" />
+                <div className="border-b border-white/80" />
+                <div className="border-r border-white/80" />
+                <div className="border-r border-white/80" />
+                <div />
+              </div>
+
+              {/* 4개 모서리 핸들 (44x44px 투명 터치영역 + 선명한 시각 원형 핸들) */}
+              {[
+                { mode: "nw", pos: "-top-5 -left-5 cursor-nwse-resize" },
+                { mode: "ne", pos: "-top-5 -right-5 cursor-nesw-resize" },
+                { mode: "sw", pos: "-bottom-5 -left-5 cursor-nesw-resize" },
+                { mode: "se", pos: "-bottom-5 -right-5 cursor-nwse-resize" }
+              ].map((h) => (
+                <div
+                  key={h.mode}
+                  onPointerDown={(e) => handlePointerDown(h.mode, e)}
+                  onPointerMove={handlePointerMove}
+                  onPointerUp={handlePointerUp}
+                  onPointerCancel={handlePointerUp}
+                  className={`absolute ${h.pos} w-10 h-10 flex items-center justify-center touch-none z-20`}
+                >
+                  <span className="w-5 h-5 rounded-full bg-white border-[2.5px] border-[#3F624D] shadow-md pointer-events-none" />
+                </div>
+              ))}
+
+              {/* 4개 변 중앙 핸들 (상·하·좌·우 크기 미세조절) */}
+              {[
+                { mode: "n", pos: "-top-4 left-1/2 -translate-x-1/2 w-12 h-8 cursor-ns-resize", bar: "w-7 h-1.5" },
+                { mode: "s", pos: "-bottom-4 left-1/2 -translate-x-1/2 w-12 h-8 cursor-ns-resize", bar: "w-7 h-1.5" },
+                { mode: "w", pos: "-left-4 top-1/2 -translate-y-1/2 w-8 h-12 cursor-ew-resize", bar: "w-1.5 h-7" },
+                { mode: "e", pos: "-right-4 top-1/2 -translate-y-1/2 w-8 h-12 cursor-ew-resize", bar: "w-1.5 h-7" }
+              ].map((h) => (
+                <div
+                  key={h.mode}
+                  onPointerDown={(e) => handlePointerDown(h.mode, e)}
+                  onPointerMove={handlePointerMove}
+                  onPointerUp={handlePointerUp}
+                  onPointerCancel={handlePointerUp}
+                  className={`absolute ${h.pos} flex items-center justify-center touch-none z-10`}
+                >
+                  <span className={`${h.bar} rounded-full bg-white border border-[#3F624D] shadow pointer-events-none`} />
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            disabled={isApplying}
+            onClick={handleUseOriginal}
+            className="py-2.5 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-700 text-[13px] font-extrabold whitespace-nowrap disabled:opacity-50"
+          >
+            원본 그대로
+          </button>
+          <button
+            type="button"
+            disabled={isApplying}
+            onClick={handleConfirmCrop}
+            className="py-2.5 rounded-xl bg-[#3F624D] hover:bg-[#35503C] text-white text-[13px] font-extrabold whitespace-nowrap disabled:opacity-50"
+          >
+            {isApplying ? "적용 중..." : "✂️ 잘라서 적용"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+});
+
 function MainApp() {
   const [user, setUser] = useState(null);
   const [authLoading, setAuthLoading] = useState(true);
@@ -5308,9 +5709,11 @@ function MainApp() {
   useEffect(() => {
     const hasActive = babyActivities.some((a) => a.inProgress);
     if (!hasActive) return;
+    if (activeTab !== "home" && activeTab !== "baby") return;
+    setActivityTimerTick(Date.now());
     const t = setInterval(() => setActivityTimerTick(Date.now()), 1000);
     return () => clearInterval(t);
-  }, [babyActivities]);
+  }, [babyActivities, activeTab]);
   const [editingGrowthId, setEditingGrowthId] = useState(null);
   const [growthChartMetric, setGrowthChartMetric] = useState(() => {
     try {
@@ -5448,11 +5851,6 @@ function MainApp() {
   });
   const recipePhotoInputRef = useRef(null);
   const [cropModal, setCropModal] = useState(null); // { srcUrl }
-  const [cropRect, setCropRect] = useState({ x: 0.08, y: 0.08, w: 0.84, h: 0.84 });
-  const [cropAspect, setCropAspect] = useState("free"); // free | 1:1 | 4:3 | 16:9
-  const cropBoxRef = useRef(null);
-  const cropImgRef = useRef(null);
-  const cropDragRef = useRef(null);
   const [notices, setNotices] = useState([]);
   const [schedules, setSchedules] = useState([]);
   const [deletedIds, setDeletedIds] = useState(() => {
@@ -8261,7 +8659,7 @@ function MainApp() {
       unit: "개",
       expiryDate: getDefaultExpiryForLocation(defaultLoc),
       price: "",
-      purchaseDate: selectedDate,
+      purchaseDate: getTodayStr(),
       recordExpense: true,
       shelfZone: ""
     });
@@ -8276,9 +8674,9 @@ function MainApp() {
       category: "채소/과일",
       quantity: 1,
       unit: "개",
-      expiryDate: getOffsetDateStr(selectedDate, 7),
+      expiryDate: getOffsetDateStr(getTodayStr(), 7),
       price: "",
-      purchaseDate: selectedDate,
+      purchaseDate: getTodayStr(),
       recordExpense: true,
       shelfZone: zoneName
     });
@@ -8313,6 +8711,7 @@ function MainApp() {
   const [stockInItem, setStockInItem] = useState(null);
   const [stockInPrice, setStockInPrice] = useState("");
   const [stockInLocation, setStockInLocation] = useState("냉장실");
+  const [stockInPurchaseDate, setStockInPurchaseDate] = useState(getTodayStr());
   const [stockInExpiry, setStockInExpiry] = useState("");
 
 
@@ -8614,8 +9013,7 @@ function MainApp() {
   const timerFloatDragRef = useRef({ active: false, moved: false, startX: 0, startY: 0, origX: 0, origY: 0, w: 340, h: 200 });
   const timerPillDragRef = useRef({ active: false, moved: false, startX: 0, startY: 0, origX: 0, origY: 0, w: 180, h: 40 });
   const [timerCompletedAlert, setTimerCompletedAlert] = useState("");
-  const cropCleanupRef = useRef(null);
-  useEffect(() => () => { if (cropCleanupRef.current) cropCleanupRef.current(); }, []);
+  // v14.79: crop drag handled inside React.memo RecipePhotoCropModal via PointerCapture
   const dialDragRef = useRef({ active: false, lastAngle: 0, accumRad: 0 });
   const audioCtxRef = useRef(null);
   const timerClientSigRef = useRef(`tm-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`);
@@ -8694,9 +9092,18 @@ function MainApp() {
     const onVis = () => { if (document.visibilityState === "visible") syncWake(); };
     document.addEventListener("visibilitychange", onVis);
     if (!hasRunning) return () => document.removeEventListener("visibilitychange", onVis);
-    const iv = setInterval(syncWake, 1000);
-    return () => { clearInterval(iv); document.removeEventListener("visibilitychange", onVis); };
-  }, [workflowState.multiTimers, timerSoundEnabled, timerVibrateEnabled, alarmDefaultVolume]);
+    const needsLiveUiTick = Boolean(kitchenTimer.open || activeTab === "alarm" || !timerPillHidden);
+    if (needsLiveUiTick) {
+      const iv = setInterval(syncWake, 1000);
+      return () => { clearInterval(iv); document.removeEventListener("visibilitychange", onVis); };
+    }
+    const nextEndMs = (workflowState.multiTimers || [])
+      .filter((t) => t && t.status === "running" && t.kind !== "stopwatch" && Number(t.targetEndMs) > 0)
+      .reduce((mn, t) => Math.min(mn, Number(t.targetEndMs)), Infinity);
+    const delayMs = Number.isFinite(nextEndMs) ? Math.max(250, nextEndMs - Date.now() + 80) : 15000;
+    const to = setTimeout(syncWake, Math.min(delayMs, 60000));
+    return () => { clearTimeout(to); document.removeEventListener("visibilitychange", onVis); };
+  }, [workflowState.multiTimers, timerSoundEnabled, timerVibrateEnabled, alarmDefaultVolume, kitchenTimer.open, activeTab, timerPillHidden]);
   const [alarmSheetMode, setAlarmSheetMode] = useState("");
   const [editingAlarmId, setEditingAlarmId] = useState(null);
   const [alarmDaysDraft, setAlarmDaysDraft] = useState([0, 1, 2, 3, 4, 5, 6]);
@@ -11541,7 +11948,7 @@ function MainApp() {
             setHideEmptyMealSlots(d.hideEmptyMealSlots);
             try { localStorage.setItem("kim_hide_empty_meals_v1", String(d.hideEmptyMealSlots)); } catch (e) {}
           }
-          if (["expiry", "recent", "name"].includes(d?.fridgeSort)) {
+          if (["expiry", "recent", "oldest", "name"].includes(d?.fridgeSort)) {
             setFridgeSort(d.fridgeSort);
             try { localStorage.setItem("kim_fridge_sort_v1", d.fridgeSort); } catch (e) {}
           }
@@ -13148,7 +13555,7 @@ function MainApp() {
         setHideEmptyMealSlots(payload.hideEmptyMealSlots);
         restoredHomeLayoutPatch.hideEmptyMealSlots = payload.hideEmptyMealSlots;
       }
-      if (["expiry", "recent", "name"].includes(payload.fridgeSort)) {
+      if (["expiry", "recent", "oldest", "name"].includes(payload.fridgeSort)) {
         setFridgeSort(payload.fridgeSort);
         restoredHomeLayoutPatch.fridgeSort = payload.fridgeSort;
       }
@@ -16357,7 +16764,7 @@ const priceStr = exportIncludePrice && safeItPrice > 0 ? `${safeItPrice.toLocale
           const mRes = await handleMergeDuplicateFridgeItems(existing, null, parsedQty, {
             unit: fridgeForm.unit || "개",
             expiryDate: fridgeForm.expiryDate || "",
-            purchaseDate: getTodayStr(),
+            purchaseDate: fridgeForm.purchaseDate || getTodayStr(),
             location: fridgeForm.location || "냉장실",
             price: Number(fridgeForm.price) || 0
           });
@@ -16372,7 +16779,7 @@ const priceStr = exportIncludePrice && safeItPrice > 0 ? `${safeItPrice.toLocale
           const mRes = await handleMergeDuplicateFridgeItems(existing, null, parsedQty, {
             unit: fridgeForm.unit || "개",
             expiryDate: fridgeForm.expiryDate || "",
-            purchaseDate: getTodayStr(),
+            purchaseDate: fridgeForm.purchaseDate || getTodayStr(),
             location: fridgeForm.location || "냉장실",
             price: Number(fridgeForm.price) || 0
           });
@@ -16390,7 +16797,7 @@ const priceStr = exportIncludePrice && safeItPrice > 0 ? `${safeItPrice.toLocale
     const priceNum = Number(fridgeForm.price) || 0;
     const baseUpdatedAt = typeof overrideUpdatedAt === "string" ? overrideUpdatedAt : editingFridge?.updatedAt;
     const cleanExp = fridgeForm.expiryDate ? String(fridgeForm.expiryDate).slice(0, 10) : "";
-    const cleanPurchase = fridgeForm.purchaseDate || selectedDate;
+    const cleanPurchase = fridgeForm.purchaseDate || getTodayStr();
     const cleanName = fridgeForm.name.trim();
 
 
@@ -18939,11 +19346,8 @@ const priceStr = exportIncludePrice && safeItPrice > 0 ? `${safeItPrice.toLocale
 
   const openCropModalWithUrl = (srcUrl) => {
     if (!srcUrl) return;
-    setCropAspect("free");
-    setCropRect({ x: 0.08, y: 0.08, w: 0.84, h: 0.84 });
     setCropModal({ srcUrl });
   };
-
 
   const handleRecipePhotoSelect = async (e) => {
     const file = e.target.files?.[0];
@@ -18962,125 +19366,6 @@ const priceStr = exportIncludePrice && safeItPrice > 0 ? `${safeItPrice.toLocale
       if (recipePhotoInputRef.current) recipePhotoInputRef.current.value = "";
     }
   };
-
-
-  const handleApplyCrop = async () => {
-    if (!cropModal?.srcUrl || !cropImgRef.current) return;
-    const img = cropImgRef.current;
-    const natW = img.naturalWidth || img.width;
-    const natH = img.naturalHeight || img.height;
-    if (!natW || !natH) return;
-
-
-    const sx = Math.max(0, Math.round(cropRect.x * natW));
-    const sy = Math.max(0, Math.round(cropRect.y * natH));
-    const sw = Math.max(20, Math.round(cropRect.w * natW));
-    const sh = Math.max(20, Math.round(cropRect.h * natH));
-
-
-    const maxSide = 720;
-    let dw = sw;
-    let dh = sh;
-    if (dw > dh && dw > maxSide) {
-      dh = Math.round((dh * maxSide) / dw);
-      dw = maxSide;
-    } else if (dh >= dw && dh > maxSide) {
-      dw = Math.round((dw * maxSide) / dh);
-      dh = maxSide;
-    }
-
-
-    const canvas = document.createElement("canvas");
-    canvas.width = dw;
-    canvas.height = dh;
-    const ctx = canvas.getContext("2d");
-    ctx.drawImage(img, sx, sy, sw, sh, 0, 0, dw, dh);
-    const croppedRaw = canvas.toDataURL("image/jpeg", 0.68);
-    const safeUrl = await compressDataUrlForFirestore(croppedRaw, 720, 0.65);
-    setRecipeForm((prev) => ({ ...prev, photoDataUrl: safeUrl || croppedRaw }));
-    setCropModal(null);
-    showToast("✂️ 선택한 영역으로 사진이 잘렸습니다!");
-  };
-
-
-  const handleCropPointerDown = (mode, e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    const box = cropBoxRef.current?.getBoundingClientRect();
-    if (!box || box.width <= 0 || box.height <= 0) return;
-    const pt = e.touches ? e.touches[0] : e;
-    cropDragRef.current = {
-      mode,
-      startX: pt.clientX,
-      startY: pt.clientY,
-      boxW: box.width,
-      boxH: box.height,
-      init: { ...cropRect }
-    };
-
-
-    const onMove = (ev) => {
-      const drag = cropDragRef.current;
-      if (!drag) return;
-      if (ev.cancelable) ev.preventDefault();
-      const curPt = ev.touches ? ev.touches[0] : ev;
-      const dx = (curPt.clientX - drag.startX) / drag.boxW;
-      const dy = (curPt.clientY - drag.startY) / drag.boxH;
-      const minSize = 0.12;
-      let { x, y, w, h } = drag.init;
-
-
-      if (drag.mode === "move") {
-        x = Math.max(0, Math.min(1 - w, x + dx));
-        y = Math.max(0, Math.min(1 - h, y + dy));
-      } else {
-        if (drag.mode.includes("e")) {
-          w = Math.max(minSize, Math.min(1 - x, w + dx));
-        }
-        if (drag.mode.includes("s")) {
-          h = Math.max(minSize, Math.min(1 - y, h + dy));
-        }
-        if (drag.mode.includes("w")) {
-          const newX = Math.max(0, Math.min(x + w - minSize, x + dx));
-          w = w + (x - newX);
-          x = newX;
-        }
-        if (drag.mode.includes("n")) {
-          const newY = Math.max(0, Math.min(y + h - minSize, y + dy));
-          h = h + (y - newY);
-          y = newY;
-        }
-        if (cropAspect !== "free") {
-          const ratioMap = { "1:1": 1, "4:3": 4 / 3, "16:9": 16 / 9 };
-          const targetRatio = ratioMap[cropAspect] || 1;
-          const imgRatio = drag.boxW / drag.boxH;
-          h = Math.min(1 - y, Math.max(minSize, (w * imgRatio) / targetRatio));
-          if (x + w > 1) w = 1 - x;
-        }
-      }
-      setCropRect({ x, y, w, h });
-    };
-
-
-    const onUp = () => {
-      cropDragRef.current = null;
-      window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
-      window.removeEventListener("touchmove", onMove);
-      window.removeEventListener("touchend", onUp);
-      window.removeEventListener("touchcancel", onUp);
-    };
-
-
-    if (cropCleanupRef.current) cropCleanupRef.current();
-    cropCleanupRef.current = onUp;
-    window.addEventListener("mousemove", onMove, { passive: false });
-    window.addEventListener("mouseup", onUp);
-    window.addEventListener("touchmove", onMove, { passive: false });
-    window.addEventListener("touchend", onUp);
-    window.addEventListener("touchcancel", onUp);
-  };
-
 
   const openNewRecipeModal = (prefill = null) => {
     if (!requireEditorAccess("recipes")) return;
@@ -19605,6 +19890,38 @@ const priceStr = exportIncludePrice && safeItPrice > 0 ? `${safeItPrice.toLocale
     showToast(`📅 ${item.name} 소비기한을 ${presetLabel ? `${presetLabel}(${nextExpiryDate})` : nextExpiryDate}로 변경했습니다.`);
   };
 
+  const handleQuickUpdateFridgePurchaseDate = async (item, nextPurchaseDate, presetLabel = "") => {
+    if (!requireEditorAccess("fridge") || !item?.id || !nextPurchaseDate) return;
+    const cleanDate = String(nextPurchaseDate).slice(0, 10);
+    const updated = { ...item, purchaseDate: cleanDate, updatedAt: new Date().toISOString() };
+    setFridgeMap((prev) => ({
+      ...prev,
+      local: { ...(prev.local || {}), [item.id]: updated }
+    }));
+    setQuickFridgeItem((prev) => (prev && prev.id === item.id ? updated : prev));
+    setFridgeItemMoreSheet((prev) => (prev && prev.id === item.id ? updated : prev));
+    if (user && db) {
+      beginWrite();
+      let ok = false;
+      let errMsg = "";
+      try {
+        const batch = writeBatch(db);
+        batch.set(getDocRef("family_fridge_v4", item.id), updated, { merge: true });
+        if (fridgeMap.src_1?.[item.id]) {
+          batch.set(getDocRef("family_fridge_v3", item.id), updated, { merge: true });
+        }
+        await batch.commit();
+        ok = true;
+      } catch (e) {
+        errMsg = e?.message || "입고일 변경 동기화 오류";
+      } finally {
+        endWrite(ok, errMsg);
+      }
+    }
+    recordActivity("냉장고", "입고일 변경", `${item.name} → ${cleanDate}`);
+    showToast(`📥 ${item.name} 입고일을 ${presetLabel ? `${presetLabel}(${cleanDate})` : cleanDate}로 변경했습니다.`);
+  };
+
 
   const handleConfirmStockIn = async () => {
     if (!requireEditorAccess("shopping")) return;
@@ -19636,7 +19953,7 @@ const priceStr = exportIncludePrice && safeItPrice > 0 ? `${safeItPrice.toLocale
       unit: parsedUnit,
       expiryDate: stockInExpiry || defaultExp || formatDate(expDateObj),
       price: priceNum,
-      purchaseDate: selectedDate
+      purchaseDate: stockInPurchaseDate || getTodayStr()
     };
 
 
@@ -23896,8 +24213,9 @@ ${item.memo}` : `${item.title} 다녀옴!`,
   }, [fridge]);
 
   const urgentMatchedRecipes = useMemo(() => {
+    if (activeTab !== "home" && activeTab !== "fridge") return [];
     return matchUrgentFridgeRecipes(fridge, recipes, 2);
-  }, [fridge, recipes]);
+  }, [fridge, recipes, activeTab]);
 
 
   const pinnedNotices = useMemo(() => {
@@ -25044,6 +25362,7 @@ ${item.memo}` : `${item.title} 다녀옴!`,
   // v14.47 ① 메뉴 통합검색 인메모리 인덱스 (권한·비공개 격리 · 중복 제거)
   // ==========================================================================
   const globalSearchCorpus = useMemo(() => {
+    if (!isGlobalSearchOpen) return [];
     const docs = [];
     const pushDoc = (d) => { if (d && d.id) docs.push(d); };
 
@@ -25344,6 +25663,7 @@ ${item.memo}` : `${item.title} 다녀옴!`,
     }
     return docs;
   }, [
+    isGlobalSearchOpen,
     accessRole, isAdminUnlocked, isSuhyeokAdmin, isCondolenceUnlocked, currentAdminOwner,
     meals, schedules, privateSchedules, familyRoutines, fridge, cookedBatches, cookedPortions,
     shoppingList, recipes, notices, familyPages, babyMedicalNotes, babyGrowthLogs, babyDiaryEntries,
@@ -25989,10 +26309,7 @@ ${item.memo}` : `${item.title} 다녀옴!`,
     };
     tick();
     pushRunningStatusBar(true);
-    const tid = setInterval(() => {
-      tick();
-      pushRunningStatusBar(false);
-    }, 500);
+    let tid = null;
     let tickerWorker = null;
     let tickerWorkerUrl = "";
     try {
@@ -26006,6 +26323,12 @@ ${item.memo}` : `${item.title} 다녀옴!`,
         };
       }
     } catch (e) {}
+    if (!tickerWorker) {
+      tid = setInterval(() => {
+        tick();
+        pushRunningStatusBar(false);
+      }, 1000);
+    }
     const handleVisForStatusBar = () => {
       tick();
       pushRunningStatusBar(true);
@@ -26013,7 +26336,7 @@ ${item.memo}` : `${item.title} 다녀옴!`,
     document.addEventListener("visibilitychange", handleVisForStatusBar);
     window.addEventListener("focus", handleVisForStatusBar);
     return () => {
-      clearInterval(tid);
+      if (tid) clearInterval(tid);
       if (tickerWorker) { try { tickerWorker.terminate(); } catch (e) {} }
       if (tickerWorkerUrl) { try { URL.revokeObjectURL(tickerWorkerUrl); } catch (e) {} }
       lastStatusNotifSecRef.current = -1;
@@ -35117,6 +35440,13 @@ time: "", location: "",
                   if (dateDiff !== 0) return dateDiff;
                   return String(a.name || "").localeCompare(String(b.name || ""), "ko") || String(a.id || "").localeCompare(String(b.id || ""));
                 }
+                if (fridgeSort === "oldest") {
+                  const pa = a.purchaseDate || "9999-99-99";
+                  const pb = b.purchaseDate || "9999-99-99";
+                  const dateDiff = String(pa).localeCompare(String(pb));
+                  if (dateDiff !== 0) return dateDiff;
+                  return String(a.name || "").localeCompare(String(b.name || ""), "ko") || String(a.id || "").localeCompare(String(b.id || ""));
+                }
                 const diffCmp = getDaysDiff(a.expiryDate) - getDaysDiff(b.expiryDate);
                 if (diffCmp !== 0) return diffCmp;
                 return String(a.name || "").localeCompare(String(b.name || ""), "ko") || String(a.id || "").localeCompare(String(b.id || ""));
@@ -35288,7 +35618,7 @@ time: "", location: "",
                 )}
                 {fridgeSort !== "expiry" && (
                   <span className="px-2 py-0.5 rounded-full bg-stone-100 text-stone-600 whitespace-nowrap">
-                    {fridgeSort === "recent" ? "최신순" : "이름순"}
+                    {fridgeSort === "recent" ? "입고최신순" : fridgeSort === "oldest" ? "입고오래된순" : "이름순"}
                   </span>
                 )}
                 <button
@@ -35913,13 +36243,21 @@ time: "", location: "",
                               )}
                             </div>
                             <div className="text-[11.5px] font-semibold text-stone-500 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-                              <span>{locLabel}</span>
+                              <span className="whitespace-nowrap">{locLabel}</span>
                               <span>·</span>
-                              <span>{item.category}</span>
+                              <span className="whitespace-nowrap">{item.category}</span>
+                              {item.purchaseDate && (
+                                <>
+                                  <span>·</span>
+                                  <span className="text-[#35503C] whitespace-nowrap">
+                                    📥 {formatFridgeStockedLabel(item.purchaseDate)}
+                                  </span>
+                                </>
+                              )}
                               <span>·</span>
-                              <span className={isWarn ? "text-rose-700 font-extrabold" : ""}>
+                              <span className={`whitespace-nowrap ${isWarn ? "text-rose-700 font-extrabold" : ""}`}>
                                 {item.expiryDate
-                                  ? `${item.expiryDate} (${diff < 0 ? `${Math.abs(diff)}일 지남` : diff === 0 ? "오늘 만료" : `D-${diff}`})`
+                                  ? `~${item.expiryDate} (${diff < 0 ? `${Math.abs(diff)}일 지남` : diff === 0 ? "오늘 만료" : `D-${diff}`})`
                                   : "기한 미확인"}
                               </span>
                             </div>
@@ -36639,6 +36977,7 @@ time: "", location: "",
                   <button
                     type="button"
                     onClick={() => {
+                      setStockInPurchaseDate(getTodayStr());
                       setStockInItem(item);
                       setStockInPrice("");
                       setStockInExpiry(getDefaultExpiryForLocation(stockInLocation));
@@ -55692,11 +56031,12 @@ time: "", location: "",
                         const nowIso = new Date().toISOString();
                         validItems.forEach((it, idx) => {
                           const fId = `f-${opId}-${idx}`;
+                          const recDate = it.purchaseDate || getTodayStr();
                           const newItem = {
                             ...it,
                             id: fId,
                             name: String(it.name).trim(),
-                            purchaseDate: selectedDate,
+                            purchaseDate: recDate,
                             updatedAt: nowIso
                           };
                           createdLocal[fId] = newItem;
@@ -55708,7 +56048,7 @@ time: "", location: "",
                             title: newItem.name,
                             category: newItem.category || "기타",
                             amount: Number(newItem.price) || 0,
-                            date: selectedDate,
+                            date: recDate,
                             type: "장보기/식재료"
                           });
                         });
@@ -56401,7 +56741,7 @@ time: "", location: "",
                           unit: ex.unit,
                           expiryDate: ex.expiryDate || "",
                           price: ex.price || "",
-                          purchaseDate: ex.purchaseDate || selectedDate,
+                          purchaseDate: ex.purchaseDate || getTodayStr(),
                           recordExpense: false,
                           shelfZone: ex.shelfZone || ""
                         });
@@ -56551,6 +56891,43 @@ time: "", location: "",
             </div>
 
 
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-[11.5px] font-bold text-stone-500 whitespace-nowrap">📥 입고일 (입고시점)</label>
+                <div className="flex items-center gap-1">
+                  {[
+                    { label: "오늘", d: 0 },
+                    { label: "어제", d: -1 },
+                    { label: "2일전", d: -2 },
+                    { label: "1주전", d: -7 }
+                  ].map((opt) => {
+                    const tDate = getOffsetDateStr(getTodayStr(), opt.d);
+                    const isSel = (fridgeForm.purchaseDate || getTodayStr()) === tDate;
+                    return (
+                      <button
+                        key={opt.label}
+                        type="button"
+                        onClick={() => setFridgeForm((prev) => ({ ...prev, purchaseDate: tDate }))}
+                        className={`px-2 py-0.5 rounded-lg text-[10.5px] font-extrabold border whitespace-nowrap transition ${
+                          isSel
+                            ? "bg-[#3F624D] text-white border-[#3F624D]"
+                            : "bg-stone-50 text-stone-600 border-stone-200 hover:bg-stone-100"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+              <input
+                type="date"
+                value={fridgeForm.purchaseDate || getTodayStr()}
+                onChange={(e) => setFridgeForm((prev) => ({ ...prev, purchaseDate: e.target.value }))}
+                className="w-full px-3 py-2 rounded-xl border border-stone-200 text-[13.5px] font-bold"
+              />
+            </div>
+
             <div className="grid grid-cols-2 gap-2">
               <div>
                 <label className="text-[11.5px] font-bold text-stone-500">소비기한 {!editingFridge && !isExpiryManuallyEdited && <span className="text-amber-600">(임시값·상품 확인)</span>}</label>
@@ -56646,7 +57023,7 @@ time: "", location: "",
                           unit: srv.unit || "개",
                           expiryDate: srv.expiryDate || getTodayStr(),
                           price: srv.price || "",
-                          purchaseDate: srv.purchaseDate || selectedDate,
+                          purchaseDate: srv.purchaseDate || getTodayStr(),
                           shelfZone: srv.shelfZone || ""
                         });
                       }
@@ -56743,7 +57120,41 @@ time: "", location: "",
               </div>
             </div>
             <div className="space-y-1.5">
-              <label className="text-[12.5px] font-black text-stone-700 block">📅 소비기한</label>
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-[12px] font-black text-stone-700 whitespace-nowrap">📥 입고일</label>
+                <div className="flex items-center gap-1">
+                  {[
+                    { label: "오늘", d: 0 },
+                    { label: "어제", d: -1 }
+                  ].map((opt) => {
+                    const tDate = getOffsetDateStr(getTodayStr(), opt.d);
+                    const isSel = (stockInPurchaseDate || getTodayStr()) === tDate;
+                    return (
+                      <button
+                        key={opt.label}
+                        type="button"
+                        onClick={() => setStockInPurchaseDate(tDate)}
+                        className={`px-2 py-0.5 rounded-lg text-[10.5px] font-extrabold border whitespace-nowrap transition ${
+                          isSel
+                            ? "bg-[#3F624D] text-white border-[#3F624D]"
+                            : "bg-stone-50 text-stone-600 border-stone-200 hover:bg-stone-100"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+              <input
+                type="date"
+                value={stockInPurchaseDate || getTodayStr()}
+                onChange={(e) => setStockInPurchaseDate(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-stone-200 text-[13px] font-bold"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <label className="text-[12px] font-black text-stone-700 block">📅 소비기한</label>
               <input
                 type="date"
                 value={stockInExpiry || getDefaultExpiryForLocation(stockInLocation)}
@@ -62854,134 +63265,15 @@ time: "", location: "",
         </div>
       )}
       {cropModal && (
-        <div className="fixed inset-0 z-[60] bg-black/85 backdrop-blur-sm flex items-center justify-center p-3">
-          <div className="bg-white w-full max-w-md rounded-3xl p-4 space-y-3 shadow-2xl">
-            <div className="flex items-center justify-between">
-              <div>
-                <h3 className="text-[13.5px] font-black text-stone-900">✂️ 한상차림 사진 자르기 (자유비율)</h3>
-                <p className="text-[12.5px] text-stone-500">사각형을 드래그해 이동하고 모서리 핸들로 크기를 조절하세요.</p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setCropModal(null)}
-                className="p-1.5 rounded-xl bg-stone-100 text-stone-600"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-
-            <div className="flex items-center gap-1.5 flex-wrap">
-              {[
-                { id: "free", label: "자유비율" },
-                { id: "1:1", label: "1:1 정사각" },
-                { id: "4:3", label: "4:3" },
-                { id: "16:9", label: "16:9" }
-              ].map((ar) => (
-                <button
-                  type="button"
-                  key={ar.id}
-                  onClick={() => {
-                    setCropAspect(ar.id);
-                    if (ar.id !== "free" && cropBoxRef.current) {
-                      const box = cropBoxRef.current.getBoundingClientRect();
-                      const ratioMap = { "1:1": 1, "4:3": 4 / 3, "16:9": 16 / 9 };
-                      const targetRatio = ratioMap[ar.id] || 1;
-                      const imgRatio = box.width / Math.max(1, box.height);
-                      const newH = Math.min(1 - cropRect.y, Math.max(0.15, (cropRect.w * imgRatio) / targetRatio));
-                      setCropRect((prev) => ({ ...prev, h: newH }));
-                    }
-                  }}
-                  className={`px-2.5 py-1 rounded-full text-[12.5px] font-extrabold border ${
-                    cropAspect === ar.id
-                      ? "bg-stone-900 text-white border-stone-900"
-                      : "bg-stone-50 text-stone-600 border-stone-200"
-                  }`}
-                >
-                  {ar.label}
-                </button>
-              ))}
-              <button
-                type="button"
-                onClick={() => {
-                  setCropAspect("free");
-                  setCropRect({ x: 0, y: 0, w: 1, h: 1 });
-                }}
-                className="px-2.5 py-1 rounded-full text-[12.5px] font-bold bg-amber-50 text-amber-800 border border-amber-200 ml-auto whitespace-nowrap"
-              >
-                전체 선택
-              </button>
-            </div>
-
-
-            <div className="flex justify-center bg-stone-900 rounded-2xl p-2 overflow-hidden">
-              <div ref={cropBoxRef} className="relative inline-block select-none touch-none max-h-[52vh]">
-                <img loading="lazy" decoding="async"
-                  ref={cropImgRef}
-                  src={cropModal.srcUrl}
-                  alt="자르기 대상"
-                  draggable={false}
-                  className="max-h-[50vh] max-w-full block rounded-lg pointer-events-none"
-                />
-                <div
-                  onMouseDown={(e) => handleCropPointerDown("move", e)}
-                  onTouchStart={(e) => handleCropPointerDown("move", e)}
-                  style={{
-                    left: `${cropRect.x * 100}%`,
-                    top: `${cropRect.y * 100}%`,
-                    width: `${cropRect.w * 100}%`,
-                    height: `${cropRect.h * 100}%`,
-                    boxShadow: "0 0 0 9999px rgba(0,0,0,0.55)"
-                  }}
-                  className="absolute border-2 border-white cursor-move touch-none"
-                >
-                  <div
-                    onMouseDown={(e) => handleCropPointerDown("nw", e)}
-                    onTouchStart={(e) => handleCropPointerDown("nw", e)}
-                    className="absolute -top-2 -left-2 w-5 h-5 rounded-full bg-white border-2 border-rose-600 shadow cursor-nwse-resize"
-                  />
-                  <div
-                    onMouseDown={(e) => handleCropPointerDown("ne", e)}
-                    onTouchStart={(e) => handleCropPointerDown("ne", e)}
-                    className="absolute -top-2 -right-2 w-5 h-5 rounded-full bg-white border-2 border-rose-600 shadow cursor-nesw-resize"
-                  />
-                  <div
-                    onMouseDown={(e) => handleCropPointerDown("sw", e)}
-                    onTouchStart={(e) => handleCropPointerDown("sw", e)}
-                    className="absolute -bottom-2 -left-2 w-5 h-5 rounded-full bg-white border-2 border-rose-600 shadow cursor-nesw-resize"
-                  />
-                  <div
-                    onMouseDown={(e) => handleCropPointerDown("se", e)}
-                    onTouchStart={(e) => handleCropPointerDown("se", e)}
-                    className="absolute -bottom-2 -right-2 w-5 h-5 rounded-full bg-white border-2 border-rose-600 shadow cursor-nwse-resize"
-                  />
-                </div>
-              </div>
-            </div>
-
-
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={async () => {
-                  const safeUrl = await compressDataUrlForFirestore(cropModal.srcUrl, 720, 0.65);
-                  setRecipeForm((prev) => ({ ...prev, photoDataUrl: safeUrl || cropModal.srcUrl }));
-                  setCropModal(null);
-                }}
-                className="py-2.5 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-700 text-[13.5px] font-extrabold whitespace-nowrap"
-              >
-                원본 그대로 사용
-              </button>
-              <button
-                type="button"
-                onClick={handleApplyCrop}
-                className="py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-[13.5px] font-extrabold whitespace-nowrap"
-              >
-                ✂️ 이 영역 잘라서 적용
-              </button>
-            </div>
-          </div>
-        </div>
+        <RecipePhotoCropModal
+          srcUrl={cropModal.srcUrl}
+          onClose={() => setCropModal(null)}
+          onApply={(safeUrl, wasCropped) => {
+            setRecipeForm((prev) => ({ ...prev, photoDataUrl: safeUrl }));
+            setCropModal(null);
+            if (wasCropped) showToast("✂️ 선택한 영역으로 사진이 적용되었습니다!");
+          }}
+        />
       )}
 
 
@@ -63024,8 +63316,15 @@ time: "", location: "",
                   <span className="text-lg shrink-0">{getFridgeCategoryIcon(quickFridgeItem.category)}</span>
                   <span className="text-[13.5px] font-black text-stone-900 truncate min-w-0">{quickFridgeItem.name}</span>
                 </div>
-                <div className="text-[12.5px] font-bold text-stone-500 mt-0.5">
-                  {resolveItemShelfZone(quickFridgeItem)} ·{" "}
+                <div className="text-[12px] font-bold text-stone-500 mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                  <span>{resolveItemShelfZone(quickFridgeItem)}</span>
+                  {quickFridgeItem.purchaseDate && (
+                    <>
+                      <span>·</span>
+                      <span className="text-[#35503C] whitespace-nowrap">📥 {formatFridgeStockedLabel(quickFridgeItem.purchaseDate)}</span>
+                    </>
+                  )}
+                  <span>·</span>
                   {quickFridgeItem.expiryDate ? (
                     <>
                       소비기한 {quickFridgeItem.expiryDate} (
@@ -63099,7 +63398,46 @@ time: "", location: "",
             </div>
 
             <div className="space-y-1">
-              <label className="text-[12.5px] font-black text-stone-700 block">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-[12px] font-black text-stone-700 whitespace-nowrap">
+                  📥 입고일 {quickFridgeItem.purchaseDate ? <span className="text-stone-400 font-bold">({quickFridgeItem.purchaseDate})</span> : <span className="text-stone-400 font-bold">(미입력)</span>}
+                </label>
+                <div className="flex items-center gap-1">
+                  {[
+                    { label: "오늘", d: 0 },
+                    { label: "어제", d: -1 }
+                  ].map((opt) => {
+                    const tDate = getOffsetDateStr(getTodayStr(), opt.d);
+                    const isSel = quickFridgeItem.purchaseDate === tDate;
+                    return (
+                      <button
+                        key={opt.label}
+                        type="button"
+                        onClick={() => handleQuickUpdateFridgePurchaseDate(quickFridgeItem, tDate, opt.label)}
+                        className={`px-2 py-0.5 rounded-lg text-[10.5px] font-extrabold border whitespace-nowrap transition ${
+                          isSel
+                            ? "bg-[#3F624D] text-white border-[#3F624D]"
+                            : "bg-stone-50 text-stone-600 border-stone-200 hover:bg-stone-100"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+              <input
+                type="date"
+                value={quickFridgeItem.purchaseDate || ""}
+                onChange={(e) => {
+                  if (e.target.value) handleQuickUpdateFridgePurchaseDate(quickFridgeItem, e.target.value);
+                }}
+                className="w-full px-3 py-1.5 rounded-xl border border-stone-200 bg-stone-50 text-[12.5px] font-bold"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-[12px] font-black text-stone-700 block">
                 📅 소비기한 빠른 설정 {quickFridgeItem.expiryDate ? <span className="text-stone-400 font-bold">({quickFridgeItem.expiryDate})</span> : null}
               </label>
               <div className={`grid gap-1 ${fridgeExpiryPresets.length === 4 ? "grid-cols-4" : "grid-cols-5"}`}>
@@ -67928,10 +68266,11 @@ time: "", location: "",
 
             <div className="space-y-1.5">
               <div className="text-[11.5px] font-extrabold text-stone-500">정렬 기준</div>
-              <div className="grid grid-cols-3 gap-1.5">
+              <div className="grid grid-cols-2 gap-1.5">
                 {[
                   { id: "expiry", label: "임박순" },
-                  { id: "recent", label: "최신순" },
+                  { id: "recent", label: "입고 최신순" },
+                  { id: "oldest", label: "입고 오래된순" },
                   { id: "name", label: "이름순" }
                 ].map((opt) => (
                   <button
@@ -68287,8 +68626,19 @@ time: "", location: "",
             className="bg-white w-full sm:max-w-sm rounded-t-3xl sm:rounded-3xl p-4 space-y-1.5 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between pb-1">
-              <h3 className="text-[14px] font-black text-stone-900 truncate">{fridgeItemMoreSheet.name}</h3>
+            <div className="flex items-start justify-between gap-2 pb-1">
+              <div className="min-w-0 flex-1">
+                <h3 className="text-[14px] font-black text-stone-900 truncate">{fridgeItemMoreSheet.name}</h3>
+                <div className="text-[11px] font-bold text-stone-500 flex flex-wrap items-center gap-x-1.5 mt-0.5">
+                  <span className="text-[#35503C] whitespace-nowrap">
+                    📥 {fridgeItemMoreSheet.purchaseDate ? formatFridgeStockedLabel(fridgeItemMoreSheet.purchaseDate) : "입고일 미입력"}
+                  </span>
+                  <span>·</span>
+                  <span className="whitespace-nowrap">
+                    {fridgeItemMoreSheet.expiryDate ? `소비기한 ${fridgeItemMoreSheet.expiryDate}` : "기한 미확인"}
+                  </span>
+                </div>
+              </div>
               <button type="button" onClick={() => setFridgeItemMoreSheet(null)} className="w-7 h-7 rounded-lg bg-stone-100 text-stone-600 flex items-center justify-center shrink-0">
                 <X className="w-4 h-4" />
               </button>
@@ -68307,7 +68657,7 @@ time: "", location: "",
                   unit: it.unit,
                   expiryDate: it.expiryDate,
                   price: it.price || "",
-                  purchaseDate: it.purchaseDate || selectedDate,
+                  purchaseDate: it.purchaseDate || getTodayStr(),
                   recordExpense: true,
                   shelfZone: it.shelfZone || ""
                 });
