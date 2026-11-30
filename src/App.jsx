@@ -4645,6 +4645,8 @@ function MainApp() {
     return { serviceId: "", templateId: "", publicKey: "" };
   });
   const [activeTab, setActiveTab] = useState("home");
+  const activeTabRef = useRef("home");
+  useEffect(() => { activeTabRef.current = activeTab; }, [activeTab]);
   const [scheduleSubTab, setScheduleSubTab] = useState("calendar");
   const [ddayFilter, setDdayFilter] = useState("all");
   const [homeShowCarryOver, setHomeShowCarryOver] = useState(() => {
@@ -5453,6 +5455,7 @@ function MainApp() {
   const [expandedNotifPreviewKey, setExpandedNotifPreviewKey] = useState(null);
   const lastNotifErrorRef = useRef("");
   const swRegRef = useRef(null);
+  const lastStatusNotifSentAtRef = useRef(0);
   const kitchenTimerRef = useRef(null);
   const refreshSwStatus = async () => {
     if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) {
@@ -5484,6 +5487,7 @@ function MainApp() {
     if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
       registerSwWithFallback()
         .then((reg) => {
+          if (reg) swRegRef.current = reg;
           setSwStatus(reg?.active ? "활성" : "설치중");
           if (reg && typeof reg.addEventListener === "function") {
             reg.addEventListener("updatefound", () => {
@@ -5503,7 +5507,7 @@ function MainApp() {
           }
           return navigator.serviceWorker.ready;
         })
-        .then(() => setSwStatus("활성"))
+        .then((readyReg) => { if (readyReg) swRegRef.current = readyReg; setSwStatus("활성"); })
         .catch((err) => {
           setSwStatus("등록실패");
           const msg = err?.message ? `sw.js 등록 실패(${err.message})` : "sw.js 없음";
@@ -5535,8 +5539,10 @@ function MainApp() {
           icon: "/app-icon-512.png",
           badge: "/app-icon-512.png",
           silent: true,
+          ...(opts?.requireInteraction ? { requireInteraction: true } : {}),
+          ...(Array.isArray(opts?.actions) && opts.actions.length > 0 ? { actions: opts.actions } : {}),
           ...(Number.isFinite(opts?.timestamp) ? { timestamp: opts.timestamp } : {}),
-          data: { url: "/#tab=alarm" }
+          data: { url: "/#tab=alarm", ...(opts?.data || {}) }
         });
         return true;
       } catch (e) {}
@@ -5609,8 +5615,10 @@ function MainApp() {
             icon: "/app-icon-512.png",
             badge: "/app-icon-512.png",
             silent: isSilent,
+            ...(opts?.requireInteraction ? { requireInteraction: true } : {}),
+            ...(Array.isArray(opts?.actions) && opts.actions.length > 0 ? { actions: opts.actions } : {}),
             ...(Number.isFinite(opts?.timestamp) ? { timestamp: opts.timestamp } : {}),
-            data: { url: `/${targetHash}` }
+            data: { url: `/${targetHash}`, ...(opts?.data || {}) }
           };
           if (Array.isArray(opts?.vibrate)) {
             notifOpts.vibrate = opts.vibrate;
@@ -6095,6 +6103,14 @@ function MainApp() {
   const houseWarrantyPresets = (customCategories.house_warranty_presets || DEFAULT_HOUSE_WARRANTY_PRESETS).map(parseExpiryPresetToken).filter(Boolean);
   const houseMedExpiryPresets = (customCategories.house_med_expiry_presets || DEFAULT_HOUSE_MED_EXPIRY_PRESETS).map(parseExpiryPresetToken).filter(Boolean);
   const scheduleDurationPresets = (customCategories.schedule_duration_presets || DEFAULT_SCHEDULE_DURATION_PRESETS).map(parseScheduleDurationPresetToken).filter(Boolean);
+  const [customBabyVaccines, setCustomBabyVaccines] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem("kim_custom_baby_vaccines_v1") || "[]");
+      return Array.isArray(saved) ? saved : [];
+    } catch { return []; }
+  });
+  const [isAddVaccineOpen, setIsAddVaccineOpen] = useState(false);
+  const [newVaccineForm, setNewVaccineForm] = useState({ type: "선택접종", title: "", addMonths: "12", addDays: "0", note: "" });
   const [isManualExpenseOpen, setIsManualExpenseOpen] = useState(false);
   const [manualExpenseForm, setManualExpenseForm] = useState(() => ({
     date: getTodayStr(),
@@ -8281,7 +8297,7 @@ function MainApp() {
     const nextState = { ...(workflowStateRef.current || DEFAULT_WORKFLOW_STATE), ...patchObj, schemaVersion: WORKFLOW_SCHEMA_VERSION, updatedAtMs: nowTs };
     workflowStateRef.current = nextState;
     setWorkflowState(nextState);
-    try { localStorage.setItem("kim_workflow_state_v1473", JSON.stringify(nextState)); } catch {}
+    scheduleLocalCacheWrite("kim_workflow_state_v1473", nextState);
     if (user && !user.isAnonymous && db) {
       try {
         await setDoc(getDocRef("family_meta_v4", "workflow_state_v1"), { ...patchObj, schemaVersion: WORKFLOW_SCHEMA_VERSION, updatedAtMs: nowTs }, { merge: true });
@@ -9056,6 +9072,8 @@ function MainApp() {
   const [timerPillHidden, setTimerPillHidden] = useState(() => {
     try { return localStorage.getItem("kim_timer_pill_hidden_v1") === "true"; } catch (e) { return false; }
   });
+  const timerPillHiddenRef = useRef(timerPillHidden);
+  useEffect(() => { timerPillHiddenRef.current = timerPillHidden; }, [timerPillHidden]);
   const updateTimerPillHidden = (hiddenVal, toastMsg = "") => {
     const next = Boolean(hiddenVal);
     setTimerPillHidden(next);
@@ -9573,7 +9591,17 @@ function MainApp() {
   };
   useEffect(() => () => stopAlarmAudio(), []);
   const closeStopwatchStatusNotif = () => {
+    lastStatusNotifSecRef.current = -1;
+    lastStatusNotifSentAtRef.current = 0;
     try {
+      if (swRegRef.current?.active && typeof swRegRef.current.active.postMessage === "function") {
+        swRegRef.current.active.postMessage({ type: "STOP_STOPWATCH_NOTIF" });
+      }
+      if (swRegRef.current && typeof swRegRef.current.getNotifications === "function") {
+        swRegRef.current.getNotifications({ tag: "app-stopwatch-running" }).then((list) => {
+          list.forEach((n) => { try { n.close(); } catch (e) {} });
+        }).catch(() => {});
+      }
       if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
         navigator.serviceWorker.getRegistration().then((r) => {
           if (r && typeof r.getNotifications === "function") {
@@ -9585,6 +9613,99 @@ function MainApp() {
       }
     } catch (e) {}
   };
+
+  const stopActiveStopwatchFromNotif = (actionMode = "stop") => {
+    const isPauseOnly = actionMode === "pause" || actionMode === "pause_stopwatch";
+    const now = Date.now();
+    const d = new Date(now);
+    const nowHHMMSS = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}:${String(d.getSeconds()).padStart(2, "0")}`;
+    let affected = false;
+    setKitchenTimer((p) => {
+      if (!p.running) return p;
+      affected = true;
+      const calcEl = p.mode === "stopwatch" && p.startedAtMs
+        ? Math.max(0, Math.floor((now - Number(p.startedAtMs)) / 1000))
+        : p.elapsedSec;
+      const calcRem = p.mode !== "stopwatch" && p.targetEndMs
+        ? Math.max(0, Math.ceil((Number(p.targetEndMs) - now) / 1000))
+        : p.remainingSec;
+      return {
+        ...p,
+        running: false,
+        startedAtMs: null,
+        targetEndMs: null,
+        elapsedSec: isPauseOnly ? calcEl : (p.mode === "stopwatch" ? 0 : calcEl),
+        remainingSec: isPauseOnly ? calcRem : (p.mode === "stopwatch" ? p.remainingSec : 0),
+        cookStartTimeStr: isPauseOnly ? p.cookStartTimeStr : "",
+        cookEndTimeStr: isPauseOnly && p.cookStartTimeStr ? nowHHMMSS : ""
+      };
+    });
+    const curMulti = Array.isArray(workflowStateRef.current?.multiTimers) ? workflowStateRef.current.multiTimers : [];
+    if (curMulti.some((t) => t && t.status === "running")) {
+      affected = true;
+      const nextMulti = curMulti.map((t) => {
+        if (!t || t.status !== "running") return t;
+        if (t.kind === "stopwatch") {
+          const el = computeMultiTimerElapsedSec(t, now);
+          return isPauseOnly
+            ? { ...t, status: "paused", accumulatedSec: el, startedAtMs: null, updatedAtMs: now }
+            : { ...t, status: "cancelled", accumulatedSec: 0, startedAtMs: null, updatedAtMs: now };
+        }
+        const rem = computeMultiTimerRemainingSec(t, now);
+        return isPauseOnly
+          ? { ...t, status: "paused", pausedRemainingSec: rem, targetEndMs: null, updatedAtMs: now }
+          : { ...t, status: "cancelled", targetEndMs: null, updatedAtMs: now };
+      }).filter((t) => t && t.status !== "cancelled");
+      saveWorkflowStatePatch({ multiTimers: nextMulti });
+    }
+    closeStopwatchStatusNotif();
+    if (affected || !isPauseOnly) {
+      showToast(isPauseOnly ? "⏸️ 상태표시줄에서 스톱워치를 일시정지했습니다." : "⏹️ 상태표시줄에서 스톱워치를 껐습니다.");
+    }
+  };
+
+  useEffect(() => {
+    const handleHashAction = () => {
+      try {
+        const h = String(window.location.hash || "");
+        if (h.includes("swAction=stop")) {
+          stopActiveStopwatchFromNotif("stop");
+          window.history.replaceState(null, "", "#tab=alarm");
+        } else if (h.includes("swAction=pause")) {
+          stopActiveStopwatchFromNotif("pause");
+          window.history.replaceState(null, "", "#tab=alarm");
+        }
+      } catch (e) {}
+    };
+    const handleSwMessage = (ev) => {
+      const msg = ev?.data || {};
+      const t = String(msg.type || msg.action || "");
+      if (t === "STOP_STOPWATCH" || t === "stop_stopwatch" || t === "stop_timer") {
+        stopActiveStopwatchFromNotif("stop");
+      } else if (t === "PAUSE_STOPWATCH" || t === "pause_stopwatch") {
+        stopActiveStopwatchFromNotif("pause");
+      }
+    };
+    let bc = null;
+    try {
+      if (typeof BroadcastChannel !== "undefined") {
+        bc = new BroadcastChannel("family_stopwatch_ctrl");
+        bc.onmessage = handleSwMessage;
+      }
+    } catch (e) {}
+    if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
+      navigator.serviceWorker.addEventListener("message", handleSwMessage);
+    }
+    window.addEventListener("hashchange", handleHashAction);
+    handleHashAction();
+    return () => {
+      if (bc) { try { bc.close(); } catch (e) {} }
+      if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
+        navigator.serviceWorker.removeEventListener("message", handleSwMessage);
+      }
+      window.removeEventListener("hashchange", handleHashAction);
+    };
+  }, []);
 
   const playAlarmSoundById = (soundId = "morning", forcePlay = false, volumePct = null) => {
     const volRatio = Math.max(0, Math.min(1, (typeof volumePct === "number" ? volumePct : alarmDefaultVolume) / 100));
@@ -11453,6 +11574,10 @@ function MainApp() {
       (snap) => {
         if (snap.exists()) {
           const d = snap.data() || {};
+          if (Array.isArray(d.baby_custom_vaccines)) {
+            setCustomBabyVaccines(d.baby_custom_vaccines);
+            scheduleLocalCacheWrite("kim_custom_baby_vaccines_v1", d.baby_custom_vaccines);
+          }
           const cfg = {
             serviceId: String(d.serviceId || "").trim(),
             templateId: String(d.templateId || "").trim(),
@@ -13211,6 +13336,7 @@ function MainApp() {
         houseStorageRooms,
         carNotebook,
         customCategories,
+        customBabyVaccines,
         expandedPageIds,
         monthlyBudget,
         homeLayoutConfig,
@@ -13890,6 +14016,11 @@ function MainApp() {
         if (Number(payload.monthlyBudget) > 0) {
           enqueueWriteTask("family_meta_v4", "monthly_budget_v1", { amount: Math.round(Number(payload.monthlyBudget)), updatedAtMs: Date.now() }, true);
         }
+        if (Array.isArray(payload.customBabyVaccines)) {
+          setCustomBabyVaccines(payload.customBabyVaccines);
+          scheduleLocalCacheWrite("kim_custom_baby_vaccines_v1", payload.customBabyVaccines);
+          enqueueWriteTask("family_meta_v4", "custom_categories_v1", { baby_custom_vaccines: payload.customBabyVaccines, updatedAtMs: Date.now() }, true);
+        }
         if (payload.customCategories && typeof payload.customCategories === "object") {
           enqueueWriteTask(
             "family_meta_v4",
@@ -13910,8 +14041,7 @@ function MainApp() {
                 schedule_places: Array.isArray(payload.customCategories.schedule_places) && payload.customCategories.schedule_places.length > 0 ? payload.customCategories.schedule_places : [...DEFAULT_SCHEDULE_PLACES],
                 house_warranty_brands: Array.isArray(payload.customCategories.house_warranty_brands) && payload.customCategories.house_warranty_brands.length > 0 ? payload.customCategories.house_warranty_brands : [...DEFAULT_HOUSE_WARRANTY_BRANDS],
                 timer_presets: Array.isArray(payload.customCategories.timer_presets) && payload.customCategories.timer_presets.length > 0 ? payload.customCategories.timer_presets : [...DEFAULT_TIMER_PRESETS],
-              stopwatch_presets: Array.isArray(payload.customCategories.stopwatch_presets) && payload.customCategories.stopwatch_presets.length > 0 ? payload.customCategories.stopwatch_presets : [...DEFAULT_STOPWATCH_PRESETS],
-            stopwatch_presets: Array.isArray(payload.customCategories.stopwatch_presets) && payload.customCategories.stopwatch_presets.length > 0 ? payload.customCategories.stopwatch_presets : [...DEFAULT_STOPWATCH_PRESETS],
+                stopwatch_presets: Array.isArray(payload.customCategories.stopwatch_presets) && payload.customCategories.stopwatch_presets.length > 0 ? payload.customCategories.stopwatch_presets : [...DEFAULT_STOPWATCH_PRESETS],
                 quick_alarm_presets: Array.isArray(payload.customCategories.quick_alarm_presets) && payload.customCategories.quick_alarm_presets.length > 0 ? payload.customCategories.quick_alarm_presets : [...DEFAULT_QUICK_ALARM_PRESETS],
                 baby_diary_moods: Array.isArray(payload.customCategories.baby_diary_moods) && payload.customCategories.baby_diary_moods.length > 0 ? payload.customCategories.baby_diary_moods : [...DEFAULT_BABY_DIARY_MOODS],
                 ai_meal_styles: Array.isArray(payload.customCategories.ai_meal_styles) && payload.customCategories.ai_meal_styles.length > 0 ? payload.customCategories.ai_meal_styles : [...DEFAULT_AI_MEAL_STYLES],
@@ -14569,7 +14699,8 @@ function MainApp() {
   const handleSyncAllUpcomingBabySchedules = async (child) => {
     if (!requireEditorAccess("baby")) return;
     let added = 0;
-    for (const item of BABY_VACCINES_AND_CHECKUPS) {
+    const allVacItems = [...BABY_VACCINES_AND_CHECKUPS, ...(Array.isArray(customBabyVaccines) ? customBabyVaccines : [])];
+    for (const item of allVacItems) {
       const checkKey = `${child.id}_${item.id}`;
       if (babyChecks[checkKey]?.done) continue;
       const targetDate = addMonthsToDateStr(child.birthDate, item.addMonths, item.addDays);
@@ -26565,74 +26696,161 @@ ${item.memo}` : `${item.title} 다녀옴!`,
   };
 
 
+  const m21RunningCountForStatus = (workflowState.multiTimers || []).filter((t) => t && t.status === "running").length;
   useEffect(() => {
-    if (!kitchenTimer.running) return;
-    const tick = () => {
-      const now = Date.now();
-      setKitchenTimer((prev) => {
-        if (!prev.running) return prev;
-        if (prev.mode === "stopwatch") {
-          const baseStart = Number(prev.startedAtMs) || (now - (Number(prev.elapsedSec) || 0) * 1000);
-          const nextElapsed = Math.max(0, Math.floor((now - baseStart) / 1000));
-          if (nextElapsed === prev.elapsedSec && prev.startedAtMs) return prev;
-          return { ...prev, startedAtMs: baseStart, elapsedSec: nextElapsed };
-        }
-        const targetEnd = Number(prev.targetEndMs) || (now + (Number(prev.remainingSec) || 0) * 1000);
-        const rem = Math.max(0, Math.ceil((targetEnd - now) / 1000));
-        if (rem <= 0) {
-          const completedLabel = prev.label || "타이머";
-          setTimeout(() => {
-            playTimerAlarmSound("timer");
-            triggerTimerVibration([300, 120, 300, 120, 450]);
-            setTimerCompletedAlert(completedLabel);
-            showToast(`🔔 [${completedLabel}] 타이머가 완료되었습니다!`);
-            showStatusBarNotification(
-              `⏲️ [${completedLabel}] 완료!`,
-              "설정한 타이머 시간이 모두 지났습니다.",
-              `timer-${Date.now()}`,
-              {
-                forceSound: timerSoundEnabled,
-                vibrate: timerVibrateEnabled ? [300, 120, 300, 120, 450] : undefined
-              }
-            );
-          }, 0);
-          return { ...prev, running: false, remainingSec: 0, targetEndMs: null };
-        }
-        if (rem === prev.remainingSec && prev.targetEndMs) return prev;
-        return { ...prev, targetEndMs: targetEnd, remainingSec: rem };
-      });
-    };
-    const pushRunningStatusBar = (forceNow = false) => {
+    const hasMainRunning = Boolean(kitchenTimer.running);
+    const hasMultiRunning = m21RunningCountForStatus > 0;
+    if (!hasMainRunning && !hasMultiRunning) {
+      closeStopwatchStatusNotif();
+      return;
+    }
+
+    const tick = (forceUiSync = false) => {
       const cur = kitchenTimerRef.current;
       if (!cur || !cur.running) return;
+      const now = Date.now();
+      const uiVisible = forceUiSync ||
+        document.visibilityState === "visible" &&
+        (Boolean(cur.open) || !timerPillHiddenRef.current || activeTabRef.current === "alarm" || activeTabRef.current === "home");
+
+      if (cur.mode !== "stopwatch") {
+        const targetEnd = Number(cur.targetEndMs) || (now + (Number(cur.remainingSec) || 0) * 1000);
+        const rem = Math.max(0, Math.ceil((targetEnd - now) / 1000));
+        if (rem <= 0) {
+          setKitchenTimer((prev) => {
+            if (!prev.running) return prev;
+            const completedLabel = prev.label || "타이머";
+            setTimeout(() => {
+              playTimerAlarmSound("timer");
+              triggerTimerVibration([300, 120, 300, 120, 450]);
+              setTimerCompletedAlert(completedLabel);
+              showToast(`🔔 [${completedLabel}] 타이머가 완료되었습니다!`);
+              showStatusBarNotification(
+                `⏲️ [${completedLabel}] 완료!`,
+                "설정한 타이머 시간이 모두 지났습니다.",
+                `timer-${Date.now()}`,
+                {
+                  forceSound: timerSoundEnabled,
+                  vibrate: timerVibrateEnabled ? [300, 120, 300, 120, 450] : undefined
+                }
+              );
+            }, 0);
+            return { ...prev, running: false, remainingSec: 0, targetEndMs: null };
+          });
+          return;
+        }
+        if (!uiVisible) return;
+        setKitchenTimer((prev) => {
+          if (!prev.running || prev.mode === "stopwatch") return prev;
+          if (rem === prev.remainingSec && prev.targetEndMs) return prev;
+          return { ...prev, targetEndMs: targetEnd, remainingSec: rem };
+        });
+        return;
+      }
+
+      if (!uiVisible) return;
+      setKitchenTimer((prev) => {
+        if (!prev.running || prev.mode !== "stopwatch") return prev;
+        const baseStart = Number(prev.startedAtMs) || (now - (Number(prev.elapsedSec) || 0) * 1000);
+        const nextElapsed = Math.max(0, Math.floor((now - baseStart) / 1000));
+        if (nextElapsed === prev.elapsedSec && prev.startedAtMs) return prev;
+        return { ...prev, startedAtMs: baseStart, elapsedSec: nextElapsed };
+      });
+    };
+
+    const pushRunningStatusBar = (forceNow = false) => {
       const nowMs = Date.now();
-      const sec = cur.mode === "stopwatch"
-        ? Math.max(0, Math.floor((nowMs - (Number(cur.startedAtMs) || nowMs)) / 1000))
-        : Math.max(0, Math.ceil(((Number(cur.targetEndMs) || nowMs) - nowMs) / 1000));
+      // 5초 간격 스로틀링으로 안드로이드/크롬 OS 알림 Rate Limit(시간 멈춤) 방지
+      if (!forceNow && nowMs - lastStatusNotifSentAtRef.current < 5000) return;
+
+      const cur = kitchenTimerRef.current;
+      const mRun = (workflowStateRef.current?.multiTimers || []).filter((t) => t && t.status === "running");
+      let targetMode = "";
+      let sec = 0;
+      let tsVal = nowMs;
+      let labelTxt = "";
+      let startStr = "";
+      let extraCnt = 0;
+
+      if (cur && cur.running) {
+        targetMode = cur.mode === "stopwatch" ? "stopwatch" : "countdown";
+        sec = targetMode === "stopwatch"
+          ? Math.max(0, Math.floor((nowMs - (Number(cur.startedAtMs) || nowMs)) / 1000))
+          : Math.max(0, Math.ceil(((Number(cur.targetEndMs) || nowMs) - nowMs) / 1000));
+        tsVal = targetMode === "stopwatch" ? (Number(cur.startedAtMs) || nowMs) : nowMs;
+        labelTxt = cur.label || (targetMode === "stopwatch" ? "스톱워치" : "타이머");
+        startStr = cur.cookStartTimeStr || "";
+        extraCnt = mRun.length;
+      } else if (mRun.length > 0) {
+        const swFirst = mRun.find((t) => t.kind === "stopwatch");
+        const pick = swFirst || mRun[0];
+        targetMode = pick.kind === "stopwatch" ? "stopwatch" : "countdown";
+        sec = targetMode === "stopwatch"
+          ? computeMultiTimerElapsedSec(pick, nowMs)
+          : computeMultiTimerRemainingSec(pick, nowMs);
+        tsVal = targetMode === "stopwatch" ? (nowMs - sec * 1000) : nowMs;
+        labelTxt = pick.label || (targetMode === "stopwatch" ? "스톱워치" : "타이머");
+        extraCnt = mRun.length - 1;
+      } else {
+        return;
+      }
+
       if (!forceNow && sec === lastStatusNotifSecRef.current) return;
       lastStatusNotifSecRef.current = sec;
+      lastStatusNotifSentAtRef.current = nowMs;
+
       const h = Math.floor(sec / 3600);
       const m = String(Math.floor((sec % 3600) / 60)).padStart(2, "0");
       const s = String(sec % 60).padStart(2, "0");
       const tStr = h > 0 ? `${h}:${m}:${s}` : `${m}:${s}`;
       const durKo = formatDurationSecKo(sec);
-      const startPart = cur.mode === "stopwatch" && cur.cookStartTimeStr ? `시작 ${cur.cookStartTimeStr} · ` : "";
-      const titleTxt = cur.mode === "stopwatch"
-        ? `⏱️ 스톱워치 경과 ${durKo} (${tStr})`
-        : `⏲️ 타이머 남은시간 ${durKo} (${tStr})`;
-      const bodyTxt = cur.mode === "stopwatch"
-        ? `${startPart}현재 ${durKo} 경과 중 · 탭하여 확인`
-        : `${cur.label || "타이머"} 진행 중 · ${durKo} 남음`;
-      const tsVal = cur.mode === "stopwatch" ? (Number(cur.startedAtMs) || nowMs) : nowMs;
+      const extraSuffix = extraCnt > 0 ? ` 외 ${extraCnt}건` : "";
+      const startPart = targetMode === "stopwatch" && startStr ? `시작 ${startStr} · ` : "";
+      const titleTxt = targetMode === "stopwatch"
+        ? `⏱️ ${labelTxt} ${durKo} (${tStr})${extraSuffix}`
+        : `⏲️ ${labelTxt} ${durKo} (${tStr})${extraSuffix}`;
+      const bodyTxt = targetMode === "stopwatch"
+        ? `${startPart}${durKo} 경과 중 · 아래 [끄기] 또는 탭하여 제어`
+        : `${labelTxt} 진행 중 · ${durKo} 남음`;
+      const actions = targetMode === "stopwatch"
+        ? [
+            { action: "pause_stopwatch", title: "⏸ 일시정지" },
+            { action: "stop_stopwatch", title: "⏹ 끄기" }
+          ]
+        : [{ action: "stop_stopwatch", title: "⏹ 끄기" }];
+
       showStatusBarNotification(titleTxt, bodyTxt, "app-stopwatch-running", {
         forceSilent: true,
         timestamp: tsVal,
         skipStateSync: true,
         skipExistingScan: true,
-        fastLive: !forceNow
+        fastLive: !forceNow,
+        requireInteraction: true,
+        actions,
+        data: {
+          url: "/#tab=alarm",
+          stopUrl: "/#tab=alarm&swAction=stop",
+          pauseUrl: "/#tab=alarm&swAction=pause",
+          tag: "app-stopwatch-running",
+          kind: targetMode
+        }
       });
+
+      if (document.visibilityState === "hidden" && swRegRef.current?.active && typeof swRegRef.current.active.postMessage === "function") {
+        try {
+          swRegRef.current.active.postMessage({
+            type: "SYNC_STOPWATCH_NOTIF",
+            running: true,
+            mode: targetMode,
+            startedAtMs: tsVal,
+            label: labelTxt,
+            extraCnt
+          });
+        } catch (e) {}
+      }
     };
-    tick();
+
+    tick(true);
     pushRunningStatusBar(true);
     let tid = null;
     let tickerWorker = null;
@@ -26643,32 +26861,35 @@ ${item.memo}` : `${item.title} 다녀옴!`,
         tickerWorkerUrl = URL.createObjectURL(wBlob);
         tickerWorker = new Worker(tickerWorkerUrl);
         tickerWorker.onmessage = () => {
-          tick();
+          tick(false);
           pushRunningStatusBar(false);
         };
       }
     } catch (e) {}
     if (!tickerWorker) {
       tid = setInterval(() => {
-        tick();
+        tick(false);
         pushRunningStatusBar(false);
       }, 1000);
     }
     const handleVisForStatusBar = () => {
-      tick();
+      tick(true);
       pushRunningStatusBar(true);
     };
     document.addEventListener("visibilitychange", handleVisForStatusBar);
     window.addEventListener("focus", handleVisForStatusBar);
+    window.addEventListener("pageshow", handleVisForStatusBar);
     return () => {
       if (tid) clearInterval(tid);
       if (tickerWorker) { try { tickerWorker.terminate(); } catch (e) {} }
       if (tickerWorkerUrl) { try { URL.revokeObjectURL(tickerWorkerUrl); } catch (e) {} }
       lastStatusNotifSecRef.current = -1;
+      lastStatusNotifSentAtRef.current = 0;
       document.removeEventListener("visibilitychange", handleVisForStatusBar);
       window.removeEventListener("focus", handleVisForStatusBar);
+      window.removeEventListener("pageshow", handleVisForStatusBar);
     };
-  }, [kitchenTimer.running, timerSoundEnabled, timerVibrateEnabled]);
+  }, [kitchenTimer.running, kitchenTimer.open, m21RunningCountForStatus, timerSoundEnabled, timerVibrateEnabled]);
 
   useEffect(() => {
     if (!Array.isArray(customAlarms) || customAlarms.length === 0) return;
@@ -32224,7 +32445,7 @@ time: "", location: "",
                               >
                                 선택 준비물 이동 적용
                               </button>
-                              <button type="button" onClick={() => setM09ShiftPreview(null)} className="px-2 py-1 rounded-lg bg-white border border-stone-300 font-bold">닫기</button>
+                              <button type="button" onClick={() => setM09ShiftPreview(null)} className="px-2 py-1 rounded-lg bg-white border border-stone-300 font-bold whitespace-nowrap shrink-0">닫기</button>
                             </div>
                           </div>
                         )}
@@ -37033,7 +37254,7 @@ time: "", location: "",
                   )}
                 </div>
                 <div className="w-full h-1.5 rounded-full bg-stone-100 overflow-hidden">
-                  <div className="h-full bg-emerald-500 transition-all duration-300" style={{ width: `${pct}%` }} />
+                  <div className="h-full bg-[#3F624D] transition-all duration-300" style={{ width: `${pct}%` }} />
                 </div>
               </div>
             );
@@ -44243,7 +44464,7 @@ time: "", location: "",
                             <button
                               type="button"
                               onClick={() => { setEditingBodyRowId(null); setIsBodyManualOpen(false); }}
-                              className="px-3 py-1.5 rounded-xl bg-stone-100 text-stone-600 text-[11.5px] font-extrabold"
+                              className="px-3 py-1.5 rounded-xl bg-stone-100 text-stone-600 text-[11.5px] font-extrabold whitespace-nowrap shrink-0"
                             >
                               취소
                             </button>
@@ -44945,7 +45166,7 @@ time: "", location: "",
                   <div className="text-[11px] font-extrabold text-stone-400">
                     {nextAlarmObj ? `다음 알람 · ${formatAlarm12h(nextAlarmObj.time).ampm} ${formatAlarm12h(nextAlarmObj.time).timeText} (${nextAlarmObj.label || "모닝콜"})` : "알람 대기 중"}
                   </div>
-                  <h2 className="text-[18px] font-black text-stone-900 tracking-tight mt-0.5 leading-snug">
+                  <h2 className="text-[16px] font-black text-stone-900 tracking-tight mt-0.5 leading-snug">
                     {nextCountdownText}
                   </h2>
                 </div>
@@ -50098,7 +50319,11 @@ time: "", location: "",
 
             {/* 서브탭 2: 국가예방접종 + 선택접종 + 영유아 건강검진 + 완료/미완료 구분 */}
             {babySubTab === "vaccines" && (() => {
-              const enriched = BABY_VACCINES_AND_CHECKUPS.map((item) => {
+              const allVaccines = [
+                ...BABY_VACCINES_AND_CHECKUPS.map((v) => ({ ...v, isCustom: false })),
+                ...(Array.isArray(customBabyVaccines) ? customBabyVaccines : []).map((v) => ({ ...v, isCustom: true }))
+              ];
+              const enriched = allVaccines.map((item) => {
                 const checkKey = `${activeChild.id}_${item.id}`;
                 const isDone = Boolean(babyChecks[checkKey]?.done);
                 const doneDate = babyChecks[checkKey]?.doneDate;
@@ -50148,6 +50373,19 @@ time: "", location: "",
                         >
                           📋 복사
                         </button>
+                        {canEditTab("baby") && (
+                          <button
+                            type="button"
+                            onClick={() => setIsAddVaccineOpen((v) => !v)}
+                            className={`px-2 py-1 rounded-xl text-[11px] font-extrabold whitespace-nowrap border ${
+                              isAddVaccineOpen
+                                ? "bg-stone-800 text-white border-stone-800"
+                                : "bg-stone-100 hover:bg-stone-200 text-stone-700 border-stone-200"
+                            }`}
+                          >
+                            {isAddVaccineOpen ? "닫기" : "+ 추가"}
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => handleSyncAllUpcomingBabySchedules(activeChild)}
@@ -50159,9 +50397,88 @@ time: "", location: "",
                       </div>
                     </div>
 
+                    {isAddVaccineOpen && canEditTab("baby") && (
+                      <div className="p-2.5 rounded-xl bg-[#FAF8F3] border border-stone-200 space-y-2">
+                        <div className="text-[11.5px] font-extrabold text-stone-700">💉 맞춤 접종·검진 항목 추가</div>
+                        <div className="grid grid-cols-3 gap-1.5">
+                          <select
+                            value={newVaccineForm.type}
+                            onChange={(e) => setNewVaccineForm((p) => ({ ...p, type: e.target.value }))}
+                            className="min-w-0 px-2 py-1.5 rounded-lg border border-stone-200 bg-white text-[11.5px] font-bold"
+                          >
+                            <option value="선택접종">선택접종</option>
+                            <option value="필수접종">필수접종</option>
+                            <option value="영유아검진">영유아검진</option>
+                          </select>
+                          <input
+                            type="number"
+                            inputMode="numeric"
+                            min={0}
+                            max={120}
+                            value={newVaccineForm.addMonths}
+                            onChange={(e) => setNewVaccineForm((p) => ({ ...p, addMonths: e.target.value }))}
+                            placeholder="생후(개월)"
+                            className="min-w-0 px-2 py-1.5 rounded-lg border border-stone-200 bg-white text-[11.5px] font-bold"
+                          />
+                          <input
+                            type="number"
+                            inputMode="numeric"
+                            min={0}
+                            max={30}
+                            value={newVaccineForm.addDays}
+                            onChange={(e) => setNewVaccineForm((p) => ({ ...p, addDays: e.target.value }))}
+                            placeholder="추가 일수"
+                            className="min-w-0 px-2 py-1.5 rounded-lg border border-stone-200 bg-white text-[11.5px] font-bold"
+                          />
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="text"
+                            value={newVaccineForm.title}
+                            onChange={(e) => setNewVaccineForm((p) => ({ ...p, title: e.target.value }))}
+                            placeholder="예: 독감(인플루엔자) 매년 접종"
+                            className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-stone-200 bg-white text-[12px] font-bold"
+                          />
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              if (!requireEditorAccess("baby")) return;
+                              const title = String(newVaccineForm.title || "").trim();
+                              if (!title) { showToast("접종·검진 이름을 입력해 주세요."); return; }
+                              const nextItem = {
+                                id: `cvac-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+                                type: newVaccineForm.type || "선택접종",
+                                title,
+                                addMonths: Math.max(0, Number(newVaccineForm.addMonths) || 0),
+                                addDays: Math.max(0, Number(newVaccineForm.addDays) || 0),
+                                note: String(newVaccineForm.note || "").trim() || "사용자 추가 접종·검진",
+                                isCustom: true
+                              };
+                              const nextList = [...(Array.isArray(customBabyVaccines) ? customBabyVaccines : []), nextItem];
+                              setCustomBabyVaccines(nextList);
+                              scheduleLocalCacheWrite("kim_custom_baby_vaccines_v1", nextList);
+                              if (user && db) {
+                                try {
+                                  await setDoc(getDocRef("family_meta_v4", "custom_categories_v1"), { baby_custom_vaccines: nextList, updatedAtMs: Date.now() }, { merge: true });
+                                } catch (err) {
+                                  showToast("⚠️ 클라우드 저장 실패: 네트워크를 확인해 주세요.");
+                                }
+                              }
+                              setNewVaccineForm({ type: "선택접종", title: "", addMonths: "12", addDays: "0", note: "" });
+                              setIsAddVaccineOpen(false);
+                              showToast(`💉 '${title}' 항목이 추가되었습니다!`);
+                            }}
+                            className="px-3 py-1.5 rounded-lg bg-[#3F624D] hover:bg-[#324F3E] text-white text-[11.5px] font-extrabold whitespace-nowrap shrink-0"
+                          >
+                            저장
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
 
                     <div className="h-1.5 rounded-full bg-stone-100 overflow-hidden">
-                      <div className="h-full bg-emerald-500 transition-all duration-300" style={{ width: `${pct}%` }} />
+                      <div className="h-full bg-[#3F624D] transition-all duration-300" style={{ width: `${pct}%` }} />
                     </div>
 
 
@@ -50188,7 +50505,7 @@ time: "", location: "",
 
 
                     <div className="flex flex-wrap items-center gap-1">
-                      {["전체", "국가접종", "선택접종", "영유아검진"].map((tp) => (
+                      {["전체", "필수접종", "선택접종", "영유아검진"].map((tp) => (
                         <button
                           key={tp}
                           type="button"
@@ -50289,17 +50606,39 @@ time: "", location: "",
 
 
                           {!item.isDone ? (
-                            <button
-                              type="button"
-                              onClick={() => handleSyncSingleBabySchedule(activeChild, item, item.recDate)}
-                              className={`px-2 py-1 rounded-xl text-[11px] font-extrabold whitespace-nowrap shrink-0 border ${
-                                item.isScheduled
-                                  ? "bg-stone-100 text-stone-500 border-stone-200"
-                                  : "bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-200"
-                              }`}
-                            >
-                              {item.isScheduled ? "등록됨" : "+ 일정등록"}
-                            </button>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => handleSyncSingleBabySchedule(activeChild, item, item.recDate)}
+                                className={`shrink-0 px-2 py-1.5 rounded-xl text-[11px] font-extrabold border whitespace-nowrap ${
+                                  item.isScheduled
+                                    ? "bg-[#EEF3EE] text-[#35503C] border-[#C9D8CC]"
+                                    : "bg-stone-50 text-stone-600 border-stone-200 hover:bg-stone-100"
+                                }`}
+                              >
+                                {item.isScheduled ? "📅 등록됨" : "+ 일정"}
+                              </button>
+                              {item.isCustom && canEditTab("baby") && (
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    const ok = await askConfirm(`직접 추가한 '${item.title}' 항목을 삭제할까요?`);
+                                    if (!ok) return;
+                                    const nextList = (Array.isArray(customBabyVaccines) ? customBabyVaccines : []).filter((v) => v.id !== item.id);
+                                    setCustomBabyVaccines(nextList);
+                                    scheduleLocalCacheWrite("kim_custom_baby_vaccines_v1", nextList);
+                                    if (user && db) {
+                                      setDoc(getDocRef("family_meta_v4", "custom_categories_v1"), { baby_custom_vaccines: nextList, updatedAtMs: Date.now() }, { merge: true }).catch(() => {});
+                                    }
+                                    showToast("🗑️ 추가 접종·검진 항목을 삭제했습니다.");
+                                  }}
+                                  className="px-1.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-extrabold whitespace-nowrap"
+                                  title="추가 항목 삭제"
+                                >
+                                  삭제
+                                </button>
+                              )}
+                            </div>
                           ) : (
                             <button
                               type="button"
@@ -52927,6 +53266,7 @@ time: "", location: "",
                         setKitchenTimer((p) => {
                           const now = Date.now();
                           if (p.running) {
+                            setTimeout(() => closeStopwatchStatusNotif(), 0);
                             return {
                               ...p,
                               running: false,
@@ -53136,6 +53476,21 @@ time: "", location: "",
                       <div key={rec.id} className="flex items-center justify-between gap-1.5 text-[11px] bg-[#1B2622] border border-[#34463E] rounded-lg px-2 py-1">
                         <span className="font-bold text-white whitespace-nowrap">{rec.text}</span>
                         <span className="text-[#B8C6BF] font-mono text-[10.5px] truncate">{rec.range}</span>
+                        {canViewTab("baby") && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setBabySubTab("activities");
+                              setActiveTab("baby");
+                              setKitchenTimer((p) => ({ ...p, minimized: true, open: false }));
+                              showToast(`👶 육아 수유·생활에서 '${rec.text}' 기록을 이어갈 수 있어요!`);
+                            }}
+                            className="text-[#A7F3D0] hover:text-white text-[10.5px] font-bold shrink-0 whitespace-nowrap"
+                            title="육아 수유·생활로 이동"
+                          >
+                            👶 육아
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => copyTextSafe(`⏱️ ${rec.text} (${rec.range})`, `📋 '${rec.text}' 복사 완료!`)}
@@ -57887,7 +58242,7 @@ time: "", location: "",
                         key={chip}
                         type="button"
                         onClick={() => appendMenuChipToForm(chip)}
-                        className="px-2 py-1 rounded-full bg-white hover:bg-amber-50 border border-stone-200 text-[12.5px] font-bold text-stone-700"
+                        className="px-2 py-1 rounded-full bg-white hover:bg-amber-50 border border-stone-200 text-[12.5px] font-bold text-stone-700 whitespace-nowrap"
                       >
                         + {chip}
                       </button>

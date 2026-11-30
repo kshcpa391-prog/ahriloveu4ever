@@ -1306,7 +1306,7 @@ export const compressDataUrlForFirestore = (dataUrl, maxSide = 720, quality = 0.
   });
 
 
-export const APP_CODE_VERSION = "v14.83";
+export const APP_CODE_VERSION = "v14.84";
 
 
 export const formatRoutineTimeLabel = (hhmm) => {
@@ -1323,7 +1323,7 @@ export const isRoutineTimeOverdue = (hhmm) => {
   const cur = getKstNowParts().hhmm;
   return cur > String(hhmm).trim();
 };
-export const APP_BUILD_DATE = "2026-11-30 20:34";
+export const APP_BUILD_DATE = "2026-12-01 04:31";
 export const UI_TOKENS = {
   ivoryBg: "bg-[#FAF8F3]",
   beigeSurface: "bg-[#F3EEE4]",
@@ -1393,6 +1393,18 @@ export const formatTime12Ko = (ms) => {
 
 
 export const INITIAL_PATCH_NOTES = [
+  {
+    id: "patch-v14.84",
+    version: "v14.84",
+    date: "2026-12-01",
+    title: "⏱️ 스톱워치 상태표시줄 [⏹ 끄기 · ⏸ 일시정지] 지원 & 홈·백그라운드 시간 정지 해결 + ⚡ 매초 전체 리렌더링 병목 제거 + 💉 접종·검진 자유 추가 & 디자인/연계 정비",
+    changes: [
+      "⏱️ [스톱워치 상태표시줄 끄기 지원] 상태표시줄 알림에 [⏸ 일시정지]·[⏹ 끄기] 액션 버튼을 추가하고, 서비스워커 메시지·BroadcastChannel·해시 액션 3중 수신기를 연결해 앱을 열지 않고도 상태표시줄에서 즉시 스톱워치를 끄거나 일시정지할 수 있습니다. 일시정지 시 상태표시줄 '측정 중' 알림이 남던 버그도 함께 수정했습니다.",
+      "🔄 [홈·다른 탭·백그라운드 스톱워치 시간 개선] ① 앱 부팅 시 swRegRef.current 미할당 버그 수정 ② 1초마다 showNotification 폭주로 안드로이드 OS Rate Limit에 걸려 시간이 멈추던 문제를 5초 주기 + 시작/전환/복귀 즉시 갱신으로 개선 ③ M21 다중 스톱워치 실행 시에도 상태표시줄 알림 통합 표시 ④ 백그라운드 진입 시 서비스워커 보조 동기화(postMessage)를 추가했습니다.",
+      "⚡ [앱 속도·성능 개선] 타이머·스톱워치 창과 미니배지가 닫혀 있을 때(다른 탭 사용 중)에도 7만 줄 MainApp 전체가 매초 리렌더링되던 병목을 제거해 UI가 보일 때만 1초 틱을 돌리고, saveWorkflowStatePatch의 동기 localStorage 쓰기를 비동기 코얼레싱으로 전환했습니다.",
+      "💉☁️🎨 [자유도 · Firebase 이관 · 연계 · 디자인 통일] ① 육아수첩 [접종·검진]에 사용자 맞춤 접종·검진 [+ 추가]/삭제 기능 신설(클라우드·백업 연동) ② AI 엔진 선호도(aiProvider)를 users/{uid}로 Firebase 이관 ③ 스톱워치 기록→육아수첩 바로 연계 버튼 추가 ④ 잔여 bg-emerald-500 진행바(장보기·접종)를 세이지그린(#3F624D)으로 통일 및 버튼 3곳 whitespace-nowrap·알람 제목 폰트 정돈 완료. (기존 패치노트 521건 100% 보존)"
+    ]
+  },
   {
     id: "patch-v14.83",
     version: "v14.83",
@@ -9115,7 +9127,7 @@ export const APP_FEATURE_GUIDES = [
       "⏱️ 플로팅 타이머·스톱워치·동시 현황판: [타이머 | 스톱워치 | 동시 N] 3탭으로 여러 타이머와 스톱워치를 동시에 실행·랩 기록·일괄 제어할 수 있고, 상단 바와 단일 미니배지에서 진행 개수를 한눈에 확인해요.",
       "원형 다이얼·맞춤 프리셋(⚙️ 자유편집)으로 초단위 타이머를 맞추고, 종료 시 소리·진동·완료 배너 알림이 울립니다."
     ],
-    tips: "내장 멜로디 5종 외에 직접 업로드한 오디오/URL 음악이나 아기꿈나라 링크를 알람음으로 연결할 수 있어요."
+    tips: "내장 멜로디 5종·업로드 오디오·아기꿈나라 링크를 알람음으로 연결할 수 있고, 실행 중인 스톱워치는 상태표시줄 [⏸ 일시정지]·[⏹ 끄기] 버튼으로 바로 제어되며 홈·다른 탭·백그라운드 이동 후에도 실제 시각 기준으로 자동 동기화됩니다."
   },
   {
     id: "monthly",
