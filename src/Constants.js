@@ -1306,7 +1306,7 @@ export const compressDataUrlForFirestore = (dataUrl, maxSide = 720, quality = 0.
   });
 
 
-export const APP_CODE_VERSION = "v14.84";
+export const APP_CODE_VERSION = "v14.85";
 
 
 export const formatRoutineTimeLabel = (hhmm) => {
@@ -1323,7 +1323,7 @@ export const isRoutineTimeOverdue = (hhmm) => {
   const cur = getKstNowParts().hhmm;
   return cur > String(hhmm).trim();
 };
-export const APP_BUILD_DATE = "2026-12-01 04:31";
+export const APP_BUILD_DATE = "2026-12-01 07:57";
 export const UI_TOKENS = {
   ivoryBg: "bg-[#FAF8F3]",
   beigeSurface: "bg-[#F3EEE4]",
@@ -1393,6 +1393,17 @@ export const formatTime12Ko = (ms) => {
 
 
 export const INITIAL_PATCH_NOTES = [
+  {
+    id: "patch-v14.85",
+    version: "v14.85",
+    date: "2026-12-01",
+    title: "🐛 개인일정→가족일정 전환 시 2개 일정 생성 오류 수정 + 일정·할일·버킷 onSnapshot 레이스 컨디션 중복 방지 가드 일괄 적용",
+    changes: [
+      "🐛 [개인일정→가족일정 전환 중복 오류 수정] handleConvertPrivateToFamily 실행 시 Firestore setDoc 직후 onSnapshot이 먼저 도착하면서 로컬 setSchedules가 동일 일정을 한 번 더 추가해 2개가 생기던 레이스 컨디션을 prev.some(id/convertedFromPrivateId) 중복 가드로 원천 차단했습니다.",
+      "🛡️ [연타 락 · 개인일정 완전 삭제 · 달력 팝업 동기화] 전환 작업에 runWithInFlightLock 중복 실행 방지 락을 걸고, 기존 개인일정이 연도 버킷(_bucketDocId)과 개별 문서 중 어디에 있든 확실히 정리하며, 달력 일자 팝업(calDayPopupItem)이 열려 있던 경우에도 전환된 가족일정 1건으로 즉시 교체되도록 수정했습니다.",
+      "🔍 [유사 중복 추가 가드 일괄 보강] 가족 일정 저장(handleSaveSchedule), 할 일 빠른 등록(handleQuickAddTodo), 가족→개인 복사(handleCopyFamilyToPrivate), 버킷리스트 저장(handleSaveBucket)의 낙관적 배열 추가에도 ID 중복 체크를 일괄 적용하고 전체 구문·패치노트(523건) 무결성을 검증했습니다."
+    ]
+  },
   {
     id: "patch-v14.84",
     version: "v14.84",

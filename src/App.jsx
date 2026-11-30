@@ -14721,7 +14721,7 @@ function MainApp() {
         done: false,
         memo: item.note
       };
-      setSchedules((prev) => [payload, ...prev]);
+      setSchedules((prev) => (prev.some((s) => s.id === schId) ? prev : [payload, ...prev]));
       if (user && db) {
         try {
           await setDoc(getDocRef("family_schedules_v4", schId), payload);
@@ -14928,7 +14928,7 @@ function MainApp() {
     };
 
 
-    setSchedules((prev) => [payload, ...prev]);
+    setSchedules((prev) => (prev.some((s) => s.id === id) ? prev : [payload, ...prev]));
     setQuickTodoTitle("");
 
 
@@ -20591,7 +20591,7 @@ const priceStr = exportIncludePrice && safeItPrice > 0 ? `${safeItPrice.toLocale
     if (existing) {
       setBucketList((prev) => prev.map((b) => (b.id === id ? payload : b)));
     } else {
-      setBucketList((prev) => [payload, ...prev]);
+      setBucketList((prev) => (prev.some((b) => b.id === id) ? prev : [payload, ...prev]));
     }
     if (payload.lat && payload.lng) setSelectedBucketMapItem(payload);
     setIsBucketModalOpen(false);
@@ -20813,67 +20813,83 @@ const priceStr = exportIncludePrice && safeItPrice > 0 ? `${safeItPrice.toLocale
 
   const handleConvertPrivateToFamily = async (draftForm) => {
     if (!isAdminUnlocked || !editingPrivateCalId) return;
+    const sourcePrivId = editingPrivateCalId;
     const title = String(draftForm?.title || "").trim();
     if (!title) {
       showToast("일정 내용을 입력해 주세요.");
       return;
     }
-    if (!await askConfirm("이 개인 일정을 가족 공유 일정으로 이동할까요?\n(기존 개인 일정에서는 삭제되고 가족 일정에 등록됩니다.)")) {
+    if (schedules.some((s) => s.convertedFromPrivateId === sourcePrivId)) {
+      showToast("이미 가족 공유 일정으로 이동된 항목입니다.");
+      setIsScheduleModalOpen(false);
+      setEditingPrivateCalId(null);
       return;
     }
-    const existing = privateSchedules.find((p) => p.id === editingPrivateCalId);
-    const dateVal = String(draftForm?.date || existing?.date || getTodayStr()).slice(0, 10);
-    const endDateRaw = String(draftForm?.endDate || existing?.endDate || "").slice(0, 10);
-    const cleanEndDate = endDateRaw && endDateRaw > dateVal ? endDateRaw : "";
-    const timeRaw = String(draftForm?.time || existing?.time || "").trim();
-    const cleanTime = /^\d{1,2}:\d{2}$/.test(timeRaw) ? timeRaw.padStart(5, "0") : "";
-    const memoRaw = String(draftForm?.memo || "").trim();
-    const famId = `sch-${Date.now()}`;
-    const famPayload = {
-      id: famId,
-      title,
-      date: dateVal,
-      endDate: cleanEndDate,
-      time: cleanTime,
-      location: String(draftForm?.location || existing?.location || "").trim(),
-      category: String(draftForm?.category || existing?.category || (scheduleCategories.includes("할일(To-Do)") ? "할일(To-Do)" : "할일(To-Do)")).trim(),
-      members: ["수혁", "아리나"],
-      isAnnual: Boolean(draftForm?.isAnnual),
-      showDday: false,
-      hasOriginYear: false,
-      done: Boolean(existing?.done),
-      memo: memoRaw,
-      attachments: []
-    };
-
-    const nextPrivAll = privateSchedules.filter((x) => x.id !== editingPrivateCalId);
-    if (user && db) {
-      try {
-        await setDoc(getDocRef("family_schedules_v4", famId), famPayload);
-        if (existing?._bucketDocId) {
-          await syncPrivateBucketInCloud(existing._bucketDocId, nextPrivAll);
-        } else {
-          await deleteDoc(getDocRef("admin_private_schedules_v1", editingPrivateCalId));
-        }
-      } catch (e) {
-        const msg = e?.message || "개인→가족 일정 이동 오류";
-        setSyncErrorMsg(msg);
-        showToast(`⚠️ 가족 일정 이동에 실패했습니다 (기존 개인 일정 유지): ${msg}`);
+    await runWithInFlightLock(`convert-priv-${sourcePrivId}`, async () => {
+      if (!await askConfirm("이 개인 일정을 가족 공유 일정으로 이동할까요?\n(기존 개인 일정에서는 삭제되고 가족 일정에 등록됩니다.)")) {
         return;
       }
-    }
-    setSchedules((prev) => [famPayload, ...prev]);
-    setPrivateSchedules(nextPrivAll);
-    try {
-      localStorage.setItem("kim_private_schedules_cache_v1", JSON.stringify(nextPrivAll));
-    } catch (e) {}
+      const existing = privateSchedules.find((p) => p.id === sourcePrivId);
+      const dateVal = String(draftForm?.date || existing?.date || getTodayStr()).slice(0, 10);
+      const endDateRaw = String(draftForm?.endDate || existing?.endDate || "").slice(0, 10);
+      const cleanEndDate = endDateRaw && endDateRaw > dateVal ? endDateRaw : "";
+      const timeRaw = String(draftForm?.time || existing?.time || "").trim();
+      const cleanTime = /^\d{1,2}:\d{2}$/.test(timeRaw) ? timeRaw.padStart(5, "0") : "";
+      const memoRaw = String(draftForm?.memo || "").trim();
+      const famId = `sch-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+      const famPayload = {
+        id: famId,
+        title,
+        date: dateVal,
+        endDate: cleanEndDate,
+        time: cleanTime,
+        location: String(draftForm?.location || existing?.location || "").trim(),
+        category: String(draftForm?.category || existing?.category || (scheduleCategories.includes("할일(To-Do)") ? "할일(To-Do)" : "할일(To-Do)")).trim(),
+        members: ["수혁", "아리나"],
+        isAnnual: Boolean(draftForm?.isAnnual),
+        showDday: false,
+        hasOriginYear: false,
+        done: Boolean(existing?.done),
+        memo: memoRaw,
+        attachments: [],
+        convertedFromPrivateId: sourcePrivId
+      };
 
-    setIsScheduleModalOpen(false);
-    setEditingPrivateCalId(null);
-    setScheduleSelectedDate(dateVal);
-    setScheduleMonth(dateVal.slice(0, 7));
-    recordActivity("일정", "등록", title);
-    showToast("🏠 개인 일정을 가족 공유 일정으로 이동했습니다!");
+      const nextPrivAll = privateSchedules.filter((x) => x.id !== sourcePrivId);
+      if (user && db) {
+        try {
+          await setDoc(getDocRef("family_schedules_v4", famId), famPayload);
+          if (existing?._bucketDocId) {
+            await syncPrivateBucketInCloud(existing._bucketDocId, nextPrivAll);
+          }
+          await deleteDoc(getDocRef("admin_private_schedules_v1", sourcePrivId)).catch(() => {});
+        } catch (e) {
+          const msg = e?.message || "개인→가족 일정 이동 오류";
+          setSyncErrorMsg(msg);
+          showToast(`⚠️ 가족 일정 이동에 실패했습니다 (기존 개인 일정 유지): ${msg}`);
+          return;
+        }
+      }
+      setSchedules((prev) =>
+        prev.some((s) => s.id === famId || s.convertedFromPrivateId === sourcePrivId)
+          ? prev
+          : [famPayload, ...prev]
+      );
+      setPrivateSchedules(nextPrivAll);
+      try {
+        localStorage.setItem("kim_private_schedules_cache_v1", JSON.stringify(nextPrivAll));
+      } catch (e) {}
+
+      if (calDayPopupItem && calDayPopupItem.id === sourcePrivId) {
+        setCalDayPopupItem({ ...famPayload, _isFamily: true });
+      }
+      setIsScheduleModalOpen(false);
+      setEditingPrivateCalId(null);
+      setScheduleSelectedDate(dateVal);
+      setScheduleMonth(dateVal.slice(0, 7));
+      recordActivity("일정", "등록", title);
+      showToast("🏠 개인 일정을 가족 공유 일정으로 이동했습니다!");
+    });
   };
 
   const shiftIsoDateByDays = (isoStr, deltaDays) => {
@@ -21041,7 +21057,7 @@ const priceStr = exportIncludePrice && safeItPrice > 0 ? `${safeItPrice.toLocale
       memo: "",
       attachments: []
     };
-    setSchedules((prev) => [payload, ...prev]);
+    setSchedules((prev) => (prev.some((s) => s.id === id) ? prev : [payload, ...prev]));
     if (user && db) {
       await setDoc(getDocRef("family_schedules_v4", id), payload).catch(() => {});
     }
