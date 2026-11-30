@@ -1306,7 +1306,7 @@ export const compressDataUrlForFirestore = (dataUrl, maxSide = 720, quality = 0.
   });
 
 
-export const APP_CODE_VERSION = "v14.79";
+export const APP_CODE_VERSION = "v14.82";
 
 
 export const formatRoutineTimeLabel = (hhmm) => {
@@ -1323,7 +1323,7 @@ export const isRoutineTimeOverdue = (hhmm) => {
   const cur = getKstNowParts().hhmm;
   return cur > String(hhmm).trim();
 };
-export const APP_BUILD_DATE = "2026-11-30 15:30";
+export const APP_BUILD_DATE = "2026-11-30 20:25";
 export const UI_TOKENS = {
   ivoryBg: "bg-[#FAF8F3]",
   beigeSurface: "bg-[#F3EEE4]",
@@ -1393,6 +1393,39 @@ export const formatTime12Ko = (ms) => {
 
 
 export const INITIAL_PATCH_NOTES = [
+  {
+    id: "patch-v14.82",
+    version: "v14.82",
+    date: "2026-11-30",
+    title: "🔗 빠른실행(+) 아기꿈나라 하단 [빠른 링크·바로가기] 자유 등록·수정·순서변경(Firebase·백업 연동) + 🐛 URL보안·수납삭제이관·저장롤백·KST시간대 버그 수정 & 버튼 줄바꿈·색상·폰트 통일",
+    changes: [
+      "🔗 [빠른실행(+) 아기꿈나라 하단 빠른 링크·바로가기 신설] 전체 메뉴(+) 바텀시트의 아기꿈나라 바로 아래에 [빠른 링크 · 바로가기] 섹션을 신설했습니다. 외부 웹/유튜브 링크(🌐)와 앱 내부 23종 핵심 메뉴·서브탭 바로가기(🧭 식단·냉장고·할일·루틴·육아일기·운동동영상·우리차·인수인계·통합검색 등)를 자유롭게 등록·수정·삭제·순서변경(▲/▼)·아이콘 설정(프리셋+직접입력)·1탭 복사할 수 있으며, Firestore(family_meta_v4/quick_shortcuts_v1) 실시간 동기화 및 JSON 백업/복원·ESC/뒤로가기에 완전 연동됩니다.",
+      "🐛 [전체 코드 버그 4종 수정] ① normalizeDreamUrl에 validateSafeHttpUrl 보안 검증을 적용해 비정상 프로토콜·잘못된 도메인 URL 차단 ② 살림수첩 수납장소 삭제(handleDeleteHouseStorageRoom) 시 기존 수납 물품이 고아로 남던 버그를 남은 기본 장소로 200건 분할 배치 자동 이관하도록 수정 및 saveHouseStorageRoomsToCloud 동기화 상태 표시(beginWrite/endWrite) 보강 ③ saveBabyDreamLinksToCloud 서버 저장 실패 시 이전 목록·로컬 캐시 롤백 및 조기 성공 토스트 차단 + 최근 활동기록 연동 ④ 빠른실행 식단 기록의 기기 로컬시간(new Date().getHours)→KST(getKstNowParts().hour) 및 하드코딩 식사구분→동적 mealSourceTypes[0] 교정.",
+      "🎨📱 [줄바꿈·색상·폰트 통일 · 가이드 통합] ① 모바일에서 2줄로 깨질 수 있던 컴팩트 한글 버튼 17곳(공유노트 툴바·차량/살림·일정·표 삭제 등)에 whitespace-nowrap shrink-0 일괄 보강 ② 잔여 bg-emerald-600 1곳을 세이지그린(#3F624D)으로, 잔여 불규칙 text-[15px] 5곳을 표준 text-[14px]로 통일 ③ 아기꿈나라 모달 URL 입력창 Enter 즉시 등록 지원 및 사용 가이드(home)에 빠른 링크·바로가기 안내를 중복 없이 통합했습니다. (기존 패치노트 519건 100% 보존)"
+    ]
+  },
+  {
+    id: "patch-v14.81",
+    version: "v14.81",
+    date: "2026-11-30",
+    title: "⚡ 스마트 알림 16개 의존성 재등록 병목 제거 + 🎬 운동 동영상 분류 이름수정(✏️)·⏰ 알람 연계·📋 복사 + ☁️ 나만의 공간 탭·필터 Firebase 동기화 완결 & 360px 잘림 교정",
+    changes: [
+      "⚡ [성능 추가 최적화] 스마트 알림 스케줄러(runSmartCheck)가 일정·냉장고·루틴·육아 기록 1건만 수정해도 16개 의존성으로 매번 타이머·리스너를 해제하고 재등록하던 병목을 최신 Ref 참조 기반으로 전환해 의존성을 5개로 축소했습니다.",
+      "🎬🔗 [운동 동영상 고도화 · 자유도 · 메뉴 연계] ① 운동 동영상 분류 관리(⚙️ 분류)에 기존 분류 이름 수정(✏️ · 해당 영상·활성 필터 자동 일괄 반영)을 추가 ② 각 운동 동영상 카드에 [⏰ 알람] 1탭 연계 버튼(연결 시 ⏰✓ 표시 · 개인 알람 등록/수정)과 헤더 [📋 복사] 1탭 목록 공유 버튼을 추가 ③ 운동 분류/유튜브 URL 입력창 Enter 키 즉시 등록을 지원합니다.",
+      "☁️📱 [Firebase 동기화 누락 교정 · 360px 잘림 수정] ① 나만의 공간 상단 3탭(비밀메모·셀프케어·체성분)·[체성분→셀프케어] 버튼·운동 동영상 분류 필터(workoutVideoCatFilter)까지 users/{uid}/private_space/data(personalUiPrefs)에 완전 동기화하도록 보완 ② 360px 모바일에서 sibling 버튼을 밀던 flex-1 min-w-[120/140px] 드롭다운 2곳을 min-w-0으로 교정했습니다. (기존 패치노트 518건 100% 보존)"
+    ]
+  },
+  {
+    id: "patch-v14.80",
+    version: "v14.80",
+    date: "2026-11-30",
+    title: "🎬 운동 동영상 유튜브 빠른실행 신설 + ⚡ 앱 전반 처리속도 대폭 개선 (자동백업·캐시쓰기·타이머·useMemo 스코핑) + 🐛 정렬/BMI/셀프케어 버그 수정 & Firebase 이관",
+    changes: [
+      "🎬 [운동 동영상 유튜브 빠른실행 (나만의 공간 > 셀프케어)] 운동 메뉴에 전용 [🎬 운동 동영상 빠른실행] 카드를 신설해 유튜브 링크(youtube.com·youtu.be·Shorts 자동 정규화)를 등록·수정·삭제·순서이동하고 모바일 유튜브 앱으로 1탭 실행할 수 있습니다. 운동 부위/종류 분류(전신·스트레칭·유산소·근력·코어·요가/필라테스) 자유 추가/삭제, [⏱️ 타이머] 1탭 연계, [✓ 오늘 운동 완료] 체크리스트 연계 및 셀프케어 개별 항목 유튜브 링크 첨부(▶️ 영상)를 모두 지원하며 users/{uid}/private_space/data에 실시간 동기화됩니다.",
+      "⚡ [앱 전반 처리속도 대폭 개선] ① 자동백업 useEffect가 28개 컬렉션 변경마다 메인 스레드에서 동기 JSON.stringify를 즉시 실행하던 치명 병목을 5초 디바운스·유휴 실행(requestIdleCallback)으로 전환 ② 초기 44개 onSnapshot 수신 시 대용량 localStorage.setItem 동기 쓰기를 비동기 코얼레싱(scheduleLocalCacheWrite)으로 전환 ③ 주방 타이머 실행 중 매초 발생하던 localStorage 쓰기를 구조 변경 시에만 저장하도록 최적화 ④ deletedIds O(1) Set 전환 및 비활성 탭/모달의 무거운 useMemo 7종(자동완성·월간식비·식비정밀분석·중복재고·주간일정·D-Day) 조건부 스코핑 ⑤ 활성 알람 0건 시 5초 폴링 조기 종료를 적용했습니다.",
+      "🐛☁️⚙️ [버그 수정 · 자유도 · Firebase 이관 · 가이드/UI 정돈] ① 성장그래프 BMI(kim_growth_metric_v1) 및 냉장고 입고오래된순(kim_fridge_sort_v1) 새로고침 초기화 버그 수정 ② 로그아웃 시 셀프케어 초기화 필드 누락·유형 삭제 시 선택값 잔류·항목 삭제 시 편집상태 잔류 수정 ③ 셀프케어 유형 이름 수정(✏️ · 기존 항목 일괄 반영) 및 운동 동영상 분류 자유편집 추가 ④ 나만의 공간 서브탭·이력 보기 설정을 Firebase로 이관하고 식비 정밀분석 헤더 360px 말줄임·셀프케어 버튼 줄바꿈 방지 및 사용 가이드를 통합 업데이트했습니다. (기존 패치노트 517건 100% 보존)"
+    ]
+  },
   {
     id: "patch-v14.79",
     version: "v14.79",
@@ -7844,6 +7877,32 @@ export const INITIAL_BABY_DREAM_LINKS = [
 ];
 
 export const BABY_DREAM_ICON_PRESETS = ["🗣️", "📄", "🎵", "🤫", "🌊", "🌧️", "🚗", "🌙", "🧸", "💤"];
+export const QUICK_SHORTCUT_ICON_PRESETS = ["🔗", "⭐", "🌐", "📺", "🏥", "🏫", "🛒", "📍", "📝", "🎵", "🚗", "💊", "🍽️", "📅", "💡", "⚡"];
+export const QUICK_SHORTCUT_APP_TARGETS = [
+  { id: "daily", label: "🍽️ 식단", icon: "🍽️", tabKey: "daily" },
+  { id: "fridge", label: "❄️ 냉장고", icon: "❄️", tabKey: "fridge" },
+  { id: "shopping", label: "🛒 장보기", icon: "🛒", tabKey: "shopping" },
+  { id: "schedule", label: "🗓️ 일정·달력", icon: "🗓️", tabKey: "schedule" },
+  { id: "schedule:todo", label: "✅ 할 일(To-Do)", icon: "✅", tabKey: "schedule" },
+  { id: "schedule:routines", label: "🔄 반복 루틴", icon: "🔄", tabKey: "routines" },
+  { id: "schedule:dday", label: "⭐ D-Day", icon: "⭐", tabKey: "schedule" },
+  { id: "baby:activities", label: "🍼 수유·생활", icon: "🍼", tabKey: "baby" },
+  { id: "baby:diary", label: "📖 육아일기", icon: "📖", tabKey: "baby" },
+  { id: "baby:growth", label: "📏 성장기록", icon: "📏", tabKey: "baby" },
+  { id: "recipes", label: "📖 레시피북", icon: "📖", tabKey: "recipes" },
+  { id: "ai", label: "✨ AI 추천", icon: "✨", tabKey: "ai" },
+  { id: "notices", label: "📌 가족공지", icon: "📌", tabKey: "notices" },
+  { id: "pages", label: "🗂️ 공유노트", icon: "🗂️", tabKey: "pages" },
+  { id: "bucket", label: "🌟 버킷리스트", icon: "🌟", tabKey: "bucket" },
+  { id: "house", label: "🏠 살림수첩", icon: "🏠", tabKey: "house" },
+  { id: "house:car", label: "🚗 우리차·주차", icon: "🚗", tabKey: "house" },
+  { id: "monthly", label: "💰 월간·식비", icon: "💰", tabKey: "monthly" },
+  { id: "alarm", label: "⏰ 모닝콜·알람", icon: "⏰", tabKey: "alarm" },
+  { id: "personal", label: "👤 나만의 공간", icon: "👤", tabKey: "home" },
+  { id: "personal:workout", label: "🎬 운동 동영상", icon: "🎬", tabKey: "home" },
+  { id: "handover", label: "🤝 육아 인수인계", icon: "🤝", tabKey: "baby" },
+  { id: "search", label: "🔍 통합검색", icon: "🔍", tabKey: "home" }
+];
 export const HOUSE_STORAGE_ROOMS = ["거실", "안방", "아이방", "주방", "현관·베란다", "기타"];
 export const HOUSE_MEDICINE_TARGETS = ["공통", "시목", "시율", "어른"];
 
@@ -7851,6 +7910,29 @@ export const DEFAULT_CAR_RECORD_TYPES = ["정비·오일", "타이어", "자동�
 export const CAR_PARKING_FLOOR_PRESETS = ["B1", "B2", "B3", "지상", "야외"];
 export const DEFAULT_SECRET_NOTE_CATS = ["메모", "쇼핑/선물", "링크/스크랩", "아이디어", "기타"];
 export const DEFAULT_SELF_CARE_TYPES = ["영양제", "운동", "생활"];
+export const DEFAULT_WORKOUT_VIDEO_CATS = ["전신", "스트레칭", "유산소", "근력", "코어", "요가/필라테스"];
+
+export const normalizeYoutubeVideoUrl = (rawUrl) => {
+  const s = String(rawUrl || "").trim();
+  if (!s) return { valid: true, url: "", videoId: "" };
+  const check = validateSafeHttpUrl(s);
+  if (!check.valid) return { valid: false, url: "", videoId: "", error: check.error };
+  let videoId = "";
+  try {
+    const u = new URL(check.url);
+    const host = u.hostname.replace(/^www\./, "").toLowerCase();
+    if (host === "youtu.be") {
+      videoId = u.pathname.replace(/^\//, "").split("/")[0] || "";
+    } else if (host.endsWith("youtube.com")) {
+      if (u.pathname === "/watch") {
+        videoId = u.searchParams.get("v") || "";
+      } else if (u.pathname.startsWith("/shorts/") || u.pathname.startsWith("/embed/") || u.pathname.startsWith("/live/")) {
+        videoId = u.pathname.split("/")[2] || "";
+      }
+    }
+  } catch {}
+  return { valid: true, url: check.url, videoId: videoId.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 16) };
+};
 export const DEFAULT_BODY_WATER_UNIT_ML = 250;
 
 export const normalizePatchNoteBullets = (pn) => {
@@ -8828,7 +8910,7 @@ export const APP_FEATURE_GUIDES = [
       "시간대별 브리핑: 오전·오후·밤에 맞춰 날씨·일정·임박 재료와 D-2 임박 재료로 바로 만들 수 있는 레시피를 보여주며, [📋 브리핑]으로 카톡 요약을 1탭 복사해요.",
       "오늘의 행동 피드: 3일 내 일정·지금 루틴·남은 할 일을 한 카드에서 보고 체크·복사·추가할 수 있어요.",
       "시율 실시간 케어: 마지막 기저귀·수유·수면 경과를 보고 하단 버튼(기저귀 짧게=소변 / 0.5초 길게=대변)으로 1탭 기록해요.",
-      "우측 하단 (+) 전체 메뉴: 식단·살림, 일정·생활, 육아·가족, 아기꿈나라로 정리된 바텀시트에서 원하는 기능으로 바로 이동해요."
+      "우측 하단 (+) 전체 메뉴: 식단·살림, 일정·생활, 육아·가족, 아기꿈나라와 그 아래 [빠른 링크·바로가기](외부 링크·앱 메뉴 자유 등록 및 순서변경)에서 원하는 기능으로 바로 이동해요."
     ],
     tips: "관리자는 우측 상단 [편집]으로 시간대별 카드 순서·크기·표시 여부를 자유롭게 바꿀 수 있어요."
   },
@@ -9004,7 +9086,7 @@ export const APP_FEATURE_GUIDES = [
     steps: [
       "🔒 비밀 메모·스크랩: 배우자 선물 아이디어, 개인 위시리스트, 스크랩 링크를 자유롭게 분류(추가·삭제)해 내 계정에만 안전하게 저장해요.",
       "1탭 [📋 복사]와 [🗓️ 내 일정] 연계로 개인 일정·다이어리로 바로 옮길 수 있어요.",
-      "💊 영양제·운동 셀프케어: 비타민D·유산균·스트레칭 등 나만의 루틴을 자유롭게 추가하고 매일 1탭 체크(자정 자동 리셋) 및 물 섭취량(잔)·컨디션 메모를 기록해요.",
+      "💊 영양제·운동 셀프케어 & 🎬 운동 동영상: 나만의 루틴(유형 추가·이름수정 가능)을 매일 1탭 체크하고, 자주 보는 운동 유튜브 링크를 등록해 1탭 실행·운동 타이머·완료 체크까지 바로 연계해요.",
       "각 영양제·운동 항목의 [⏰ 알람] 버튼으로 모닝콜·알람에 복용 알림을 바로 예약할 수 있어요.",
       "⚖️ 체성분 추이: Atflee 스마트 체중계 CSV를 업로드하거나 직접 입력하면 몸무게·체지방률·골격근량·BMI·기초대사량 그래프 추이와 목표 대비 변화량을 바로 확인할 수 있어요."
     ],
@@ -9922,11 +10004,15 @@ export const mergeLegacyProfileIntoPrivateSpace = (existingPriv = {}, legacyProf
         ...legSc,
         ...exSc,
         items: _mergeByIdLatest(legSc.items, exSc.items, []),
+        workoutVideos: _mergeByIdLatest(legSc.workoutVideos, exSc.workoutVideos, []),
+        workoutVideoCats: Array.from(new Set([...(Array.isArray(exSc.workoutVideoCats) ? exSc.workoutVideoCats : []), ...(Array.isArray(legSc.workoutVideoCats) ? legSc.workoutVideoCats : []), ...DEFAULT_WORKOUT_VIDEO_CATS])).filter(Boolean),
         dailyHistory: { ...(legSc.dailyHistory || {}), ...(exSc.dailyHistory || {}) }
       }
     : (exSc || legSc || {
         items: DEFAULT_SELF_CARE_ITEMS.map((x) => ({ ...x, days: [0, 1, 2, 3, 4, 5, 6], paused: false })),
         types: [...DEFAULT_SELF_CARE_TYPES],
+        workoutVideos: [],
+        workoutVideoCats: [...DEFAULT_WORKOUT_VIDEO_CATS],
         waterDate: "", waterCount: 0, waterGoal: 8, waterUnitMl: DEFAULT_BODY_WATER_UNIT_ML,
         conditionDate: "", conditionMemo: "", dailyHistory: {}
       });

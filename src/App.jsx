@@ -194,6 +194,8 @@ import {
   ALARM_MELODY_PRESETS,
   INITIAL_BABY_DREAM_LINKS,
   BABY_DREAM_ICON_PRESETS,
+  QUICK_SHORTCUT_ICON_PRESETS,
+  QUICK_SHORTCUT_APP_TARGETS,
   HOUSE_STORAGE_ROOMS,
   HOUSE_MEDICINE_TARGETS,
   DEFAULT_CONDOLENCE_PIN,
@@ -241,6 +243,8 @@ import {
   DEFAULT_SECRET_NOTE_CATS,
   DEFAULT_SELF_CARE_ITEMS,
   DEFAULT_SELF_CARE_TYPES,
+  DEFAULT_WORKOUT_VIDEO_CATS,
+  normalizeYoutubeVideoUrl,
   DEFAULT_BODY_WATER_UNIT_ML,
   normalizePatchNoteBullets,
   validateSafeHttpUrl,
@@ -2416,7 +2420,7 @@ const PRIVATE_CAL_COLORS = [
   { id: "default", label: "기본", textCls: "text-stone-900", bgCls: "", dotCls: "bg-stone-800", dot: "#292524" },
   { id: "rose", label: "빨강", textCls: "text-rose-700", bgCls: "bg-rose-100/80", dotCls: "bg-rose-600", dot: "#e11d48" },
   { id: "blue", label: "파랑", textCls: "text-sky-700", bgCls: "bg-sky-100/80", dotCls: "bg-sky-600", dot: "#0284c7" },
-  { id: "green", label: "초록", textCls: "text-emerald-700", bgCls: "bg-emerald-100/80", dotCls: "bg-emerald-600", dot: "#059669" },
+  { id: "green", label: "초록", textCls: "text-emerald-700", bgCls: "bg-emerald-100/80", dotCls: "bg-[#3F624D]", dot: "#3F624D" },
   { id: "amber", label: "주황", textCls: "text-amber-800", bgCls: "bg-amber-100/80", dotCls: "bg-amber-500", dot: "#f59e0b" },
   { id: "purple", label: "보라", textCls: "text-violet-700", bgCls: "bg-violet-100/80", dotCls: "bg-violet-600", dot: "#7c3aed" }
 ];
@@ -4525,6 +4529,30 @@ const RecipePhotoCropModal = React.memo(({ srcUrl, onClose, onApply }) => {
   );
 });
 
+// 대용량 localStorage JSON 직렬화를 메인 렌더 프레임 밖(유휴 시점)으로 코얼레싱해 초기 로드·동기화 렉 제거
+const _pendingLocalCacheWrites = new Map();
+let _localCacheFlushTimer = null;
+const scheduleLocalCacheWrite = (key, value) => {
+  if (!key) return;
+  _pendingLocalCacheWrites.set(key, value);
+  if (_localCacheFlushTimer !== null) return;
+  const flush = () => {
+    _localCacheFlushTimer = null;
+    const entries = Array.from(_pendingLocalCacheWrites.entries());
+    _pendingLocalCacheWrites.clear();
+    for (const [k, v] of entries) {
+      try {
+        localStorage.setItem(k, typeof v === "string" ? v : JSON.stringify(v));
+      } catch (e) {}
+    }
+  };
+  if (typeof window !== "undefined" && typeof window.requestIdleCallback === "function") {
+    _localCacheFlushTimer = window.requestIdleCallback(flush, { timeout: 600 });
+  } else {
+    _localCacheFlushTimer = setTimeout(flush, 120);
+  }
+};
+
 function MainApp() {
   const [user, setUser] = useState(null);
   const [authLoading, setAuthLoading] = useState(true);
@@ -5718,7 +5746,7 @@ function MainApp() {
   const [growthChartMetric, setGrowthChartMetric] = useState(() => {
     try {
       const v = localStorage.getItem("kim_growth_metric_v1");
-      if (v === "weight" || v === "height" || v === "head") return v;
+      if (v === "weight" || v === "height" || v === "head" || v === "bmi") return v;
     } catch (e) {}
     return "weight";
   });
@@ -5762,7 +5790,7 @@ function MainApp() {
   const [fridgeSearch, setFridgeSearch] = useState("");
   const [debouncedFridgeSearch, setDebouncedFridgeSearch] = useState("");
   const [fridgeSort, setFridgeSort] = useState(() => {
-    try { const v = localStorage.getItem("kim_fridge_sort_v1"); if (["expiry", "recent", "name"].includes(v)) return v; } catch (e) {}
+    try { const v = localStorage.getItem("kim_fridge_sort_v1"); if (["expiry", "recent", "oldest", "name"].includes(v)) return v; } catch (e) {}
     return "expiry";
   }); // expiry | recent | name
   const [bulkMoveMode, setBulkMoveMode] = useState(false);
@@ -6650,6 +6678,8 @@ function MainApp() {
   const [personalSelfCare, setPersonalSelfCare] = useState(() => ({
     items: DEFAULT_SELF_CARE_ITEMS.map((x) => ({ ...x, days: [0, 1, 2, 3, 4, 5, 6], paused: false })),
     types: [...DEFAULT_SELF_CARE_TYPES],
+    workoutVideos: [],
+    workoutVideoCats: [...DEFAULT_WORKOUT_VIDEO_CATS],
     waterDate: "",
     waterCount: 0,
     waterGoal: 8,
@@ -6664,8 +6694,25 @@ function MainApp() {
   const [newSelfCareType, setNewSelfCareType] = useState("영양제");
   const [newSelfCareTime, setNewSelfCareTime] = useState("아침");
   const [newSelfCareDays, setNewSelfCareDays] = useState([0, 1, 2, 3, 4, 5, 6]);
+  const [newSelfCareYoutubeUrl, setNewSelfCareYoutubeUrl] = useState("");
   const [isSelfCareTypeManageOpen, setIsSelfCareTypeManageOpen] = useState(false);
   const [newSelfCareTypeInput, setNewSelfCareTypeInput] = useState("");
+  const [editingSelfCareTypeOrig, setEditingSelfCareTypeOrig] = useState("");
+  const [editingSelfCareTypeDraft, setEditingSelfCareTypeDraft] = useState("");
+  const [workoutVideoCatFilter, setWorkoutVideoCatFilter] = useState("전체");
+  const [isWorkoutVideoFormOpen, setIsWorkoutVideoFormOpen] = useState(false);
+  const [editingWorkoutVideoId, setEditingWorkoutVideoId] = useState(null);
+  const [workoutVideoForm, setWorkoutVideoForm] = useState({
+    title: "",
+    url: "",
+    category: DEFAULT_WORKOUT_VIDEO_CATS[0],
+    durationMin: "",
+    linkedItemId: ""
+  });
+  const [isWorkoutVideoCatManageOpen, setIsWorkoutVideoCatManageOpen] = useState(false);
+  const [newWorkoutVideoCatInput, setNewWorkoutVideoCatInput] = useState("");
+  const [editingWorkoutVideoCatOrig, setEditingWorkoutVideoCatOrig] = useState("");
+  const [editingWorkoutVideoCatDraft, setEditingWorkoutVideoCatDraft] = useState("");
   const [houseSearch, setHouseSearch] = useState("");
   const [houseFilter, setHouseFilter] = useState("전체");
   const [isHouseModalOpen, setIsHouseModalOpen] = useState(false);
@@ -6872,6 +6919,19 @@ function MainApp() {
   const [isDreamLinksModalOpen, setIsDreamLinksModalOpen] = useState(false);
   const [editingDreamLinkId, setEditingDreamLinkId] = useState(null);
   const [dreamLinkDraft, setDreamLinkDraft] = useState({ label: "", icon: "🎵", url: "" });
+  const [quickShortcuts, setQuickShortcuts] = useState(() => {
+    try {
+      const saved = localStorage.getItem("kim_quick_shortcuts_v1");
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch (e) {}
+    return [];
+  });
+  const [isQuickShortcutsModalOpen, setIsQuickShortcutsModalOpen] = useState(false);
+  const [editingQuickShortcutId, setEditingQuickShortcutId] = useState(null);
+  const [quickShortcutDraft, setQuickShortcutDraft] = useState({ kind: "url", label: "", icon: "🔗", url: "", appTarget: "daily" });
   const [selectedPageBlockIds, setSelectedPageBlockIds] = useState([]);
   const [viewportTopPx, setViewportTopPx] = useState(0);
   const [viewportHeightPx, setViewportHeightPx] = useState(() => (typeof window !== "undefined" ? window.innerHeight : 720));
@@ -8168,7 +8228,7 @@ function MainApp() {
         const d = snap.data() || {};
         setWorkflowState((prev) => {
           const merged = { ...DEFAULT_WORKFLOW_STATE, ...prev, ...d };
-          try { localStorage.setItem("kim_workflow_state_v1473", JSON.stringify(merged)); } catch {}
+          scheduleLocalCacheWrite("kim_workflow_state_v1473", merged);
           return merged;
         });
       },
@@ -8910,11 +8970,28 @@ function MainApp() {
     };
   });
   kitchenTimerRef.current = kitchenTimer;
+  const lastKitchenLocalSigRef = useRef("");
   useEffect(() => {
     kitchenTimerRef.current = kitchenTimer;
-    try {
-      localStorage.setItem("kim_kitchen_timer_v1", JSON.stringify(kitchenTimer));
-    } catch (e) {}
+    const localSig = JSON.stringify({
+      open: kitchenTimer.open,
+      minimized: kitchenTimer.minimized,
+      mode: kitchenTimer.mode,
+      label: kitchenTimer.label,
+      running: kitchenTimer.running,
+      startedAtMs: kitchenTimer.startedAtMs || null,
+      targetEndMs: kitchenTimer.targetEndMs || null,
+      durationSec: kitchenTimer.durationSec || 0,
+      cookStartTimeStr: kitchenTimer.cookStartTimeStr || "",
+      cookEndTimeStr: kitchenTimer.cookEndTimeStr || "",
+      remSnap: kitchenTimer.running ? null : Number(kitchenTimer.remainingSec) || 0,
+      elSnap: kitchenTimer.running ? null : Number(kitchenTimer.elapsedSec) || 0,
+      recLen: Array.isArray(kitchenTimer.records) ? kitchenTimer.records.length : 0
+    });
+    if (localSig !== lastKitchenLocalSigRef.current) {
+      lastKitchenLocalSigRef.current = localSig;
+      scheduleLocalCacheWrite("kim_kitchen_timer_v1", kitchenTimer);
+    }
     if (!user || !db) return;
     const syncSig = JSON.stringify({
       mode: kitchenTimer.mode,
@@ -10713,7 +10790,7 @@ function MainApp() {
           .slice(0, 30);
         setDeletedLogs(remote);
         try {
-          localStorage.setItem("kim_deleted_logs_v1", JSON.stringify(remote));
+          scheduleLocalCacheWrite("kim_deleted_logs_v1", remote);
         } catch (e) {}
       },
       (err) => {
@@ -11059,12 +11136,17 @@ function MainApp() {
       setPersonalSecretNotes([]);
       setPersonalSecretCats([...DEFAULT_SECRET_NOTE_CATS]);
       setPersonalSelfCare({
-        items: DEFAULT_SELF_CARE_ITEMS.map((x) => ({ ...x })),
+        items: DEFAULT_SELF_CARE_ITEMS.map((x) => ({ ...x, days: [0, 1, 2, 3, 4, 5, 6], paused: false })),
+        types: [...DEFAULT_SELF_CARE_TYPES],
+        workoutVideos: [],
+        workoutVideoCats: [...DEFAULT_WORKOUT_VIDEO_CATS],
         waterDate: "",
         waterCount: 0,
         waterGoal: 8,
+        waterUnitMl: DEFAULT_BODY_WATER_UNIT_ML,
         conditionDate: "",
-        conditionMemo: ""
+        conditionMemo: "",
+        dailyHistory: {}
       });
       setPersonalBodyLogs([]);
       setPersonalBodyGoal({ weight: "", bodyFatPct: "" });
@@ -11228,6 +11310,8 @@ function MainApp() {
     setPersonalSelfCare({
       items: DEFAULT_SELF_CARE_ITEMS.map((x) => ({ ...x, days: [0, 1, 2, 3, 4, 5, 6], paused: false })),
       types: [...DEFAULT_SELF_CARE_TYPES],
+      workoutVideos: [],
+      workoutVideoCats: [...DEFAULT_WORKOUT_VIDEO_CATS],
       waterDate: "",
       waterCount: 0,
       waterGoal: 8,
@@ -11294,18 +11378,36 @@ function MainApp() {
             : [...DEFAULT_SECRET_NOTE_CATS]
         );
         setPersonalSecretArchivedCats(Array.isArray(d.personalSecretArchivedCats) ? d.personalSecretArchivedCats : []);
+        if (d.personalUiPrefs && typeof d.personalUiPrefs === "object") {
+          if (["secret", "care", "body"].includes(d.personalUiPrefs.subTab)) {
+            setPersonalSubTab(d.personalUiPrefs.subTab);
+          }
+          if ([0, 7, 30].includes(Number(d.personalUiPrefs.selfCareHistoryDays))) {
+            setSelfCareHistoryDays(Number(d.personalUiPrefs.selfCareHistoryDays));
+          }
+          if (typeof d.personalUiPrefs.workoutVideoCatFilter === "string" && d.personalUiPrefs.workoutVideoCatFilter.trim()) {
+            setWorkoutVideoCatFilter(d.personalUiPrefs.workoutVideoCatFilter.trim());
+          }
+        }
         if (d.personalSelfCare && typeof d.personalSelfCare === "object") {
           setPersonalSelfCare((prev) => ({
             items: Array.isArray(d.personalSelfCare.items)
               ? d.personalSelfCare.items.map((x) => ({
                   ...x,
                   days: Array.isArray(x.days) ? x.days : [0, 1, 2, 3, 4, 5, 6],
-                  paused: Boolean(x.paused)
+                  paused: Boolean(x.paused),
+                  youtubeUrl: typeof x.youtubeUrl === "string" ? x.youtubeUrl : ""
                 }))
-              : DEFAULT_SELF_CARE_ITEMS.map((x) => ({ ...x, days: [0, 1, 2, 3, 4, 5, 6], paused: false })),
+              : DEFAULT_SELF_CARE_ITEMS.map((x) => ({ ...x, days: [0, 1, 2, 3, 4, 5, 6], paused: false, youtubeUrl: "" })),
             types: Array.isArray(d.personalSelfCare.types) && d.personalSelfCare.types.length > 0
               ? d.personalSelfCare.types
               : [...DEFAULT_SELF_CARE_TYPES],
+            workoutVideos: Array.isArray(d.personalSelfCare.workoutVideos)
+              ? d.personalSelfCare.workoutVideos.filter((v) => v && v.id && v.url)
+              : [],
+            workoutVideoCats: Array.isArray(d.personalSelfCare.workoutVideoCats) && d.personalSelfCare.workoutVideoCats.length > 0
+              ? d.personalSelfCare.workoutVideoCats
+              : [...DEFAULT_WORKOUT_VIDEO_CATS],
             waterDate: d.personalSelfCare.waterDate || "",
             waterCount: Number(d.personalSelfCare.waterCount) || 0,
             waterGoal: Math.max(1, Number(d.personalSelfCare.waterGoal) || 8),
@@ -11418,7 +11520,7 @@ function MainApp() {
             if (d.id === "daily_routines" && Array.isArray(d.data().items)) {
               const cloudRoutines = toSafeArray(d.data().items);
               setFamilyRoutines(cloudRoutines);
-              try { localStorage.setItem("kim_family_routines_v1", JSON.stringify(cloudRoutines)); } catch (e) {}
+              scheduleLocalCacheWrite("kim_family_routines_v1", cloudRoutines);
               setRoutineLogs((prevLogs) => {
                 const { logs: migrated, migratedCount } = migrateLegacyRoutineLogs(cloudRoutines, prevLogs, getKstTodayStr());
                 if (migratedCount > 0) {
@@ -11440,7 +11542,7 @@ function MainApp() {
                       merged[k] = v;
                     }
                   });
-                  try { localStorage.setItem("kim_routine_logs_v1", JSON.stringify(merged)); } catch (e) {}
+                  scheduleLocalCacheWrite("kim_routine_logs_v1", merged);
                   return merged;
                 });
               }
@@ -11608,7 +11710,7 @@ function MainApp() {
             if (d.id === "recent_activity" && Array.isArray(d.data().items)) {
               const acts = toSafeArray(d.data().items).slice(0, 30);
               setRecentActivities(acts);
-              try { localStorage.setItem("kim_recent_activities_v1", JSON.stringify(acts)); } catch (e) {}
+              scheduleLocalCacheWrite("kim_recent_activities_v1", acts);
               const latest = acts[0];
               if (!activitySnapshotInitRef.current) {
                 activitySnapshotInitRef.current = true;
@@ -12059,7 +12161,7 @@ function MainApp() {
           });
           setPrivateSchedules(loaded);
           try {
-            localStorage.setItem("kim_private_schedules_cache_v1", JSON.stringify(loaded));
+            scheduleLocalCacheWrite("kim_private_schedules_cache_v1", loaded);
           } catch (e) {}
         },
         () => {}
@@ -12232,7 +12334,7 @@ function MainApp() {
           if (!snap.exists()) return;
           const next = normalizeCarNotebook(snap.data() || {});
           setCarNotebook(next);
-          try { localStorage.setItem("kim_car_notebook_v1", JSON.stringify(next)); } catch (e) {}
+          scheduleLocalCacheWrite("kim_car_notebook_v1", next);
         },
         (err) => {
           setCarSubError(err?.code === "permission-denied" ? "차량 데이터 접근 권한이 부족합니다." : (err?.message || "차량 데이터 구독 오류"));
@@ -12387,7 +12489,23 @@ function MainApp() {
             const d = snap.data() || {};
             if (Array.isArray(d.items) && d.items.length > 0) {
               setBabyDreamLinks(d.items);
-              try { localStorage.setItem("kim_baby_dream_links_v1", JSON.stringify(d.items)); } catch (e) {}
+              scheduleLocalCacheWrite("kim_baby_dream_links_v1", d.items);
+            }
+          }
+        },
+        () => {}
+      )
+    );
+
+    unsubscribers.push(
+      onSnapshot(
+        getDocRef("family_meta_v4", "quick_shortcuts_v1"),
+        (snap) => {
+          if (snap.exists()) {
+            const d = snap.data() || {};
+            if (Array.isArray(d.items)) {
+              setQuickShortcuts(d.items);
+              scheduleLocalCacheWrite("kim_quick_shortcuts_v1", d.items);
             }
           }
         },
@@ -12609,7 +12727,7 @@ function MainApp() {
           .filter((x) => x && x.id)
           .sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")) || (Number(b.updatedAtMs) || 0) - (Number(a.updatedAtMs) || 0));
         setCondolenceList(loaded);
-        try { localStorage.setItem("kim_condolence_cache_v1", JSON.stringify(loaded)); } catch (e) {}
+        scheduleLocalCacheWrite("kim_condolence_cache_v1", loaded);
       },
       (err) => {
         const isPerm = err?.code === "permission-denied" || /permission/i.test(err?.message || "");
@@ -12625,24 +12743,27 @@ function MainApp() {
   }, [user, isApprovedUser, isSuhyeokAdmin, activeTab]);
 
 
+  const deletedIdSet = useMemo(() => new Set(deletedIds), [deletedIds]);
+
   const meals = useMemo(() => {
     const merged = {};
     buildDaycareMeals().forEach((m) => {
-      if (!deletedIds.includes(m.id)) merged[m.id] = m;
+      if (!deletedIdSet.has(m.id)) merged[m.id] = m;
     });
     ["local", "restored", "src_0", "src_1"].forEach((key) => {
       const sourceObj = mealsMap[key] || {};
       Object.values(sourceObj).forEach((m) => {
-        if (m && m.id && !deletedIds.includes(m.id)) {
+        if (m && m.id && !deletedIdSet.has(m.id)) {
           merged[m.id] = m;
         }
       });
     });
     return Object.values(merged);
-  }, [mealsMap, deletedIds]);
+  }, [mealsMap, deletedIdSet]);
 
 
   const recentSingleMenuChips = useMemo(() => {
+    if (!isMealModalOpen) return [];
     const counts = new Map();
     for (const m of meals) {
       const parts = String(m.menu || "")
@@ -12657,10 +12778,11 @@ function MainApp() {
       .sort((a, b) => b[1] - a[1])
       .slice(0, 8)
       .map(([name]) => name);
-  }, [meals]);
+  }, [meals, isMealModalOpen]);
 
 
   const knownMenuSuggestions = useMemo(() => {
+    if (!isMealModalOpen) return [];
     const seen = new Map();
     const push = (val) => {
       const clean = String(val || "").trim();
@@ -12677,7 +12799,7 @@ function MainApp() {
         .forEach(push);
     });
     return Array.from(seen.values());
-  }, [favoriteSingleMenus, recipes, recentSingleMenuChips, meals]);
+  }, [favoriteSingleMenus, recipes, recentSingleMenuChips, meals, isMealModalOpen]);
 
 
   const fridge = useMemo(() => {
@@ -12685,16 +12807,17 @@ function MainApp() {
     ["local", "restored", "src_0", "src_1"].forEach((key) => {
       const sourceObj = fridgeMap[key] || {};
       Object.values(sourceObj).forEach((f) => {
-        if (f && f.id && !deletedIds.includes(f.id)) {
+        if (f && f.id && !deletedIdSet.has(f.id)) {
           merged[f.id] = f;
         }
       });
     });
     return Object.values(merged);
-  }, [fridgeMap, deletedIds]);
+  }, [fridgeMap, deletedIdSet]);
 
 
   const knownIngredientList = useMemo(() => {
+    if (!isFridgeModalOpen && !isRecipeModalOpen && activeTab !== "shopping" && activeTab !== "fridge") return [];
     const map = new Map();
     const upsert = (name, category = "", unit = "") => {
       const clean = String(name || "").trim();
@@ -12720,7 +12843,7 @@ function MainApp() {
       });
     });
     return Array.from(map.values());
-  }, [fridge, shoppingList, recipes]);
+  }, [fridge, shoppingList, recipes, isFridgeModalOpen, isRecipeModalOpen, activeTab]);
 
 
   // 하루 2번(오전 AM / 오후 PM) + 전체 컬렉션 내용 해시(FNV-1a) 변경 감지 자동 클라우드 스냅샷 백업 엔진 (대용량 분할 청크+manifest 지원)
@@ -12738,42 +12861,44 @@ function MainApp() {
       cookedBatches.length > 0;
     if (!hasAnyFamilyData) return;
     const currentSlot = getTwiceDailySlotKey();
-    const backupDataObj = {
-      meals,
-      fridge,
-      expenses,
-      shoppingList,
-      recipesMeta: recipes.map(({ photoDataUrl, ...rest }) => rest),
-      familyRoutines,
-      routineLogs,
-      routineLogTrackingStartDate,
-      bucketList,
-      houseItems,
-      familyPages,
-      handoverProfile,
-      homeMiniDdayIds,
-      mealFavorites: { combos: favoriteMealCombos, singles: favoriteSingleMenus },
-      notices,
-      schedules,
-      patchNotes,
-      wasteEvents,
-      babyChecks,
-      babyGrowthLogs,
-      babyMedicalNotes,
-      carNotebook,
-      cookedBatches,
-      cookedPortions,
-      cookedLogs
-    };
-    const chunked = buildChunkedBackupManifest(backupDataObj, { slot: currentSlot, scope: "family", ownerUid: user.uid, chunkMaxBytes: 650000 });
-    const dataSig = chunked.manifest.dataHash;
-    const lastSig = (() => {
-      try { return localStorage.getItem("kim_last_backup_sig_v1") || ""; } catch (e) { return ""; }
-    })();
-    if (lastAutoBackupSlot === currentSlot && lastSig === dataSig) return;
-
-    const timer = setTimeout(async () => {
-      try {
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      const runDeferredBackup = async () => {
+        if (cancelled) return;
+        const backupDataObj = {
+          meals,
+          fridge,
+          expenses,
+          shoppingList,
+          recipesMeta: recipes.map(({ photoDataUrl, ...rest }) => rest),
+          familyRoutines,
+          routineLogs,
+          routineLogTrackingStartDate,
+          bucketList,
+          houseItems,
+          familyPages,
+          handoverProfile,
+          homeMiniDdayIds,
+          mealFavorites: { combos: favoriteMealCombos, singles: favoriteSingleMenus },
+          notices,
+          schedules,
+          patchNotes,
+          wasteEvents,
+          babyChecks,
+          babyGrowthLogs,
+          babyMedicalNotes,
+          carNotebook,
+          cookedBatches,
+          cookedPortions,
+          cookedLogs
+        };
+        const chunked = buildChunkedBackupManifest(backupDataObj, { slot: currentSlot, scope: "family", ownerUid: user.uid, chunkMaxBytes: 650000 });
+        const dataSig = chunked.manifest.dataHash;
+        const lastSig = (() => {
+          try { return localStorage.getItem("kim_last_backup_sig_v1") || ""; } catch (e) { return ""; }
+        })();
+        if (lastAutoBackupSlot === currentSlot && lastSig === dataSig) return;
+        try {
         if (!chunked.isChunked) {
           const snapshotPayload = {
             ...chunked.manifest,
@@ -12818,13 +12943,22 @@ function MainApp() {
         setLastAutoBackupSlot(currentSlot);
         try { localStorage.setItem("kim_twice_daily_backup_slot", currentSlot); } catch (e) {}
         try { localStorage.setItem("kim_last_backup_sig_v1", dataSig); } catch (e) {}
-      } catch (e) {
-        console.warn("Auto snapshot warning:", e);
-        setSyncErrorMsg(`자동 백업 오류: ${e.message}`);
+        } catch (e) {
+          console.warn("Auto snapshot warning:", e);
+          setSyncErrorMsg(`자동 백업 오류: ${e.message}`);
+        }
+      };
+      if (typeof window !== "undefined" && typeof window.requestIdleCallback === "function") {
+        window.requestIdleCallback(() => { runDeferredBackup(); }, { timeout: 2500 });
+      } else {
+        runDeferredBackup();
       }
-    }, 3500);
+    }, 5000);
 
-    return () => clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
   }, [
     user,
     isAdminUnlocked,
@@ -13073,6 +13207,7 @@ function MainApp() {
         homeMiniDdayIds,
         mealFavorites: { combos: favoriteMealCombos, singles: favoriteSingleMenus },
         babyDreamLinks,
+        quickShortcuts,
         houseStorageRooms,
         carNotebook,
         customCategories,
@@ -13255,7 +13390,7 @@ function MainApp() {
             bucketList, houseItems, familyPages, carNotebook,
             customCategories, houseStorageRooms,
             mealFavorites: { combos: favoriteMealCombos, singles: favoriteSingleMenus },
-            handoverProfile, homeMiniDdayIds, babyDreamLinks, monthlyBudget,
+            handoverProfile, homeMiniDdayIds, babyDreamLinks, quickShortcuts, monthlyBudget,
             cookedBatches, cookedPortions, cookedLogs
           };
           const preDocId = `pre_restore_${Date.now()}`;
@@ -13331,7 +13466,11 @@ function MainApp() {
         }
         if (Array.isArray(payload.babyDreamLinks) && payload.babyDreamLinks.length > 0) {
           setBabyDreamLinks(payload.babyDreamLinks);
-          try { localStorage.setItem("kim_baby_dream_links_v1", JSON.stringify(payload.babyDreamLinks)); } catch (e) {}
+          scheduleLocalCacheWrite("kim_baby_dream_links_v1", payload.babyDreamLinks);
+        }
+        if (Array.isArray(payload.quickShortcuts)) {
+          setQuickShortcuts(payload.quickShortcuts);
+          scheduleLocalCacheWrite("kim_quick_shortcuts_v1", payload.quickShortcuts);
         }
       if (typeof payload.handoverNote === "string") {
         setHandoverNote(payload.handoverNote);
@@ -13691,6 +13830,9 @@ function MainApp() {
         if (Array.isArray(payload.babyDreamLinks) && payload.babyDreamLinks.length > 0) {
           enqueueWriteTask("family_meta_v4", "baby_dream_links", { items: payload.babyDreamLinks, updatedAtMs: Date.now() }, true);
         }
+        if (Array.isArray(payload.quickShortcuts)) {
+          enqueueWriteTask("family_meta_v4", "quick_shortcuts_v1", { items: payload.quickShortcuts, updatedAtMs: Date.now() }, true);
+        }
         if ((payload.smartNotifPrefs && typeof payload.smartNotifPrefs === "object") || typeof payload.notifSilentMode === "boolean") {
           enqueueWriteTask(
             "family_meta_v4",
@@ -13990,6 +14132,20 @@ function MainApp() {
     });
   };
 
+  const smartCheckDataRef = useRef({});
+  smartCheckDataRef.current = {
+    schedules,
+    privateSchedules,
+    isAdminUnlocked,
+    currentAdminOwner,
+    imminentSchedulesWithin3Days,
+    fridge,
+    routineSlotDefs,
+    familyRoutines,
+    babyActivities,
+    selectedChildId
+  };
+
   useEffect(() => {
     if (!user || !isApprovedUser || accessRole === "guest" || !smartNotifPrefs?.enabled) return;
     if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
@@ -14058,6 +14214,18 @@ function MainApp() {
     };
 
     const runSmartCheck = async () => {
+      const {
+        schedules,
+        privateSchedules,
+        isAdminUnlocked,
+        currentAdminOwner,
+        imminentSchedulesWithin3Days,
+        fridge,
+        routineSlotDefs,
+        familyRoutines,
+        babyActivities,
+        selectedChildId
+      } = smartCheckDataRef.current;
       if (Number(smartNotifPrefs?.snoozeUntilMs || 0) > Date.now()) return;
       const now = new Date();
       const nowMin = now.getHours() * 60 + now.getMinutes();
@@ -14293,7 +14461,7 @@ function MainApp() {
       clearInterval(intervalTid);
       document.removeEventListener("visibilitychange", onVis);
     };
-  }, [user, isApprovedUser, accessRole, smartNotifPrefs, schedules, privateSchedules, isAdminUnlocked, currentAdminOwner, imminentSchedulesWithin3Days, fridge, routineSlotDefs, familyRoutines, babyActivities, selectedChildId, notifSilentMode]);
+  }, [user, isApprovedUser, accessRole, smartNotifPrefs, notifSilentMode]);
 
   // 1,800+건 개인일정 O(1) 날짜 인덱싱 (달력 렌더링·스와이프 초고속화)
   const myPrivateScheduleIndex = useMemo(() => {
@@ -14752,6 +14920,7 @@ function MainApp() {
 
   // [신규 요청사항 2] 주간(월~일) 일정 중 실제 일정이 있는 날짜와 항목만 추출하는 요약 데이터
   const weeklyActiveScheduleSummary = useMemo(() => {
+    if (activeTab !== "schedule" && activeTab !== "home") return [];
     return scheduleWeekDates
       .map((d) => ({
         date: d,
@@ -14759,7 +14928,7 @@ function MainApp() {
         items: getSchedulesForDate(d, scheduleMemberFilter, scheduleCatFilter)
       }))
       .filter((dayGroup) => dayGroup.items.length > 0);
-  }, [scheduleWeekDates, schedules, scheduleMemberFilter, scheduleCatFilter]);
+  }, [scheduleWeekDates, schedules, scheduleMemberFilter, scheduleCatFilter, activeTab]);
 
 
   // 전체 To-Do 체크리스트 전용 데이터 (가족 + 관리자 본인 개인 할일 통합)
@@ -14831,6 +15000,7 @@ function MainApp() {
 
 
   const dDayCards = useMemo(() => {
+    if (activeTab !== "schedule" && activeTab !== "home" && !isHomeMiniDdayModalOpen) return [];
     return schedules
       .filter(
         (s) =>
@@ -14846,7 +15016,7 @@ function MainApp() {
         const bDays = b.calc.daysUntil >= 0 ? b.calc.daysUntil : 9999 + Math.abs(b.calc.daysUntil);
         return aDays - bDays;
       });
-  }, [schedules, scheduleMemberFilter]);
+  }, [schedules, scheduleMemberFilter, activeTab, isHomeMiniDdayModalOpen]);
 
 
   // ==========================================
@@ -23884,26 +24054,36 @@ ${item.memo}` : `${item.title} 다녀옴!`,
   const normalizeDreamUrl = (raw) => {
     const s = String(raw || "").trim();
     if (!s) return "";
-    if (/^https?:\/\//i.test(s)) return s;
-    return `https://${s}`;
+    const check = validateSafeHttpUrl(s);
+    return check.valid ? check.url : "";
   };
 
   const saveHouseStorageRoomsToCloud = async (nextRooms, toastMsg = "") => {
     const clean = Array.from(new Set((Array.isArray(nextRooms) ? nextRooms : []).map((s) => String(s || "").trim()).filter(Boolean)));
-    if (clean.length === 0) return;
+    if (clean.length === 0) return false;
+    const prevRooms = houseStorageRooms;
     setHouseStorageRooms(clean);
-    try { localStorage.setItem("kim_house_storage_rooms_v1", JSON.stringify(clean)); } catch (e) {}
+    scheduleLocalCacheWrite("kim_house_storage_rooms_v1", clean);
     if (user && db) {
+      beginWrite();
+      let ok = false;
       try {
         await setDoc(getDocRef("family_meta_v4", "house_rooms_v1"), {
           rooms: clean,
           updatedAtMs: Date.now()
         }, { merge: true });
+        ok = true;
       } catch (e) {
+        setHouseStorageRooms(prevRooms);
+        scheduleLocalCacheWrite("kim_house_storage_rooms_v1", prevRooms);
         setSyncErrorMsg(e?.message || "수납 장소 저장 오류");
+        return false;
+      } finally {
+        endWrite(ok);
       }
     }
     if (toastMsg) showToast(toastMsg);
+    return true;
   };
 
   const handleRenameHouseStorageRoom = async (oldName, rawNewName) => {
@@ -23947,15 +24127,49 @@ ${item.memo}` : `${item.title} 다녀옴!`,
       return showToast("최소 1개의 장소는 남겨두어야 합니다.");
     }
     const nextRooms = houseStorageRooms.filter((r) => r !== targetRoom);
-    await saveHouseStorageRoomsToCloud(nextRooms, `🗑️ '${targetRoom}' 장소를 삭제했습니다.`);
-    if (houseForm.room === targetRoom) setHouseForm((p) => ({ ...p, room: nextRooms[0] || "기타" }));
+    const fallbackRoom = nextRooms[0] || "기타";
+    const affected = houseItems.filter((it) => it.kind === "storage" && it.room === targetRoom);
+    if (affected.length > 0) {
+      const okConfirm = await askConfirm(`'${targetRoom}' 장소에 등록된 수납 물품 ${affected.length}건이 '${fallbackRoom}'(으)로 자동 이동된 후 삭제됩니다. 계속할까요?`);
+      if (!okConfirm) return;
+      if (user && db) {
+        beginWrite();
+        let batchOk = false;
+        try {
+          for (let i = 0; i < affected.length; i += 200) {
+            const batch = writeBatch(db);
+            affected.slice(i, i + 200).forEach((it) => {
+              batch.set(getDocRef("family_house_items_v1", it.id), { ...it, room: fallbackRoom, updatedAtMs: Date.now() }, { merge: true });
+            });
+            await batch.commit();
+          }
+          batchOk = true;
+        } catch (e) {
+          setSyncErrorMsg(e?.message || "수납 장소 이관 오류");
+          showToast("⚠️ 기존 수납 물품 이관에 실패해 장소 삭제를 취소했습니다.");
+          return;
+        } finally {
+          endWrite(batchOk);
+        }
+      }
+      setHouseItems((prev) => prev.map((it) => (it.kind === "storage" && it.room === targetRoom ? { ...it, room: fallbackRoom } : it)));
+    }
+    const saved = await saveHouseStorageRoomsToCloud(
+      nextRooms,
+      affected.length > 0
+        ? `🗑️ '${targetRoom}' 삭제 (물품 ${affected.length}건 → '${fallbackRoom}' 이관)`
+        : `🗑️ '${targetRoom}' 장소를 삭제했습니다.`
+    );
+    if (!saved) return;
+    if (houseForm.room === targetRoom) setHouseForm((p) => ({ ...p, room: fallbackRoom }));
     if (houseFilter === targetRoom) setHouseFilter("전체");
   };
 
   const saveBabyDreamLinksToCloud = async (nextList, toastMsg = "") => {
-    if (!requireEditorAccess("baby")) return;
+    if (!requireEditorAccess("baby")) return false;
+    const prevList = babyDreamLinks;
     setBabyDreamLinks(nextList);
-    try { localStorage.setItem("kim_baby_dream_links_v1", JSON.stringify(nextList)); } catch (e) {}
+    scheduleLocalCacheWrite("kim_baby_dream_links_v1", nextList);
     if (user && db) {
       beginWrite();
       let ok = false;
@@ -23966,12 +24180,114 @@ ${item.memo}` : `${item.title} 다녀옴!`,
         });
         ok = true;
       } catch (e) {
+        setBabyDreamLinks(prevList);
+        scheduleLocalCacheWrite("kim_baby_dream_links_v1", prevList);
         setSyncErrorMsg(e?.message || "아기꿈나라 링크 저장 오류");
+        showToast("⚠️ 아기꿈나라 링크 저장에 실패해 이전 상태로 되돌렸습니다.");
+        return false;
       } finally {
         endWrite(ok);
       }
     }
+    recordRecentActivity("육아", "수정", `아기꿈나라 링크 (${nextList.length}건)`);
     if (toastMsg) showToast(toastMsg);
+    return true;
+  };
+
+  const saveQuickShortcutsToCloud = async (nextList, toastMsg = "") => {
+    if (!isEditorUnlocked) {
+      showToast("편집 권한이 필요합니다.");
+      return false;
+    }
+    const prevList = quickShortcuts;
+    const cleanList = Array.isArray(nextList) ? nextList : [];
+    setQuickShortcuts(cleanList);
+    scheduleLocalCacheWrite("kim_quick_shortcuts_v1", cleanList);
+    if (user && db) {
+      beginWrite();
+      let ok = false;
+      try {
+        await setDoc(getDocRef("family_meta_v4", "quick_shortcuts_v1"), {
+          items: cleanList,
+          updatedAtMs: Date.now()
+        });
+        ok = true;
+      } catch (e) {
+        setQuickShortcuts(prevList);
+        scheduleLocalCacheWrite("kim_quick_shortcuts_v1", prevList);
+        setSyncErrorMsg(e?.message || "빠른 링크·바로가기 저장 오류");
+        showToast("⚠️ 빠른 링크 저장에 실패해 이전 상태로 되돌렸습니다.");
+        return false;
+      } finally {
+        endWrite(ok);
+      }
+    }
+    recordRecentActivity("홈", "수정", `빠른 링크·바로가기 (${cleanList.length}건)`);
+    if (toastMsg) showToast(toastMsg);
+    return true;
+  };
+
+  const executeQuickShortcutAppTarget = (targetId) => {
+    const id = String(targetId || "");
+    if (!id) return;
+    const def = QUICK_SHORTCUT_APP_TARGETS.find((t) => t.id === id);
+    if (def && def.tabKey && def.tabKey !== "home" && !canViewTab(def.tabKey)) {
+      showToast("이 메뉴를 볼 수 있는 권한이 없습니다.");
+      return;
+    }
+    if (id === "search") {
+      setIsGlobalSearchOpen(true);
+      return;
+    }
+    if (id === "handover") {
+      openHandoverModal();
+      return;
+    }
+    if (id === "personal") {
+      setActiveTab("personal");
+      return;
+    }
+    if (id === "personal:workout") {
+      setActiveTab("personal");
+      setPersonalSubTab("selfcare");
+      return;
+    }
+    if (id === "schedule:todo") {
+      setActiveTab("schedule");
+      setScheduleSubTab("todo");
+      return;
+    }
+    if (id === "schedule:routines") {
+      setActiveTab("schedule");
+      setScheduleSubTab("routines");
+      return;
+    }
+    if (id === "schedule:dday") {
+      setActiveTab("schedule");
+      setScheduleSubTab("dday");
+      return;
+    }
+    if (id === "baby:activities") {
+      setActiveTab("baby");
+      setBabySubTab("activities");
+      return;
+    }
+    if (id === "baby:diary") {
+      setActiveTab("baby");
+      setBabySubTab("diary");
+      return;
+    }
+    if (id === "baby:growth") {
+      setActiveTab("baby");
+      setBabySubTab("growth");
+      return;
+    }
+    if (id === "house:car") {
+      setActiveTab("house");
+      setHouseSubTab("car");
+      return;
+    }
+    setActiveTab(id);
   };
 
 
@@ -24217,6 +24533,11 @@ ${item.memo}` : `${item.title} 다녀옴!`,
     return matchUrgentFridgeRecipes(fridge, recipes, 2);
   }, [fridge, recipes, activeTab]);
 
+  const duplicateFridgeGroups = useMemo(() => {
+    if (!fridgeMoreMenuOpen && !fridgeDupModalOpen) return [];
+    return groupDuplicateFridgeItems(fridge);
+  }, [fridge, fridgeMoreMenuOpen, fridgeDupModalOpen]);
+
 
   const pinnedNotices = useMemo(() => {
     return notices.filter((n) => n.pinned && !n.done);
@@ -24297,6 +24618,7 @@ ${item.memo}` : `${item.title} 다녀옴!`,
       !isPagePasteModalOpen &&
       !activeTableTaskModal &&
       !isDreamLinksModalOpen &&
+      !isQuickShortcutsModalOpen &&
       !isPatchModalOpen &&
       !isBucketModalOpen &&
       !isHouseModalOpen &&
@@ -24388,6 +24710,7 @@ ${item.memo}` : `${item.title} 다녀옴!`,
         setActiveTableTaskModal(null);
         setTaskModalDraft(null);
         setIsDreamLinksModalOpen(false);
+        setIsQuickShortcutsModalOpen(false);
         setIsPatchModalOpen(false);
         setIsGuideModalOpen(false);
         setIsBucketModalOpen(false);
@@ -24429,7 +24752,7 @@ ${item.memo}` : `${item.title} 다녀옴!`,
     };
     window.addEventListener("keydown", onEsc);
     return () => window.removeEventListener("keydown", onEsc);
-  }, [isMoreNavOpen, isHomeEditMode, isQuickShoppingOpen, isGrowthPctPickerOpen, isHomeRoutineFilterOpen, isRoutineRangeEditOpen, isQuickFabOpen, isRoutineModalOpen, isActivityModalOpen, isEditorUnlockModalOpen, isMealCopyModalOpen, diaryExportPreviewUrl, diaryLightboxUrl, diaryImportModal, cropModal, isWeatherModalOpen, liveActivityPopup, activityEditModal, zipImportPicker, magazineMonth, isSettingsOpen, isHeroPhotoModalOpen, isPageModalOpen, pageMenuTargetId, isPageSwitcherOpen, isPagePasteModalOpen, activeTableTaskModal, isDreamLinksModalOpen, confirmDialog, isGuideModalOpen, isPatchModalOpen, isBucketModalOpen, isHouseModalOpen, isHandoverModalOpen, isHomeDdayPickerOpen, categoryManageKind, isPrivateCalCsvModalOpen, isCondolenceFormOpen, isCondolenceExcelModalOpen, isCondolencePinModalOpen, calDayPopupDate, isScheduleModalOpen, isMealModalOpen, isFridgeModalOpen, isNoticeModalOpen, isRecipeModalOpen, isDaycareModalOpen, isReceiptModalOpen, isShoppingPhotoModalOpen, zoomedRecipePhoto, isInventoryExportOpen, stockInItem, quickLogRecipe, cookingConfirmModal, quickFridgeItem, isDiaryFormatOpen, isHouseRoomManageOpen, isNotifSettingsOpen, isPageEmojiPickerOpen, showAdminInboxModal, showRolePermModal, showSendAdminNoteModal, isGlobalSearchOpen, revisionModalState.open, isCookedModalOpen, cookedActionModal.open, fridgeFilterSheetOpen, fridgeAddMenuOpen, fridgeMoreMenuOpen, fridgeUseSheet, fridgeItemMoreSheet, cookedDetailSheet, fridgeDupModalOpen, isManualExpenseOpen]);
+  }, [isMoreNavOpen, isHomeEditMode, isQuickShoppingOpen, isGrowthPctPickerOpen, isHomeRoutineFilterOpen, isRoutineRangeEditOpen, isQuickFabOpen, isRoutineModalOpen, isActivityModalOpen, isEditorUnlockModalOpen, isMealCopyModalOpen, diaryExportPreviewUrl, diaryLightboxUrl, diaryImportModal, cropModal, isWeatherModalOpen, liveActivityPopup, activityEditModal, zipImportPicker, magazineMonth, isSettingsOpen, isHeroPhotoModalOpen, isPageModalOpen, pageMenuTargetId, isPageSwitcherOpen, isPagePasteModalOpen, activeTableTaskModal, isDreamLinksModalOpen, isQuickShortcutsModalOpen, confirmDialog, isGuideModalOpen, isPatchModalOpen, isBucketModalOpen, isHouseModalOpen, isHandoverModalOpen, isHomeDdayPickerOpen, categoryManageKind, isPrivateCalCsvModalOpen, isCondolenceFormOpen, isCondolenceExcelModalOpen, isCondolencePinModalOpen, calDayPopupDate, isScheduleModalOpen, isMealModalOpen, isFridgeModalOpen, isNoticeModalOpen, isRecipeModalOpen, isDaycareModalOpen, isReceiptModalOpen, isShoppingPhotoModalOpen, zoomedRecipePhoto, isInventoryExportOpen, stockInItem, quickLogRecipe, cookingConfirmModal, quickFridgeItem, isDiaryFormatOpen, isHouseRoomManageOpen, isNotifSettingsOpen, isPageEmojiPickerOpen, showAdminInboxModal, showRolePermModal, showSendAdminNoteModal, isGlobalSearchOpen, revisionModalState.open, isCookedModalOpen, cookedActionModal.open, fridgeFilterSheetOpen, fridgeAddMenuOpen, fridgeMoreMenuOpen, fridgeUseSheet, fridgeItemMoreSheet, cookedDetailSheet, fridgeDupModalOpen, isManualExpenseOpen]);
 
   // ==========================================
   // 모바일·브라우저 뒤로가기 이전 화면 이동 (Chrome User-Gesture History API + URL 해시)
@@ -25861,6 +26184,7 @@ ${item.memo}` : `${item.title} 다녀옴!`,
     isMealCopyModalOpen ||
     isWeatherModalOpen ||
     isDreamLinksModalOpen ||
+    isQuickShortcutsModalOpen ||
     isHeroPhotoModalOpen ||
     isPageModalOpen ||
     pageMenuTargetId ||
@@ -25926,6 +26250,7 @@ ${item.memo}` : `${item.title} 다녀옴!`,
       setIsMealCopyModalOpen(false);
       setIsWeatherModalOpen(false);
       setIsDreamLinksModalOpen(false);
+      setIsQuickShortcutsModalOpen(false);
       setIsHeroPhotoModalOpen(false);
       setIsPageModalOpen(false);
       setPageMenuTargetId(null);
@@ -26423,6 +26748,7 @@ ${item.memo}` : `${item.title} 다녀옴!`,
       }
     };
 
+    if (!customAlarms.some((a) => a && a.enabled)) return;
     checkAlarms();
     const tid = setInterval(checkAlarms, 5000);
     document.addEventListener("visibilitychange", checkAlarms);
@@ -27801,7 +28127,7 @@ ${item.memo}` : `${item.title} 다녀옴!`,
                           : "bg-white hover:bg-stone-50 text-stone-800 border-stone-200"
                       }`}
                     >
-                      <span className="text-[15px] leading-none">{qb.emoji}</span>
+                      <span className="text-[14px] leading-none">{qb.emoji}</span>
                       <span className="whitespace-nowrap w-full text-center leading-tight">
                         {isRunning ? "종료" : qb.label}
                       </span>
@@ -30423,15 +30749,17 @@ time: "", location: "",
         <div className="p-4 space-y-4">
           {/* M08: 식비 분석 — 실제 결제 · 소비원가 · 폐기 · 참고 절감액 분리 */}
           {(() => {
-            const foodCost = computeFoodCostAnalysis({
-              expenses,
-              fridge,
-              wasteLogs: wasteEvents,
-              meals,
-              cookedLogs,
-              yearMonth: currentMonth,
-              monthlyBudget
-            });
+            const foodCost = workflowPanelOpen.m08
+              ? computeFoodCostAnalysis({
+                  expenses,
+                  fridge,
+                  wasteLogs: wasteEvents,
+                  meals,
+                  cookedLogs,
+                  yearMonth: currentMonth,
+                  monthlyBudget
+                })
+              : null;
             return (
               <div className="bg-white rounded-2xl border border-[#C9D8CC] shadow-sm overflow-hidden">
                 <button
@@ -30439,12 +30767,12 @@ time: "", location: "",
                   onClick={() => setWorkflowPanelOpen((p) => ({ ...p, m08: !p.m08 }))}
                   className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 bg-[#EEF3EE]/70 text-left"
                 >
-                  <span className="text-[13px] font-black text-[#2F523E] whitespace-nowrap">
+                  <span className="text-[13px] font-black text-[#2F523E] min-w-0 truncate">
                     📊 식비 정밀 분석 (결제·소비원가·폐기·예산 분리)
                   </span>
                   <span className="text-[11px] font-bold text-[#35503C] whitespace-nowrap shrink-0">{workflowPanelOpen.m08 ? "접기 ▾" : "펼치기 ▸"}</span>
                 </button>
-                {workflowPanelOpen.m08 && (
+                {workflowPanelOpen.m08 && foodCost && (
                   <div className="p-3 space-y-2 border-t border-stone-100">
                     <div className="grid grid-cols-2 gap-2">
                       <div className="p-2.5 rounded-xl bg-[#FAF8F3] border border-stone-200">
@@ -31775,7 +32103,7 @@ time: "", location: "",
                     <select
                       value={m09PrepDraft.scheduleId}
                       onChange={(e) => setM09PrepDraft((p) => ({ ...p, scheduleId: e.target.value }))}
-                      className="h-8 px-2 rounded-lg border border-stone-200 text-[11.5px] font-bold flex-1 min-w-[120px] truncate"
+                      className="h-8 px-2 rounded-lg border border-stone-200 text-[11.5px] font-bold flex-1 min-w-0 truncate"
                     >
                       <option value="">연결할 일정 선택...</option>
                       {schedules.filter((s) => !s.done).slice(0, 20).map((s) => (
@@ -31858,7 +32186,7 @@ time: "", location: "",
                                   const nextList = (workflowState.schedulePrepItems || []).map((x) => x.id === p.id ? { ...x, done: !x.done } : x);
                                   saveWorkflowStatePatch({ schedulePrepItems: nextList });
                                 }}
-                                className="px-2 py-0.5 rounded bg-white border border-stone-300 text-[10px] font-bold"
+                                className="px-2 py-0.5 rounded bg-white border border-stone-300 text-[10px] font-bold whitespace-nowrap shrink-0"
                               >
                                 {p.done ? "완료됨" : "체크"}
                               </button>
@@ -31868,7 +32196,7 @@ time: "", location: "",
                                   const nextList = (workflowState.schedulePrepItems || []).map((x) => x.id === p.id ? { ...x, manuallyAdjusted: !x.manuallyAdjusted } : x);
                                   saveWorkflowStatePatch({ schedulePrepItems: nextList });
                                 }}
-                                className="px-2 py-0.5 rounded bg-stone-100 text-[10px] font-bold text-stone-600"
+                                className="px-2 py-0.5 rounded bg-stone-100 text-[10px] font-bold text-stone-600 whitespace-nowrap shrink-0"
                               >
                                 {p.manuallyAdjusted ? "자동복귀" : "수동고정"}
                               </button>
@@ -40179,7 +40507,7 @@ time: "", location: "",
                           <button
                             type="button"
                             onClick={() => setIsCarFloorPresetOpen((v) => !v)}
-                            className="px-2 py-1 rounded-lg bg-stone-100 text-stone-600 text-[10.5px] font-extrabold"
+                            className="px-2 py-1 rounded-lg bg-stone-100 text-stone-600 text-[10.5px] font-extrabold whitespace-nowrap shrink-0"
                           >
                             ⚙️ 층 편집
                           </button>
@@ -40283,7 +40611,7 @@ time: "", location: "",
                                   setCarParkingDirty(true);
                                   setCarParkingDraft((p) => ({ ...p, photoUrl: "", photoStoragePath: "" }));
                                 }}
-                                className="px-2 py-1 rounded-lg bg-white border border-stone-200 text-rose-600 text-[11px] font-extrabold"
+                                className="px-2 py-1 rounded-lg bg-white border border-stone-200 text-rose-600 text-[11px] font-extrabold whitespace-nowrap shrink-0"
                               >
                                 🗑️ 제거
                               </button>
@@ -40673,7 +41001,7 @@ time: "", location: "",
                                     <button
                                       type="button"
                                       onClick={() => { setEditingCarTypeId(tp.id); setEditingCarTypeDraft(tp.label); }}
-                                      className="px-1.5 py-0.5 rounded bg-stone-100 text-[10px] font-bold"
+                                      className="px-1.5 py-0.5 rounded bg-stone-100 text-[10px] font-bold whitespace-nowrap shrink-0"
                                     >
                                       수정
                                     </button>
@@ -40683,7 +41011,7 @@ time: "", location: "",
                                         const nextTypes = recordTypes.map((x) => x.id === tp.id ? { ...x, archived: !x.archived } : x);
                                         saveCarNotebookToCloud({ ...carNotebook, recordTypes: nextTypes });
                                       }}
-                                      className="px-1.5 py-0.5 rounded bg-stone-100 text-[10px] font-bold"
+                                      className="px-1.5 py-0.5 rounded bg-stone-100 text-[10px] font-bold whitespace-nowrap shrink-0"
                                     >
                                       {tp.archived ? "복원" : "보관"}
                                     </button>
@@ -41890,7 +42218,7 @@ time: "", location: "",
                 <button
                   key={st.id}
                   type="button"
-                  onClick={() => setPersonalSubTab(st.id)}
+                  onClick={() => { setPersonalSubTab(st.id); savePersonalDataToCloud({ personalUiPrefs: { subTab: st.id, selfCareHistoryDays, workoutVideoCatFilter } }); }}
                   className={`py-1.5 px-1.5 rounded-xl text-[11.5px] font-extrabold whitespace-nowrap truncate transition ${
                     personalSubTab === st.id ? "bg-white text-stone-900 shadow-sm" : "text-stone-600 hover:text-stone-900"
                   }`}
@@ -42222,7 +42550,7 @@ time: "", location: "",
                                 <button
                                   type="button"
                                   onClick={() => { setEditingSecretCatOrig(cat); setEditingSecretCatDraft(cat); }}
-                                  className="px-1.5 py-0.5 rounded bg-white border border-stone-200 text-[10px] font-bold"
+                                  className="px-1.5 py-0.5 rounded bg-white border border-stone-200 text-[10px] font-bold whitespace-nowrap shrink-0"
                                 >
                                   이름변경
                                 </button>
@@ -42637,27 +42965,501 @@ time: "", location: "",
                   />
                 </div>
 
+                {/* 🎬 운동 동영상 빠른실행 (유튜브 링크 등록 · 1탭 실행 · 타이머/완료 연계) */}
+                {(() => {
+                  const wVideos = Array.isArray(personalSelfCare?.workoutVideos) ? personalSelfCare.workoutVideos : [];
+                  const wCats = Array.isArray(personalSelfCare?.workoutVideoCats) && personalSelfCare.workoutVideoCats.length > 0
+                    ? personalSelfCare.workoutVideoCats
+                    : [...DEFAULT_WORKOUT_VIDEO_CATS];
+                  const exerciseScItems = scItems.filter((x) => !x.paused && (String(x.type || "").includes("운동") || String(x.label || "").includes("운동") || String(x.label || "").includes("스트레칭")));
+                  const filteredVideos = workoutVideoCatFilter === "전체"
+                    ? wVideos
+                    : wVideos.filter((v) => (v.category || wCats[0]) === workoutVideoCatFilter);
+                  return (
+                    <div className="bg-white rounded-2xl border border-stone-200 p-3.5 space-y-2.5 shadow-sm">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="text-[13px] font-black text-stone-900 truncate">🎬 운동 동영상 빠른실행</span>
+                          <span className="px-1.5 py-0.5 rounded-full bg-[#EEF3EE] text-[#35503C] text-[10px] font-extrabold whitespace-nowrap shrink-0">
+                            {wVideos.length}개
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          {wVideos.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const list = filteredVideos.length > 0 ? filteredVideos : wVideos;
+                                const lines = [
+                                  `🎬 [운동 동영상 빠른실행 · ${workoutVideoCatFilter}]`,
+                                  ...list.map((v, i) => `${i + 1}. [${v.category || "전신"}] ${v.title}${v.durationMin ? ` (${v.durationMin}분)` : ""}\n   ${v.url}`)
+                                ];
+                                copyTextSafe(lines.join("\n"), `📋 운동 동영상 ${list.length}건을 복사했습니다!`);
+                              }}
+                              className="px-2 py-1 rounded-lg bg-stone-100 hover:bg-stone-200 text-stone-600 text-[10.5px] font-extrabold whitespace-nowrap shrink-0"
+                              title="운동 동영상 목록 복사"
+                            >
+                              📋 복사
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setIsWorkoutVideoCatManageOpen((v) => !v)}
+                            className="px-2 py-1 rounded-lg bg-stone-100 hover:bg-stone-200 text-stone-600 text-[10.5px] font-extrabold whitespace-nowrap shrink-0"
+                          >
+                            ⚙️ 분류
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (isWorkoutVideoFormOpen && !editingWorkoutVideoId) {
+                                setIsWorkoutVideoFormOpen(false);
+                              } else {
+                                setEditingWorkoutVideoId(null);
+                                setWorkoutVideoForm({
+                                  title: "",
+                                  url: "",
+                                  category: workoutVideoCatFilter !== "전체" ? workoutVideoCatFilter : (wCats[0] || "전신"),
+                                  durationMin: "",
+                                  linkedItemId: exerciseScItems[0]?.id || ""
+                                });
+                                setIsWorkoutVideoFormOpen(true);
+                              }
+                            }}
+                            className="px-2.5 py-1 rounded-lg bg-[#3F624D] hover:bg-[#35503C] text-white text-[10.5px] font-extrabold whitespace-nowrap shrink-0"
+                          >
+                            {isWorkoutVideoFormOpen && !editingWorkoutVideoId ? "닫기" : "+ 영상 등록"}
+                          </button>
+                        </div>
+                      </div>
+
+                      {wCats.length > 0 && (
+                        <div className="flex items-center gap-1 flex-wrap">
+                          <button
+                            type="button"
+                            onClick={() => { setWorkoutVideoCatFilter("전체"); savePersonalDataToCloud({ personalUiPrefs: { subTab: personalSubTab, selfCareHistoryDays, workoutVideoCatFilter: "전체" } }); }}
+                            className={`px-2 py-0.5 rounded-full text-[10.5px] font-extrabold border whitespace-nowrap ${
+                              workoutVideoCatFilter === "전체" ? "bg-[#3F624D] text-white border-[#3F624D]" : "bg-[#FAF8F3] text-stone-600 border-stone-200"
+                            }`}
+                          >
+                            전체 ({wVideos.length})
+                          </button>
+                          {wCats.map((cat) => {
+                            const cnt = wVideos.filter((v) => (v.category || wCats[0]) === cat).length;
+                            return (
+                              <button
+                                key={cat}
+                                type="button"
+                                onClick={() => { setWorkoutVideoCatFilter(cat); savePersonalDataToCloud({ personalUiPrefs: { subTab: personalSubTab, selfCareHistoryDays, workoutVideoCatFilter: cat } }); }}
+                                className={`px-2 py-0.5 rounded-full text-[10.5px] font-extrabold border whitespace-nowrap ${
+                                  workoutVideoCatFilter === cat ? "bg-[#3F624D] text-white border-[#3F624D]" : "bg-[#FAF8F3] text-stone-600 border-stone-200"
+                                }`}
+                              >
+                                {cat}{cnt > 0 ? ` (${cnt})` : ""}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {isWorkoutVideoCatManageOpen && (
+                        <div className="p-2.5 rounded-xl bg-[#FAF8F3] border border-stone-200 space-y-2">
+                          <div className="flex flex-wrap gap-1">
+                            {wCats.map((cat) => (
+                              editingWorkoutVideoCatOrig === cat ? (
+                                <span key={cat} className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-white border border-[#3F624D] text-[11px]">
+                                  <input
+                                    type="text"
+                                    value={editingWorkoutVideoCatDraft}
+                                    onChange={(e) => setEditingWorkoutVideoCatDraft(e.target.value)}
+                                    className="w-20 px-1 text-[11px] font-bold outline-none"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const nextName = editingWorkoutVideoCatDraft.trim();
+                                      if (!nextName || (nextName !== cat && wCats.includes(nextName))) { setEditingWorkoutVideoCatOrig(""); return; }
+                                      const nextCats = wCats.map((x) => (x === cat ? nextName : x));
+                                      const nextVids = wVideos.map((v) => (v.category === cat ? { ...v, category: nextName } : v));
+                                      const nextSc = { ...personalSelfCare, workoutVideoCats: nextCats, workoutVideos: nextVids };
+                                      setPersonalSelfCare(nextSc);
+                                      if (workoutVideoCatFilter === cat) setWorkoutVideoCatFilter(nextName);
+                                      if (workoutVideoForm.category === cat) setWorkoutVideoForm((p) => ({ ...p, category: nextName }));
+                                      setEditingWorkoutVideoCatOrig("");
+                                      savePersonalDataToCloud({ personalSelfCare: nextSc }, `✏️ '${cat}' → '${nextName}' 분류를 변경했습니다.`);
+                                    }}
+                                    className="text-[#3F624D] font-black text-[10.5px] whitespace-nowrap"
+                                  >
+                                    저장
+                                  </button>
+                                  <button type="button" onClick={() => setEditingWorkoutVideoCatOrig("")} className="text-stone-400 text-[10.5px]">×</button>
+                                </span>
+                              ) : (
+                                <span key={cat} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white border border-stone-200 text-[11px] font-bold">
+                                  {cat}
+                                  <button
+                                    type="button"
+                                    aria-label={`${cat} 분류 이름 수정`}
+                                    onClick={() => { setEditingWorkoutVideoCatOrig(cat); setEditingWorkoutVideoCatDraft(cat); }}
+                                    className="text-stone-400 hover:text-[#3F624D] text-[10px]"
+                                  >
+                                    ✏️
+                                  </button>
+                                  {wCats.length > 1 && (
+                                    <button
+                                      type="button"
+                                      aria-label={`${cat} 분류 삭제`}
+                                      onClick={() => {
+                                        const nextCats = wCats.filter((x) => x !== cat);
+                                        const fb = nextCats[0] || "전신";
+                                        const nextVids = wVideos.map((v) => (v.category === cat ? { ...v, category: fb } : v));
+                                        const nextSc = { ...personalSelfCare, workoutVideoCats: nextCats, workoutVideos: nextVids };
+                                        setPersonalSelfCare(nextSc);
+                                        if (workoutVideoCatFilter === cat) setWorkoutVideoCatFilter("전체");
+                                        if (workoutVideoForm.category === cat) setWorkoutVideoForm((p) => ({ ...p, category: fb }));
+                                        savePersonalDataToCloud({ personalSelfCare: nextSc });
+                                      }}
+                                      className="text-stone-400 hover:text-rose-600"
+                                    >
+                                      ×
+                                    </button>
+                                  )}
+                                </span>
+                              )
+                            ))}
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="text"
+                              value={newWorkoutVideoCatInput}
+                              onChange={(e) => setNewWorkoutVideoCatInput(e.target.value)}
+                              placeholder="새 운동 분류 (예: 하체, 산후회복)"
+                              className="flex-1 min-w-0 px-2.5 py-1 rounded-lg border border-stone-200 bg-white text-[11.5px]"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const nc = newWorkoutVideoCatInput.trim();
+                                if (!nc || wCats.includes(nc)) return;
+                                const nextSc = { ...personalSelfCare, workoutVideoCats: [...wCats, nc] };
+                                setPersonalSelfCare(nextSc);
+                                setNewWorkoutVideoCatInput("");
+                                savePersonalDataToCloud({ personalSelfCare: nextSc }, `✅ '${nc}' 분류를 추가했습니다.`);
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-[#3F624D] text-white text-[11px] font-extrabold whitespace-nowrap shrink-0"
+                            >
+                              추가
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      {isWorkoutVideoFormOpen && (
+                        <div className="p-2.5 rounded-xl bg-[#FAF8F3] border border-[#C9D8CC] space-y-2">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <select
+                              value={workoutVideoForm.category}
+                              onChange={(e) => setWorkoutVideoForm((p) => ({ ...p, category: e.target.value }))}
+                              className="px-2 py-1.5 rounded-xl border border-stone-200 bg-white text-[11.5px] font-bold"
+                            >
+                              {wCats.map((cat) => (
+                                <option key={cat} value={cat}>{cat}</option>
+                              ))}
+                            </select>
+                            <input
+                              type="text"
+                              value={workoutVideoForm.title}
+                              onChange={(e) => setWorkoutVideoForm((p) => ({ ...p, title: e.target.value }))}
+                              placeholder="운동 제목 (예: 아침 10분 전신 스트레칭)"
+                              className="flex-1 min-w-[120px] px-2.5 py-1.5 rounded-xl border border-stone-200 bg-white text-[12px] font-bold"
+                            />
+                            <input
+                              type="number"
+                              inputMode="numeric"
+                              min="1"
+                              max="180"
+                              value={workoutVideoForm.durationMin}
+                              onChange={(e) => setWorkoutVideoForm((p) => ({ ...p, durationMin: e.target.value }))}
+                              placeholder="분"
+                              className="w-16 px-2 py-1.5 rounded-xl border border-stone-200 bg-white text-[11.5px] font-bold text-center"
+                            />
+                          </div>
+                          <input
+                            type="url"
+                            value={workoutVideoForm.url}
+                            onChange={(e) => setWorkoutVideoForm((p) => ({ ...p, url: e.target.value }))}
+                            placeholder="유튜브 링크 붙여넣기 (https://youtu.be/... 또는 youtube.com/watch?v=...)"
+                            className="w-full px-2.5 py-1.5 rounded-xl border border-stone-200 bg-white text-[12px] font-medium"
+                          />
+                          <div className="flex items-center justify-between gap-2 flex-wrap">
+                            <select
+                              value={workoutVideoForm.linkedItemId}
+                              onChange={(e) => setWorkoutVideoForm((p) => ({ ...p, linkedItemId: e.target.value }))}
+                              className="flex-1 min-w-0 max-w-full truncate px-2 py-1.5 rounded-xl border border-stone-200 bg-white text-[11px] font-bold text-stone-700"
+                            >
+                              <option value="">체크리스트 연동 안 함 (선택)</option>
+                              {scItems.map((sc) => (
+                                <option key={sc.id} value={sc.id}>연동: [{sc.type || "생활"}] {sc.label}</option>
+                              ))}
+                            </select>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setIsWorkoutVideoFormOpen(false);
+                                  setEditingWorkoutVideoId(null);
+                                }}
+                                className="px-2.5 py-1.5 rounded-xl bg-stone-100 text-stone-600 text-[11px] font-extrabold whitespace-nowrap shrink-0"
+                              >
+                                취소
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const cleanTitle = String(workoutVideoForm.title || "").trim();
+                                  const urlRes = normalizeYoutubeVideoUrl(workoutVideoForm.url);
+                                  if (!cleanTitle) { showToast("운동 동영상 제목을 입력해 주세요."); return; }
+                                  if (!urlRes.valid || !urlRes.url) { showToast(urlRes.error || "유튜브 링크를 올바르게 입력해 주세요."); return; }
+                                  const durNum = Math.max(0, Math.min(180, Number(workoutVideoForm.durationMin) || 0));
+                                  const payload = {
+                                    id: editingWorkoutVideoId || `wv-${Date.now()}`,
+                                    title: cleanTitle,
+                                    url: urlRes.url,
+                                    videoId: urlRes.videoId || "",
+                                    category: workoutVideoForm.category || wCats[0] || "전신",
+                                    durationMin: durNum || null,
+                                    linkedItemId: workoutVideoForm.linkedItemId || "",
+                                    updatedAtMs: Date.now()
+                                  };
+                                  const nextVids = editingWorkoutVideoId
+                                    ? wVideos.map((v) => (v.id === editingWorkoutVideoId ? { ...v, ...payload } : v))
+                                    : [...wVideos, payload];
+                                  const nextSc = { ...personalSelfCare, workoutVideos: nextVids };
+                                  setPersonalSelfCare(nextSc);
+                                  setIsWorkoutVideoFormOpen(false);
+                                  setEditingWorkoutVideoId(null);
+                                  savePersonalDataToCloud({ personalSelfCare: nextSc }, editingWorkoutVideoId ? `✏️ '${cleanTitle}' 영상을 수정했습니다.` : `🎬 '${cleanTitle}' 운동 영상을 등록했습니다!`);
+                                }}
+                                className="px-3 py-1.5 rounded-xl bg-[#3F624D] hover:bg-[#35503C] text-white text-[11px] font-extrabold whitespace-nowrap shrink-0"
+                              >
+                                {editingWorkoutVideoId ? "수정 저장" : "등록"}
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      )}
+
+                      {filteredVideos.length === 0 ? (
+                        <div className="py-3 px-2 rounded-xl bg-[#FAF8F3] border border-dashed border-stone-200 text-center text-[11.5px] font-semibold text-stone-400">
+                          {wVideos.length === 0
+                            ? "자주 보는 유튜브 홈트·스트레칭 링크를 등록하면 1탭으로 바로 실행할 수 있어요."
+                            : `'${workoutVideoCatFilter}' 분류에 등록된 운동 영상이 없습니다.`}
+                        </div>
+                      ) : (
+                        <div className="space-y-1.5">
+                          {filteredVideos.map((vid) => {
+                            const origIdx = wVideos.findIndex((x) => x.id === vid.id);
+                            const linkedItem = vid.linkedItemId ? scItems.find((x) => x.id === vid.linkedItemId) : null;
+                            const isLinkedDone = Boolean(linkedItem && linkedItem.doneDate === todayStr);
+                            return (
+                              <div key={vid.id} className="p-2 rounded-xl border border-stone-200 bg-[#FAF8F3]/70 space-y-1.5">
+                                <div className="flex items-center justify-between gap-2">
+                                  <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                                    <span className="px-1.5 py-0.5 rounded bg-white border border-stone-200 text-[10px] font-extrabold text-stone-600 whitespace-nowrap shrink-0">
+                                      {vid.category || "전신"}
+                                    </span>
+                                    <span className="text-[12.5px] font-extrabold text-stone-900 truncate">{vid.title}</span>
+                                    {vid.durationMin > 0 && (
+                                      <span className="text-[10.5px] font-bold text-stone-400 whitespace-nowrap shrink-0">· {vid.durationMin}분</span>
+                                    )}
+                                  </div>
+                                  <a
+                                    href={vid.url}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="px-2.5 py-1 rounded-lg bg-[#3F624D] hover:bg-[#35503C] text-white text-[11px] font-extrabold whitespace-nowrap shrink-0 inline-flex items-center gap-1"
+                                  >
+                                    ▶️ 바로실행
+                                  </a>
+                                </div>
+                                <div className="flex items-center justify-between gap-1.5 flex-wrap">
+                                  <div className="flex items-center gap-1 flex-wrap">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const sec = vid.durationMin > 0 ? vid.durationMin * 60 : 0;
+                                        unlockAudioContext();
+                                        setTimerCompletedAlert("");
+                                        if (sec > 0) {
+                                          const nowMs = Date.now();
+                                          setKitchenTimer((p) => ({
+                                            ...p,
+                                            open: true,
+                                            minimized: false,
+                                            mode: "countdown",
+                                            label: `🏃 ${vid.title} (${vid.durationMin}분)`,
+                                            running: true,
+                                            remainingSec: sec,
+                                            startedAtMs: null,
+                                            targetEndMs: nowMs + sec * 1000
+                                          }));
+                                        } else {
+                                          setKitchenTimer((p) => ({ ...p, open: true, minimized: false, mode: "stopwatch", label: `🏃 ${vid.title}` }));
+                                        }
+                                        showToast(sec > 0 ? `⏱️ '${vid.title}' ${vid.durationMin}분 타이머를 시작했습니다!` : `⏱️ '${vid.title}' 스톱워치를 열었습니다!`);
+                                      }}
+                                      className="px-2 py-0.5 rounded-lg bg-white border border-stone-200 hover:bg-stone-100 text-stone-700 text-[10.5px] font-extrabold whitespace-nowrap shrink-0"
+                                    >
+                                      ⏱️ {vid.durationMin > 0 ? `${vid.durationMin}분 타이머` : "스톱워치"}
+                                    </button>
+                                    {canEditTab("alarm") && (() => {
+                                      const linkedVidAlarm = customAlarms.find((a) => a && a.sourceType === "workout_video" && a.sourceId === vid.id);
+                                      return (
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            openWakeupAlarmModal(linkedVidAlarm || null, {
+                                              label: `🏃 ${vid.title}`,
+                                              time: "07:30",
+                                              days: [1, 2, 3, 4, 5],
+                                              soundId: "gentle",
+                                              sourceType: "workout_video",
+                                              sourceId: vid.id,
+                                              scope: "private",
+                                              ownerUid: user?.uid || ""
+                                            });
+                                            setActiveTab("alarm");
+                                            showToast(linkedVidAlarm ? `⏰ 연결된 '${vid.title}' 운동 알람을 열었습니다.` : `⏰ '${vid.title}' 운동 알람 시간을 설정해 주세요.`);
+                                          }}
+                                          className={`px-2 py-0.5 rounded-lg border text-[10.5px] font-extrabold whitespace-nowrap shrink-0 ${
+                                            linkedVidAlarm ? "bg-[#EEF3EE] border-[#C9D8CC] text-[#35503C]" : "bg-white border-stone-200 text-stone-600 hover:bg-stone-100"
+                                          }`}
+                                          title={linkedVidAlarm ? "연결된 운동 알람 수정" : "운동 알람 등록"}
+                                        >
+                                          ⏰{linkedVidAlarm ? "✓" : " 알람"}
+                                        </button>
+                                      );
+                                    })()}
+                                    {linkedItem && (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          const nextItems = scItems.map((x) => (x.id === linkedItem.id ? { ...x, doneDate: isLinkedDone ? "" : todayStr } : x));
+                                          const nextSc = syncSelfCareHistory({ ...personalSelfCare, items: nextItems });
+                                          setPersonalSelfCare(nextSc);
+                                          savePersonalDataToCloud({ personalSelfCare: nextSc }, isLinkedDone ? "운동 완료를 취소했습니다." : `🎉 '${linkedItem.label}' 오늘 운동 완료!`);
+                                        }}
+                                        className={`px-2 py-0.5 rounded-lg border text-[10.5px] font-extrabold whitespace-nowrap shrink-0 ${
+                                          isLinkedDone
+                                            ? "bg-[#EEF3EE] border-[#C9D8CC] text-[#35503C]"
+                                            : "bg-white border-stone-200 text-stone-600 hover:bg-stone-100"
+                                        }`}
+                                      >
+                                        {isLinkedDone ? "✓ 오늘 완료됨" : `✓ ${linkedItem.label} 완료`}
+                                      </button>
+                                    )}
+                                  </div>
+                                  <div className="flex items-center gap-0.5 shrink-0">
+                                    <button
+                                      type="button"
+                                      disabled={origIdx <= 0}
+                                      aria-label="위로 이동"
+                                      onClick={() => {
+                                        if (origIdx <= 0) return;
+                                        const arr = [...wVideos];
+                                        [arr[origIdx - 1], arr[origIdx]] = [arr[origIdx], arr[origIdx - 1]];
+                                        const nextSc = { ...personalSelfCare, workoutVideos: arr };
+                                        setPersonalSelfCare(nextSc);
+                                        savePersonalDataToCloud({ personalSelfCare: nextSc });
+                                      }}
+                                      className="px-1 text-[10px] text-stone-400 disabled:opacity-30"
+                                    >
+                                      ▲
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={origIdx < 0 || origIdx >= wVideos.length - 1}
+                                      aria-label="아래로 이동"
+                                      onClick={() => {
+                                        if (origIdx < 0 || origIdx >= wVideos.length - 1) return;
+                                        const arr = [...wVideos];
+                                        [arr[origIdx + 1], arr[origIdx]] = [arr[origIdx], arr[origIdx + 1]];
+                                        const nextSc = { ...personalSelfCare, workoutVideos: arr };
+                                        setPersonalSelfCare(nextSc);
+                                        savePersonalDataToCloud({ personalSelfCare: nextSc });
+                                      }}
+                                      className="px-1 text-[10px] text-stone-400 disabled:opacity-30"
+                                    >
+                                      ▼
+                                    </button>
+                                    <button
+                                      type="button"
+                                      aria-label={`${vid.title} 수정`}
+                                      onClick={() => {
+                                        setEditingWorkoutVideoId(vid.id);
+                                        setWorkoutVideoForm({
+                                          title: vid.title || "",
+                                          url: vid.url || "",
+                                          category: vid.category || wCats[0] || "전신",
+                                          durationMin: vid.durationMin ? String(vid.durationMin) : "",
+                                          linkedItemId: vid.linkedItemId || ""
+                                        });
+                                        setIsWorkoutVideoFormOpen(true);
+                                      }}
+                                      className="p-1 rounded-lg text-stone-400 hover:text-stone-700"
+                                    >
+                                      <Edit2 className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      aria-label={`${vid.title} 삭제`}
+                                      onClick={async () => {
+                                        if (!await askConfirm(`'${vid.title}' 운동 동영상을 삭제할까요?`)) return;
+                                        const nextVids = wVideos.filter((x) => x.id !== vid.id);
+                                        const nextSc = { ...personalSelfCare, workoutVideos: nextVids };
+                                        setPersonalSelfCare(nextSc);
+                                        if (editingWorkoutVideoId === vid.id) {
+                                          setEditingWorkoutVideoId(null);
+                                          setIsWorkoutVideoFormOpen(false);
+                                        }
+                                        savePersonalDataToCloud({ personalSelfCare: nextSc }, `🗑️ '${vid.title}' 영상을 삭제했습니다.`);
+                                      }}
+                                      className="p-1 rounded-lg text-stone-400 hover:text-rose-600"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+
                 <div className="bg-white rounded-2xl border border-stone-200 p-3.5 space-y-2.5 shadow-sm">
                   <div className="flex items-center justify-between gap-2 flex-wrap">
                     <span className="text-[13px] font-black text-stone-900">💊 오늘 셀프케어 ({scDoneCount}/{todayActiveScItems.length})</span>
                     <div className="flex items-center gap-1 shrink-0 flex-wrap">
                       <button
                         type="button"
-                        onClick={() => setSelfCareHistoryDays((d) => (d === 7 ? 0 : 7))}
+                        onClick={() => { const nv = selfCareHistoryDays === 7 ? 0 : 7; setSelfCareHistoryDays(nv); savePersonalDataToCloud({ personalUiPrefs: { subTab: personalSubTab, selfCareHistoryDays: nv } }); }}
                         className={`px-2 py-0.5 rounded-lg border text-[10.5px] font-extrabold whitespace-nowrap ${selfCareHistoryDays === 7 ? "bg-[#3F624D] text-white border-[#3F624D]" : "bg-stone-50 text-stone-600 border-stone-200"}`}
                       >
                         7일 이력
                       </button>
                       <button
                         type="button"
-                        onClick={() => setSelfCareHistoryDays((d) => (d === 30 ? 0 : 30))}
+                        onClick={() => { const nv = selfCareHistoryDays === 30 ? 0 : 30; setSelfCareHistoryDays(nv); savePersonalDataToCloud({ personalUiPrefs: { subTab: personalSubTab, selfCareHistoryDays: nv } }); }}
                         className={`px-2 py-0.5 rounded-lg border text-[10.5px] font-extrabold whitespace-nowrap ${selfCareHistoryDays === 30 ? "bg-[#3F624D] text-white border-[#3F624D]" : "bg-stone-50 text-stone-600 border-stone-200"}`}
                       >
                         30일 이력
                       </button>
                       <button
                         type="button"
-                        onClick={() => setPersonalSubTab("body")}
+                        onClick={() => { setPersonalSubTab("body"); savePersonalDataToCloud({ personalUiPrefs: { subTab: "body", selfCareHistoryDays } }); }}
                         className="px-2 py-0.5 rounded-lg bg-[#EEF3EE] text-[#35503C] border border-[#C9D8CC] text-[10.5px] font-extrabold whitespace-nowrap"
                       >
                         ⚖️ 체성분 →
@@ -42751,6 +43553,17 @@ time: "", location: "",
                             >
                               ▼
                             </button>
+                            {it.youtubeUrl && (
+                              <a
+                                href={it.youtubeUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="px-1.5 py-1 rounded-lg bg-[#3F624D] hover:bg-[#35503C] text-white text-[10px] font-extrabold whitespace-nowrap shrink-0"
+                                title="운동 동영상 바로실행"
+                              >
+                                ▶️ 영상
+                              </a>
+                            )}
                             {canEditTab("alarm") && (
                               <button
                                 type="button"
@@ -42784,6 +43597,7 @@ time: "", location: "",
                                 setNewSelfCareLabel(it.label || "");
                                 setNewSelfCareTime(it.timeHint || "");
                                 setNewSelfCareDays(daysArr);
+                                setNewSelfCareYoutubeUrl(it.youtubeUrl || "");
                               }}
                               className="p-1 rounded-lg text-stone-400 hover:text-stone-700"
                             >
@@ -42797,7 +43611,7 @@ time: "", location: "",
                                 setPersonalSelfCare(nextSc);
                                 savePersonalDataToCloud({ personalSelfCare: nextSc }, it.paused ? "▶ 항목을 재개했습니다." : "⏸ 항목을 일시중지했습니다.");
                               }}
-                              className="px-1.5 py-0.5 rounded bg-stone-100 text-[10px] font-extrabold text-stone-600"
+                              className="px-1.5 py-0.5 rounded bg-stone-100 text-[10px] font-extrabold text-stone-600 whitespace-nowrap shrink-0"
                             >
                               {it.paused ? "재개" : "중지"}
                             </button>
@@ -42809,6 +43623,11 @@ time: "", location: "",
                                 const nextItems = scItems.filter((x) => x.id !== it.id);
                                 const nextSc = syncSelfCareHistory({ ...personalSelfCare, items: nextItems });
                                 setPersonalSelfCare(nextSc);
+                                if (editingSelfCareId === it.id) {
+                                  setEditingSelfCareId(null);
+                                  setNewSelfCareLabel("");
+                                  setNewSelfCareYoutubeUrl("");
+                                }
                                 savePersonalDataToCloud({ personalSelfCare: nextSc }, `🗑️ '${it.label}' 항목을 삭제했습니다.`);
                               }}
                               className="p-1 rounded-lg text-stone-400 hover:text-rose-600"
@@ -42855,6 +43674,13 @@ time: "", location: "",
                         className="w-20 px-2 py-1.5 rounded-xl border border-stone-200 bg-[#FAF8F3] text-[11.5px] font-bold"
                       />
                     </div>
+                    <input
+                      type="url"
+                      value={newSelfCareYoutubeUrl}
+                      onChange={(e) => setNewSelfCareYoutubeUrl(e.target.value)}
+                      placeholder="🎬 유튜브 운동 동영상 링크 (선택 · https://youtu.be/...)"
+                      className="w-full px-2.5 py-1.5 rounded-xl border border-stone-200 bg-[#FAF8F3] text-[11.5px] font-medium"
+                    />
                     <div className="flex items-center justify-between gap-2 flex-wrap">
                       <div className="flex items-center gap-1 flex-wrap">
                         {WEEKDAY_KO.map((wLbl, dow) => {
@@ -42880,8 +43706,9 @@ time: "", location: "",
                               setNewSelfCareLabel("");
                               setNewSelfCareTime("아침");
                               setNewSelfCareDays([0, 1, 2, 3, 4, 5, 6]);
+                              setNewSelfCareYoutubeUrl("");
                             }}
-                            className="px-2.5 py-1.5 rounded-xl bg-stone-100 text-stone-600 text-[11.5px] font-extrabold"
+                            className="px-2.5 py-1.5 rounded-xl bg-stone-100 text-stone-600 text-[11.5px] font-extrabold whitespace-nowrap shrink-0"
                           >
                             취소
                           </button>
@@ -42891,14 +43718,17 @@ time: "", location: "",
                           onClick={() => {
                             const lbl = newSelfCareLabel.trim();
                             if (!lbl) { showToast("항목 이름을 입력해 주세요."); return; }
+                            const ytCheck = normalizeYoutubeVideoUrl(newSelfCareYoutubeUrl);
+                            if (newSelfCareYoutubeUrl.trim() && !ytCheck.valid) { showToast(ytCheck.error || "올바른 유튜브 링크를 입력해 주세요."); return; }
                             const daysSafe = newSelfCareDays.length > 0 ? newSelfCareDays : [0, 1, 2, 3, 4, 5, 6];
                             const nextItems = editingSelfCareId
-                              ? scItems.map((x) => x.id === editingSelfCareId ? { ...x, label: lbl, type: newSelfCareType, timeHint: newSelfCareTime.trim(), days: daysSafe } : x)
-                              : [...scItems, { id: `sc-${Date.now()}`, label: lbl, type: newSelfCareType, timeHint: newSelfCareTime.trim(), days: daysSafe, paused: false, doneDate: "" }];
+                              ? scItems.map((x) => x.id === editingSelfCareId ? { ...x, label: lbl, type: newSelfCareType, timeHint: newSelfCareTime.trim(), days: daysSafe, youtubeUrl: ytCheck.url || "" } : x)
+                              : [...scItems, { id: `sc-${Date.now()}`, label: lbl, type: newSelfCareType, timeHint: newSelfCareTime.trim(), days: daysSafe, youtubeUrl: ytCheck.url || "", paused: false, doneDate: "" }];
                             const nextSc = syncSelfCareHistory({ ...personalSelfCare, items: nextItems });
                             setPersonalSelfCare(nextSc);
                             setEditingSelfCareId(null);
                             setNewSelfCareLabel("");
+                            setNewSelfCareYoutubeUrl("");
                             savePersonalDataToCloud({ personalSelfCare: nextSc }, editingSelfCareId ? `✏️ '${lbl}' 항목을 수정했습니다.` : `✅ '${lbl}' 셀프케어 항목을 추가했습니다.`);
                           }}
                           className="px-3 py-1.5 rounded-xl bg-[#3F624D] hover:bg-[#35503C] text-white text-[11.5px] font-extrabold whitespace-nowrap shrink-0"
@@ -42912,25 +43742,73 @@ time: "", location: "",
                       <div className="p-2 rounded-xl bg-[#FAF8F3] border border-stone-200 space-y-1.5">
                         <div className="flex flex-wrap gap-1">
                           {scTypes.map((tp) => (
-                            <span key={tp} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white border border-stone-200 text-[11px] font-bold">
-                              {tp}
-                              {scTypes.length > 1 && (
+                            editingSelfCareTypeOrig === tp ? (
+                              <span key={tp} className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-white border border-[#3F624D] text-[11px]">
+                                <input
+                                  type="text"
+                                  value={editingSelfCareTypeDraft}
+                                  onChange={(e) => setEditingSelfCareTypeDraft(e.target.value)}
+                                  className="w-20 px-1 text-[11px] font-bold outline-none"
+                                />
                                 <button
                                   type="button"
                                   onClick={() => {
-                                    const nextTypes = scTypes.filter((x) => x !== tp);
-                                    const fallback = nextTypes[0] || "생활";
-                                    const nextItems = scItems.map((x) => x.type === tp ? { ...x, type: fallback } : x);
+                                    const nextName = editingSelfCareTypeDraft.trim();
+                                    if (!nextName || (nextName !== tp && scTypes.includes(nextName))) { setEditingSelfCareTypeOrig(""); return; }
+                                    const nextTypes = scTypes.map((x) => (x === tp ? nextName : x));
+                                    const nextItems = scItems.map((x) => (x.type === tp ? { ...x, type: nextName } : x));
                                     const nextSc = { ...personalSelfCare, types: nextTypes, items: nextItems };
                                     setPersonalSelfCare(nextSc);
-                                    savePersonalDataToCloud({ personalSelfCare: nextSc });
+                                    if (newSelfCareType === tp) setNewSelfCareType(nextName);
+                                    setEditingSelfCareTypeOrig("");
+                                    savePersonalDataToCloud({ personalSelfCare: nextSc }, `✏️ '${tp}' → '${nextName}' 유형을 변경했습니다.`);
                                   }}
-                                  className="text-stone-400 hover:text-rose-600"
+                                  className="text-[#3F624D] font-black text-[10.5px] whitespace-nowrap"
+                                >
+                                  저장
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingSelfCareTypeOrig("")}
+                                  className="text-stone-400 text-[10.5px]"
                                 >
                                   ×
                                 </button>
-                              )}
-                            </span>
+                              </span>
+                            ) : (
+                              <span key={tp} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white border border-stone-200 text-[11px] font-bold">
+                                {tp}
+                                <button
+                                  type="button"
+                                  aria-label={`${tp} 이름 수정`}
+                                  onClick={() => {
+                                    setEditingSelfCareTypeOrig(tp);
+                                    setEditingSelfCareTypeDraft(tp);
+                                  }}
+                                  className="text-stone-400 hover:text-[#3F624D] text-[10px]"
+                                >
+                                  ✏️
+                                </button>
+                                {scTypes.length > 1 && (
+                                  <button
+                                    type="button"
+                                    aria-label={`${tp} 삭제`}
+                                    onClick={() => {
+                                      const nextTypes = scTypes.filter((x) => x !== tp);
+                                      const fallback = nextTypes[0] || "생활";
+                                      const nextItems = scItems.map((x) => x.type === tp ? { ...x, type: fallback } : x);
+                                      const nextSc = { ...personalSelfCare, types: nextTypes, items: nextItems };
+                                      setPersonalSelfCare(nextSc);
+                                      if (newSelfCareType === tp) setNewSelfCareType(fallback);
+                                      savePersonalDataToCloud({ personalSelfCare: nextSc });
+                                    }}
+                                    className="text-stone-400 hover:text-rose-600"
+                                  >
+                                    ×
+                                  </button>
+                                )}
+                              </span>
+                            )
                           ))}
                         </div>
                         <div className="flex items-center gap-1.5">
@@ -43077,7 +43955,7 @@ time: "", location: "",
                       <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
                         <button
                           type="button"
-                          onClick={() => setPersonalSubTab("care")}
+                          onClick={() => { setPersonalSubTab("care"); savePersonalDataToCloud({ personalUiPrefs: { subTab: "care", selfCareHistoryDays, workoutVideoCatFilter } }); }}
                           className="px-2 py-1.5 rounded-xl bg-[#EEF3EE] text-[#35503C] border border-[#C9D8CC] text-[11px] font-extrabold whitespace-nowrap"
                         >
                           💊 셀프케어 →
@@ -46932,7 +47810,7 @@ time: "", location: "",
                                             onClick={async () => {
                                               if (await askConfirm("이 표를 삭제할까요?")) handleDeletePageBlock(currentPage, blk.id);
                                             }}
-                                            className="text-[11px] text-rose-500 font-extrabold"
+                                            className="text-[11px] text-rose-500 font-extrabold whitespace-nowrap shrink-0"
                                           >
                                             삭제
                                           </button>
@@ -47160,7 +48038,7 @@ time: "", location: "",
                                                       onClick={async () => {
                                                         if (await askConfirm("이 표를 삭제할까요?")) handleDeletePageBlock(currentPage, blk.id);
                                                       }}
-                                                      className="text-[11px] text-rose-600 font-extrabold"
+                                                      className="text-[11px] text-rose-600 font-extrabold whitespace-nowrap shrink-0"
                                                     >
                                                       표 삭제
                                                     </button>
@@ -52621,7 +53499,7 @@ time: "", location: "",
                       Icon: Utensils,
                       label: "식단 기록",
                       onClick: () => {
-                        const h = new Date().getHours();
+                        const h = getKstNowParts().hour;
                         const smartSlot =
                           h >= 5 && h < 10 ? "아침" : h >= 10 && h < 14 ? "점심" : h >= 14 && h < 17 ? "오후간식" : h >= 17 && h < 21 ? "저녁" : "야식";
                         setEditingMeal(null);
@@ -52632,7 +53510,7 @@ time: "", location: "",
                           members: selectedMember === "전체" ? ["수혁", "아리나"] : [selectedMember],
                           ingredients: [],
                           note: "",
-                          sourceType: "집밥/온가족식",
+                          sourceType: mealSourceTypes[0] || "집밥/온가족식",
                           cost: "",
                           mealStatus: "recorded"
                         });
@@ -52929,6 +53807,88 @@ time: "", location: "",
                   ))}
                 </div>
               </section>
+
+              {/* 빠른 링크 · 바로가기 (자유 등록 · 순서 변경) */}
+              <section className="rounded-2xl bg-white/80 border border-stone-200/90 px-3 py-2 space-y-1.5">
+                <div className="flex items-center justify-between gap-2 min-h-[20px]">
+                  <h3 className="text-[13px] font-semibold text-stone-900 leading-none">빠른 링크 · 바로가기</h3>
+                  {isEditorUnlocked && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsQuickFabOpen(false);
+                        setEditingQuickShortcutId(null);
+                        setQuickShortcutDraft({ kind: "url", label: "", icon: "🔗", url: "", appTarget: "daily" });
+                        setIsQuickShortcutsModalOpen(true);
+                      }}
+                      className="min-h-[44px] -my-3 px-2 rounded-xl text-[12px] font-semibold text-[#35503C] hover:bg-[#EEF3EE] active:bg-[#DFE9E0] flex items-center gap-1 shrink-0 transition whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3F624D]"
+                    >
+                      <Settings className="w-3.5 h-3.5 text-[#3F624D] shrink-0" strokeWidth={2} />
+                      <span>{quickShortcuts.length > 0 ? "관리·순서" : "등록"}</span>
+                    </button>
+                  )}
+                </div>
+                {quickShortcuts.length === 0 ? (
+                  isEditorUnlocked ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsQuickFabOpen(false);
+                        setEditingQuickShortcutId(null);
+                        setQuickShortcutDraft({ kind: "url", label: "", icon: "🔗", url: "", appTarget: "daily" });
+                        setIsQuickShortcutsModalOpen(true);
+                      }}
+                      className="w-full min-h-[40px] px-3 py-1.5 rounded-xl border border-dashed border-[#C9D8CC] bg-[#FAF8F3] hover:bg-[#EEF3EE] text-[12px] font-semibold text-[#35503C] flex items-center justify-center gap-1.5 transition"
+                    >
+                      <span>+</span>
+                      <span>자주 쓰는 링크나 앱 바로가기를 등록해 보세요</span>
+                    </button>
+                  ) : (
+                    <div className="text-[11.5px] text-stone-400 text-center py-1">등록된 바로가기가 없습니다.</div>
+                  )
+                ) : (
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {quickShortcuts.map((sc) => {
+                      const isApp = sc.kind === "app";
+                      if (isApp) {
+                        const targetDef = QUICK_SHORTCUT_APP_TARGETS.find((t) => t.id === sc.appTarget);
+                        const allowed = !targetDef?.tabKey || targetDef.tabKey === "home" || canViewTab(targetDef.tabKey);
+                        if (!allowed) return null;
+                        return (
+                          <button
+                            key={sc.id}
+                            type="button"
+                            onClick={() => {
+                              setIsQuickFabOpen(false);
+                              executeQuickShortcutAppTarget(sc.appTarget);
+                            }}
+                            className="min-h-[44px] px-2.5 py-1 rounded-xl bg-[#FAF8F3] hover:bg-[#EEF3EE] active:bg-[#DFE9E0]/70 border border-stone-200/70 flex items-center justify-center gap-1.5 transition active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3F624D] min-w-0"
+                          >
+                            <span className="text-[14px] leading-none shrink-0">{sc.icon || targetDef?.icon || "⚡"}</span>
+                            <span className="text-[12.5px] font-medium text-stone-800 leading-tight truncate">{sc.label}</span>
+                          </button>
+                        );
+                      }
+                      const safeHref = normalizeDreamUrl(sc.url);
+                      if (!safeHref) return null;
+                      return (
+                        <a
+                          key={sc.id}
+                          href={safeHref}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={() => setIsQuickFabOpen(false)}
+                          className="min-h-[44px] px-2.5 py-1 rounded-xl bg-[#FAF8F3] hover:bg-[#EEF3EE] active:bg-[#DFE9E0]/70 border border-stone-200/70 flex items-center justify-center gap-1.5 transition active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3F624D] min-w-0"
+                        >
+                          <span className="text-[14px] leading-none shrink-0">{sc.icon || "🔗"}</span>
+                          <span className="text-[12.5px] font-medium text-stone-800 leading-tight truncate">{sc.label}</span>
+                          <span className="text-[10px] text-stone-400 shrink-0">↗</span>
+                        </a>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
             </div>
           </div>
         </div>
@@ -53017,7 +53977,7 @@ time: "", location: "",
                               key={ic}
                               type="button"
                               onClick={() => setDreamLinkDraft((p) => ({ ...p, icon: ic }))}
-                              className={`w-7 h-7 rounded-lg text-[15px] flex items-center justify-center border transition ${
+                              className={`w-7 h-7 rounded-lg text-[14px] flex items-center justify-center border transition ${
                                 dreamLinkDraft.icon === ic ? "bg-[#EEF3EE] border-[#3F624D] scale-105" : "bg-stone-50 border-stone-200"
                               }`}
                             >
@@ -53163,7 +54123,7 @@ time: "", location: "",
                         key={ic}
                         type="button"
                         onClick={() => setDreamLinkDraft((p) => ({ ...p, icon: ic }))}
-                        className={`w-7 h-7 rounded-lg text-[15px] flex items-center justify-center border transition ${
+                        className={`w-7 h-7 rounded-lg text-[14px] flex items-center justify-center border transition ${
                           dreamLinkDraft.icon === ic ? "bg-[#EEF3EE] border-[#3F624D] scale-105" : "bg-stone-50 border-stone-200"
                         }`}
                       >
@@ -53183,6 +54143,23 @@ time: "", location: "",
                       type="url"
                       value={dreamLinkDraft.url}
                       onChange={(e) => setDreamLinkDraft((p) => ({ ...p, url: e.target.value }))}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          const cleanLabel = String(dreamLinkDraft.label || "").trim();
+                          const cleanUrl = normalizeDreamUrl(dreamLinkDraft.url);
+                          if (!cleanLabel || !cleanUrl) {
+                            showToast("이름과 올바른 http/https 링크를 모두 입력해 주세요.");
+                            return;
+                          }
+                          const nextList = [
+                            ...babyDreamLinks,
+                            { id: `dream-${Date.now()}`, label: cleanLabel, icon: dreamLinkDraft.icon || "🎵", url: cleanUrl }
+                          ];
+                          saveBabyDreamLinksToCloud(nextList, `🌙 '${cleanLabel}' 링크를 추가했습니다!`);
+                          setDreamLinkDraft({ label: "", icon: "🎵", url: "" });
+                        }
+                      }}
                       placeholder="유튜브 링크 붙여넣기..."
                       className="col-span-2 px-2.5 py-1.5 rounded-xl border border-stone-200 text-[12px] font-medium"
                     />
@@ -53206,6 +54183,457 @@ time: "", location: "",
                     className="w-full py-2 rounded-xl bg-[#3F624D] hover:bg-[#35503C] text-white text-[12.5px] font-extrabold"
                   >
                     + 아기꿈나라에 추가
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 모달: 🔗 빠른 링크 · 바로가기 관리 (자유 등록 · 수정 · 순서 변경) */}
+      {isQuickShortcutsModalOpen && (
+        <div
+          className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4"
+          onClick={() => setIsQuickShortcutsModalOpen(false)}
+        >
+          <div
+            className="bg-white rounded-3xl max-w-md w-full max-h-[85vh] flex flex-col overflow-hidden shadow-2xl border border-stone-200"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-4 py-3 bg-[#35503C] text-white flex items-center justify-between gap-2 shrink-0">
+              <div className="min-w-0">
+                <div className="text-[13.5px] font-black truncate">🔗 빠른 링크 · 바로가기 관리</div>
+                <div className="text-[10.5px] text-emerald-100 font-semibold truncate">외부 링크·앱 바로가기 자유 등록 · 순서 변경 · 실시간 동기화</div>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {quickShortcuts.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const lines = [
+                        "🔗 빠른 링크 · 바로가기 목록",
+                        ...quickShortcuts.map((sc, i) =>
+                          sc.kind === "app"
+                            ? `${i + 1}. ${sc.icon || "⚡"} ${sc.label} (앱: ${QUICK_SHORTCUT_APP_TARGETS.find((t) => t.id === sc.appTarget)?.label || sc.appTarget})`
+                            : `${i + 1}. ${sc.icon || "🔗"} ${sc.label} — ${sc.url}`
+                        )
+                      ];
+                      copyTextSafe(lines.join("\n"), "🔗 빠른 링크 목록을 복사했습니다!");
+                    }}
+                    className="px-2 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-[11px] font-extrabold whitespace-nowrap shrink-0"
+                  >
+                    📋 복사
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setIsQuickShortcutsModalOpen(false)}
+                  className="p-1 hover:opacity-80 shrink-0"
+                  aria-label="닫기"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-3.5 space-y-2.5 bg-[#FAF8F3]">
+              {quickShortcuts.length === 0 && (
+                <div className="bg-white rounded-2xl border border-dashed border-stone-200 p-4 text-center text-[12px] text-stone-500">
+                  등록된 빠른 링크·바로가기가 없습니다. 아래에서 자유롭게 추가해 보세요!
+                </div>
+              )}
+
+              {quickShortcuts.map((sc, idx) => {
+                const isEd = editingQuickShortcutId === sc.id;
+                const appTargetInfo = QUICK_SHORTCUT_APP_TARGETS.find((t) => t.id === sc.appTarget);
+                return (
+                  <div key={sc.id} className="bg-white rounded-2xl border border-stone-200 p-3 space-y-2 shadow-sm">
+                    {isEd ? (
+                      <div className="space-y-2">
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setQuickShortcutDraft((p) => ({ ...p, kind: "url" }))}
+                            className={`py-1.5 rounded-xl text-[11.5px] font-extrabold border transition whitespace-nowrap ${
+                              quickShortcutDraft.kind === "url"
+                                ? "bg-[#3F624D] text-white border-[#3F624D]"
+                                : "bg-stone-50 text-stone-600 border-stone-200"
+                            }`}
+                          >
+                            🌐 외부 링크 (URL)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setQuickShortcutDraft((p) => ({ ...p, kind: "app" }))}
+                            className={`py-1.5 rounded-xl text-[11.5px] font-extrabold border transition whitespace-nowrap ${
+                              quickShortcutDraft.kind === "app"
+                                ? "bg-[#3F624D] text-white border-[#3F624D]"
+                                : "bg-stone-50 text-stone-600 border-stone-200"
+                            }`}
+                          >
+                            🧭 앱 바로가기
+                          </button>
+                        </div>
+                        <div className="flex items-center gap-1 flex-wrap">
+                          {QUICK_SHORTCUT_ICON_PRESETS.map((ic) => (
+                            <button
+                              key={ic}
+                              type="button"
+                              onClick={() => setQuickShortcutDraft((p) => ({ ...p, icon: ic }))}
+                              className={`w-7 h-7 rounded-lg text-[14px] flex items-center justify-center border transition ${
+                                quickShortcutDraft.icon === ic ? "bg-[#EEF3EE] border-[#3F624D] scale-105" : "bg-stone-50 border-stone-200"
+                              }`}
+                            >
+                              {ic}
+                            </button>
+                          ))}
+                          <input
+                            type="text"
+                            value={quickShortcutDraft.icon}
+                            onChange={(e) => setQuickShortcutDraft((p) => ({ ...p, icon: e.target.value.slice(0, 4) }))}
+                            placeholder="직접"
+                            className="w-12 h-7 px-1.5 rounded-lg border border-stone-200 text-center text-[12px] font-bold"
+                          />
+                        </div>
+                        <input
+                          type="text"
+                          value={quickShortcutDraft.label}
+                          onChange={(e) => setQuickShortcutDraft((p) => ({ ...p, label: e.target.value }))}
+                          placeholder="이름 (예: 소아과 예약, 쿠팡, 운동 영상)"
+                          className="w-full px-3 py-1.5 rounded-xl border border-stone-200 text-[13px] font-bold"
+                        />
+                        {quickShortcutDraft.kind === "app" ? (
+                          <select
+                            value={quickShortcutDraft.appTarget || "daily"}
+                            onChange={(e) => setQuickShortcutDraft((p) => ({ ...p, appTarget: e.target.value }))}
+                            className="w-full min-w-0 truncate px-3 py-1.5 rounded-xl border border-stone-200 text-[12.5px] font-bold bg-white"
+                          >
+                            {QUICK_SHORTCUT_APP_TARGETS.map((t) => (
+                              <option key={t.id} value={t.id}>{t.label}</option>
+                            ))}
+                          </select>
+                        ) : (
+                          <input
+                            type="url"
+                            value={quickShortcutDraft.url}
+                            onChange={(e) => setQuickShortcutDraft((p) => ({ ...p, url: e.target.value }))}
+                            placeholder="링크 주소 (https://...)"
+                            className="w-full px-3 py-1.5 rounded-xl border border-stone-200 text-[12px] font-medium"
+                          />
+                        )}
+                        <div className="flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setEditingQuickShortcutId(null)}
+                            className="px-3 py-1 rounded-lg bg-stone-100 text-stone-600 text-[11.5px] font-extrabold whitespace-nowrap shrink-0"
+                          >
+                            취소
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const cleanLabel = String(quickShortcutDraft.label || "").trim();
+                              if (!cleanLabel) {
+                                showToast("바로가기 이름을 입력해 주세요.");
+                                return;
+                              }
+                              if (quickShortcutDraft.kind === "url") {
+                                const cleanUrl = normalizeDreamUrl(quickShortcutDraft.url);
+                                if (!cleanUrl) {
+                                  showToast("올바른 http/https 링크 주소를 입력해 주세요.");
+                                  return;
+                                }
+                                const nextList = quickShortcuts.map((x) =>
+                                  x.id === sc.id
+                                    ? { ...x, kind: "url", label: cleanLabel, icon: quickShortcutDraft.icon || "🔗", url: cleanUrl, appTarget: "" }
+                                    : x
+                                );
+                                if (await saveQuickShortcutsToCloud(nextList, `🔗 '${cleanLabel}' 링크를 수정했습니다!`)) {
+                                  setEditingQuickShortcutId(null);
+                                }
+                              } else {
+                                const tgt = quickShortcutDraft.appTarget || "daily";
+                                const nextList = quickShortcuts.map((x) =>
+                                  x.id === sc.id
+                                    ? { ...x, kind: "app", label: cleanLabel, icon: quickShortcutDraft.icon || "⚡", url: "", appTarget: tgt }
+                                    : x
+                                );
+                                if (await saveQuickShortcutsToCloud(nextList, `🧭 '${cleanLabel}' 바로가기를 수정했습니다!`)) {
+                                  setEditingQuickShortcutId(null);
+                                }
+                              }
+                            }}
+                            className="px-3 py-1 rounded-lg bg-[#3F624D] hover:bg-[#35503C] text-white text-[11.5px] font-extrabold whitespace-nowrap shrink-0"
+                          >
+                            저장
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0 flex-1">
+                          <span className="w-9 h-9 rounded-xl bg-[#EEF3EE] border border-[#C9D8CC] flex items-center justify-center text-[16px] shrink-0">
+                            {sc.icon || (sc.kind === "app" ? "⚡" : "🔗")}
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1 min-w-0">
+                              <span className="text-[13px] font-black text-stone-900 truncate">{sc.label}</span>
+                              <span className="px-1.5 py-0.5 rounded bg-stone-100 text-stone-500 text-[10px] font-bold whitespace-nowrap shrink-0">
+                                {sc.kind === "app" ? "앱" : "링크"}
+                              </span>
+                            </div>
+                            <div className="text-[11px] font-medium text-stone-400 truncate">
+                              {sc.kind === "app" ? (appTargetInfo?.label || sc.appTarget) : sc.url}
+                            </div>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          {sc.kind === "app" ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setIsQuickShortcutsModalOpen(false);
+                                executeQuickShortcutAppTarget(sc.appTarget);
+                              }}
+                              className="px-2 py-1 rounded-lg bg-[#EEF3EE] text-[#35503C] border border-[#C9D8CC] text-[11px] font-extrabold whitespace-nowrap shrink-0"
+                            >
+                              이동
+                            </button>
+                          ) : (
+                            <a
+                              href={normalizeDreamUrl(sc.url)}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="px-2 py-1 rounded-lg bg-[#EEF3EE] text-[#35503C] border border-[#C9D8CC] text-[11px] font-extrabold whitespace-nowrap shrink-0"
+                            >
+                              열기 ↗
+                            </a>
+                          )}
+                          {isEditorUnlocked && (
+                            <>
+                              <button
+                                type="button"
+                                disabled={idx === 0}
+                                onClick={() => {
+                                  if (idx <= 0) return;
+                                  const next = [...quickShortcuts];
+                                  [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]];
+                                  saveQuickShortcutsToCloud(next, "순서를 변경했습니다.");
+                                }}
+                                className="w-6 h-7 rounded-lg bg-stone-100 hover:bg-stone-200 disabled:opacity-30 text-[10px] font-black text-stone-600 shrink-0"
+                                title="위로 이동"
+                              >
+                                ▲
+                              </button>
+                              <button
+                                type="button"
+                                disabled={idx === quickShortcuts.length - 1}
+                                onClick={() => {
+                                  if (idx >= quickShortcuts.length - 1) return;
+                                  const next = [...quickShortcuts];
+                                  [next[idx], next[idx + 1]] = [next[idx + 1], next[idx]];
+                                  saveQuickShortcutsToCloud(next, "순서를 변경했습니다.");
+                                }}
+                                className="w-6 h-7 rounded-lg bg-stone-100 hover:bg-stone-200 disabled:opacity-30 text-[10px] font-black text-stone-600 shrink-0"
+                                title="아래로 이동"
+                              >
+                                ▼
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingQuickShortcutId(sc.id);
+                                  setQuickShortcutDraft({
+                                    kind: sc.kind === "app" ? "app" : "url",
+                                    label: sc.label || "",
+                                    icon: sc.icon || "🔗",
+                                    url: sc.url || "",
+                                    appTarget: sc.appTarget || "daily"
+                                  });
+                                }}
+                                className="px-1.5 h-7 rounded-lg bg-stone-100 hover:bg-stone-200 text-[11px] font-bold text-stone-600 shrink-0"
+                                title="수정"
+                              >
+                                ✏️
+                              </button>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  if (!(await askConfirm(`'${sc.label}' 바로가기를 삭제할까요?`))) return;
+                                  const next = quickShortcuts.filter((x) => x.id !== sc.id);
+                                  saveQuickShortcutsToCloud(next, `🗑️ '${sc.label}' 바로가기를 삭제했습니다.`);
+                                  if (editingQuickShortcutId === sc.id) setEditingQuickShortcutId(null);
+                                }}
+                                className="px-1.5 h-7 rounded-lg bg-rose-50 hover:bg-rose-100 text-[11px] font-bold text-rose-600 shrink-0"
+                                title="삭제"
+                              >
+                                🗑️
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+
+              {/* 새 빠른 링크 · 바로가기 추가 폼 */}
+              {isEditorUnlocked && !editingQuickShortcutId && (
+                <div className="bg-white rounded-2xl border border-[#C9D8CC] p-3 space-y-2">
+                  <div className="text-[12px] font-black text-[#35503C]">+ 새 링크 · 바로가기 등록</div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setQuickShortcutDraft((p) => ({ ...p, kind: "url", icon: p.icon || "🔗" }))}
+                      className={`py-1.5 rounded-xl text-[11.5px] font-extrabold border transition whitespace-nowrap ${
+                        quickShortcutDraft.kind === "url"
+                          ? "bg-[#3F624D] text-white border-[#3F624D]"
+                          : "bg-stone-50 text-stone-600 border-stone-200"
+                      }`}
+                    >
+                      🌐 외부 링크 (URL)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const t = QUICK_SHORTCUT_APP_TARGETS.find((x) => x.id === (quickShortcutDraft.appTarget || "daily"));
+                        setQuickShortcutDraft((p) => ({
+                          ...p,
+                          kind: "app",
+                          icon: t?.icon || "⚡",
+                          label: p.label || (t ? t.label.replace(/^[^\s]+\s+/, "") : "")
+                        }));
+                      }}
+                      className={`py-1.5 rounded-xl text-[11.5px] font-extrabold border transition whitespace-nowrap ${
+                        quickShortcutDraft.kind === "app"
+                          ? "bg-[#3F624D] text-white border-[#3F624D]"
+                          : "bg-stone-50 text-stone-600 border-stone-200"
+                      }`}
+                    >
+                      🧭 앱 바로가기
+                    </button>
+                  </div>
+                  <div className="flex items-center gap-1 flex-wrap">
+                    {QUICK_SHORTCUT_ICON_PRESETS.map((ic) => (
+                      <button
+                        key={ic}
+                        type="button"
+                        onClick={() => setQuickShortcutDraft((p) => ({ ...p, icon: ic }))}
+                        className={`w-7 h-7 rounded-lg text-[14px] flex items-center justify-center border transition ${
+                          quickShortcutDraft.icon === ic ? "bg-[#EEF3EE] border-[#3F624D] scale-105" : "bg-stone-50 border-stone-200"
+                        }`}
+                      >
+                        {ic}
+                      </button>
+                    ))}
+                    <input
+                      type="text"
+                      value={quickShortcutDraft.icon}
+                      onChange={(e) => setQuickShortcutDraft((p) => ({ ...p, icon: e.target.value.slice(0, 4) }))}
+                      placeholder="직접"
+                      className="w-12 h-7 px-1.5 rounded-lg border border-stone-200 text-center text-[12px] font-bold"
+                    />
+                  </div>
+                  {quickShortcutDraft.kind === "app" && (
+                    <select
+                      value={quickShortcutDraft.appTarget || "daily"}
+                      onChange={(e) => {
+                        const tgtId = e.target.value;
+                        const t = QUICK_SHORTCUT_APP_TARGETS.find((x) => x.id === tgtId);
+                        setQuickShortcutDraft((p) => ({
+                          ...p,
+                          appTarget: tgtId,
+                          icon: t?.icon || p.icon,
+                          label: t ? t.label.replace(/^[^\s]+\s+/, "") : p.label
+                        }));
+                      }}
+                      className="w-full min-w-0 truncate px-3 py-1.5 rounded-xl border border-stone-200 text-[12.5px] font-bold bg-white"
+                    >
+                      {QUICK_SHORTCUT_APP_TARGETS.map((t) => (
+                        <option key={t.id} value={t.id}>{t.label}</option>
+                      ))}
+                    </select>
+                  )}
+                  <input
+                    type="text"
+                    value={quickShortcutDraft.label}
+                    onChange={(e) => setQuickShortcutDraft((p) => ({ ...p, label: e.target.value }))}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && quickShortcutDraft.kind === "app") {
+                        e.preventDefault();
+                        const cleanLabel = String(quickShortcutDraft.label || "").trim();
+                        if (!cleanLabel) return showToast("바로가기 이름을 입력해 주세요.");
+                        const nextList = [
+                          ...quickShortcuts,
+                          { id: `qsc-${Date.now()}`, kind: "app", label: cleanLabel, icon: quickShortcutDraft.icon || "⚡", url: "", appTarget: quickShortcutDraft.appTarget || "daily" }
+                        ];
+                        saveQuickShortcutsToCloud(nextList, `🧭 '${cleanLabel}' 바로가기를 등록했습니다!`);
+                        setQuickShortcutDraft({ kind: "app", label: "", icon: "⚡", url: "", appTarget: quickShortcutDraft.appTarget || "daily" });
+                      }
+                    }}
+                    placeholder={quickShortcutDraft.kind === "app" ? "표시 이름 (예: 운동 동영상, 우리차)" : "이름 (예: 소아과 예약, 쿠팡, 네이버카페)"}
+                    className="w-full px-3 py-1.5 rounded-xl border border-stone-200 text-[13px] font-bold"
+                  />
+                  {quickShortcutDraft.kind === "url" && (
+                    <input
+                      type="url"
+                      value={quickShortcutDraft.url}
+                      onChange={(e) => setQuickShortcutDraft((p) => ({ ...p, url: e.target.value }))}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          const cleanLabel = String(quickShortcutDraft.label || "").trim();
+                          const cleanUrl = normalizeDreamUrl(quickShortcutDraft.url);
+                          if (!cleanLabel || !cleanUrl) {
+                            showToast("이름과 올바른 http/https 링크를 모두 입력해 주세요.");
+                            return;
+                          }
+                          const nextList = [
+                            ...quickShortcuts,
+                            { id: `qsc-${Date.now()}`, kind: "url", label: cleanLabel, icon: quickShortcutDraft.icon || "🔗", url: cleanUrl, appTarget: "" }
+                          ];
+                          saveQuickShortcutsToCloud(nextList, `🔗 '${cleanLabel}' 링크를 등록했습니다!`);
+                          setQuickShortcutDraft({ kind: "url", label: "", icon: "🔗", url: "", appTarget: "daily" });
+                        }
+                      }}
+                      placeholder="링크 주소 (https://...)"
+                      className="w-full px-3 py-1.5 rounded-xl border border-stone-200 text-[12px] font-medium"
+                    />
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const cleanLabel = String(quickShortcutDraft.label || "").trim();
+                      if (!cleanLabel) {
+                        showToast("이름을 입력해 주세요.");
+                        return;
+                      }
+                      if (quickShortcutDraft.kind === "url") {
+                        const cleanUrl = normalizeDreamUrl(quickShortcutDraft.url);
+                        if (!cleanUrl) {
+                          showToast("올바른 http/https 링크 주소를 입력해 주세요.");
+                          return;
+                        }
+                        const nextList = [
+                          ...quickShortcuts,
+                          { id: `qsc-${Date.now()}`, kind: "url", label: cleanLabel, icon: quickShortcutDraft.icon || "🔗", url: cleanUrl, appTarget: "" }
+                        ];
+                        saveQuickShortcutsToCloud(nextList, `🔗 '${cleanLabel}' 링크를 등록했습니다!`);
+                        setQuickShortcutDraft({ kind: "url", label: "", icon: "🔗", url: "", appTarget: "daily" });
+                      } else {
+                        const nextList = [
+                          ...quickShortcuts,
+                          { id: `qsc-${Date.now()}`, kind: "app", label: cleanLabel, icon: quickShortcutDraft.icon || "⚡", url: "", appTarget: quickShortcutDraft.appTarget || "daily" }
+                        ];
+                        saveQuickShortcutsToCloud(nextList, `🧭 '${cleanLabel}' 바로가기를 등록했습니다!`);
+                        setQuickShortcutDraft({ kind: "app", label: "", icon: "⚡", url: "", appTarget: quickShortcutDraft.appTarget || "daily" });
+                      }
+                    }}
+                    className="w-full py-2 rounded-xl bg-[#3F624D] hover:bg-[#35503C] text-white text-[12.5px] font-extrabold whitespace-nowrap"
+                  >
+                    + 빠른 링크·바로가기에 추가
                   </button>
                 </div>
               )}
@@ -66747,7 +68175,7 @@ time: "", location: "",
                               }}
                               className="flex items-center gap-1.5 min-w-0 flex-1 text-left py-0.5"
                             >
-                              <span className="text-[15px] shrink-0">{pg.icon || "📄"}</span>
+                              <span className="text-[14px] shrink-0">{pg.icon || "📄"}</span>
                               <span className={`text-[13px] truncate ${isCur ? "font-black text-[#35503C]" : "font-bold text-stone-800"}`}>
                                 {pg.title}
                               </span>
@@ -66906,7 +68334,7 @@ time: "", location: "",
                   }}
                   className="w-full py-2.5 px-3 rounded-xl hover:bg-sky-50 text-left text-[13.5px] font-extrabold text-sky-800 flex items-center gap-2"
                 >
-                  <span className="text-[15px] leading-none">🤝</span>
+                  <span className="text-[14px] leading-none">🤝</span>
                   <span>육아 인수인계에 첨부하기</span>
                 </button>
               )}
@@ -68471,7 +69899,7 @@ time: "", location: "",
               <ChevronRight className="w-4 h-4 text-stone-400" />
             </button>
             {(() => {
-              const dupCnt = groupDuplicateFridgeItems(fridge).length;
+              const dupCnt = duplicateFridgeGroups.length;
               return (
                 <button
                   type="button"
@@ -68897,7 +70325,7 @@ time: "", location: "",
 
       {/* v14.51 중복 재료 점검 · 합치기 & 중복 입고 정책 설정 모달 */}
       {fridgeDupModalOpen && (() => {
-        const dupGroups = groupDuplicateFridgeItems(fridge);
+        const dupGroups = duplicateFridgeGroups;
         return (
           <div
             className="fixed inset-0 bg-black/45 z-[74] flex items-end sm:items-center justify-center sm:p-4"
