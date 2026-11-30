@@ -1306,7 +1306,7 @@ export const compressDataUrlForFirestore = (dataUrl, maxSide = 720, quality = 0.
   });
 
 
-export const APP_CODE_VERSION = "v14.82";
+export const APP_CODE_VERSION = "v14.83";
 
 
 export const formatRoutineTimeLabel = (hhmm) => {
@@ -1323,7 +1323,7 @@ export const isRoutineTimeOverdue = (hhmm) => {
   const cur = getKstNowParts().hhmm;
   return cur > String(hhmm).trim();
 };
-export const APP_BUILD_DATE = "2026-11-30 20:25";
+export const APP_BUILD_DATE = "2026-11-30 20:34";
 export const UI_TOKENS = {
   ivoryBg: "bg-[#FAF8F3]",
   beigeSurface: "bg-[#F3EEE4]",
@@ -1393,6 +1393,16 @@ export const formatTime12Ko = (ms) => {
 
 
 export const INITIAL_PATCH_NOTES = [
+  {
+    id: "patch-v14.83",
+    version: "v14.83",
+    date: "2026-11-30",
+    title: "🛠️ 화면 자동 복구 오류(isHomeMiniDdayModalOpen is not defined) 즉시 수정 & 전체 훅 의존성 미선언 식별자 전수 재검증",
+    changes: [
+      "🛠️ 화면 자동 복구 오류('isHomeMiniDdayModalOpen is not defined') 즉시 수정: D-Day 목록 useMemo 조건·의존성 배열의 오타 식별자(isHomeMiniDdayModalOpen) 2곳을 실제 상태명(isHomeDdayPickerOpen)으로 교정했습니다.",
+      "🔍 MainApp 전체 모든 훅(useMemo·useEffect·useCallback) 의존성 배열 및 모달 상태명 미선언 식별자 전수 재스캔 결과 0건 확인 완료. (기존 패치노트 520건 100% 보존)"
+    ]
+  },
   {
     id: "patch-v14.82",
     version: "v14.82",

@@ -15000,7 +15000,7 @@ function MainApp() {
 
 
   const dDayCards = useMemo(() => {
-    if (activeTab !== "schedule" && activeTab !== "home" && !isHomeMiniDdayModalOpen) return [];
+    if (activeTab !== "schedule" && activeTab !== "home" && !isHomeDdayPickerOpen) return [];
     return schedules
       .filter(
         (s) =>
@@ -15016,7 +15016,7 @@ function MainApp() {
         const bDays = b.calc.daysUntil >= 0 ? b.calc.daysUntil : 9999 + Math.abs(b.calc.daysUntil);
         return aDays - bDays;
       });
-  }, [schedules, scheduleMemberFilter, activeTab, isHomeMiniDdayModalOpen]);
+  }, [schedules, scheduleMemberFilter, activeTab, isHomeDdayPickerOpen]);
 
 
   // ==========================================
