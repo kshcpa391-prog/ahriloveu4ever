@@ -598,7 +598,23 @@ export const extractJsonObject = (rawText) => {
 };
 
 
-export async function callOpenAiEngine({ openaiKey, promptText, imagePart = null, temperature = 0.5, expectObject = false, timeoutMs = 30000 }) {
+export const AI_OPENAI_MODEL_OPTIONS = [
+  { id: "auto", label: "자동 (GPT-6.2/6.1 최신 우선)" },
+  { id: "gpt-6.2-sol", label: "GPT-6.2 Sol (최신 균형)" },
+  { id: "gpt-6.1-terra", label: "GPT-6.1 Terra (빠른 비전·작성)" },
+  { id: "gpt-6-luna", label: "GPT-6 Luna (초저비용·고속)" },
+  { id: "gpt-6.2-astra", label: "GPT-6.2 Astra (최고급 추론)" }
+];
+
+export const AI_GEMINI_MODEL_OPTIONS = [
+  { id: "auto", label: "자동 (Gemini 4 최신 우선)" },
+  { id: "gemini-4-neon", label: "Gemini 4 Neon (최신 플래그십)" },
+  { id: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen (최신 균형)" },
+  { id: "gemini-4-argon", label: "Gemini 4 Argon (고급 추론)" },
+  { id: "gemini-3.8-flash", label: "Gemini 3.8 Flash (안정 고속)" }
+];
+
+export async function callOpenAiEngine({ openaiKey, promptText, imagePart = null, temperature = 0.5, expectObject = false, timeoutMs = 30000, preferredModel = "auto" }) {
   const cleanKey = String(openaiKey || "").trim();
   if (!cleanKey) throw new Error("OpenAI API 키가 비어 있습니다.");
 
@@ -615,9 +631,13 @@ export async function callOpenAiEngine({ openaiKey, promptText, imagePart = null
   }
 
 
-  const candidates = imagePart
+  const baseCandidates = imagePart
     ? ["gpt-6.2-sol", "gpt-6.1-terra", "gpt-4o"]
-    : ["gpt-6.1-terra", "gpt-6-luna", "gpt-4o-mini"];
+    : ["gpt-6.1-terra", "gpt-6.2-sol", "gpt-6-luna", "gpt-4o-mini"];
+  const prefOai = String(preferredModel || "auto").trim();
+  const candidates = prefOai && prefOai !== "auto"
+    ? Array.from(new Set([prefOai, ...baseCandidates]))
+    : baseCandidates;
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), Math.max(10000, Number(timeoutMs) || 30000));
@@ -674,6 +694,8 @@ export async function callReliableAiEngine({
   apiKey,
   openaiApiKey = "",
   aiProvider = "auto",
+  openaiModel = "auto",
+  geminiModel = "auto",
   promptText,
   imagePart = null,
   temperature = 0.5,
@@ -783,9 +805,13 @@ export async function callReliableAiEngine({
     };
 
 
-    const preferredModels = imagePart
+    const baseGeminiModels = imagePart
       ? ["gemini-4-neon", "gemini-4-hydrogen", "gemini-3.8-flash"]
-      : ["gemini-4-hydrogen", "gemini-4-argon", "gemini-3.8-flash"];
+      : ["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-argon", "gemini-3.8-flash"];
+    const prefGem = String(geminiModel || "auto").trim();
+    const preferredModels = prefGem && prefGem !== "auto"
+      ? Array.from(new Set([prefGem, ...baseGeminiModels]))
+      : baseGeminiModels;
 
     let lastRes = null;
     for (const modelId of preferredModels) {
@@ -842,7 +868,8 @@ export async function callReliableAiEngine({
       imagePart,
       temperature,
       expectObject,
-      timeoutMs
+      timeoutMs,
+      preferredModel: openaiModel
     });
 
 
@@ -1326,7 +1353,7 @@ export const compressDataUrlForFirestore = (dataUrl, maxSide = 720, quality = 0.
   });
 
 
-export const APP_CODE_VERSION = "v14.85";
+export const APP_CODE_VERSION = "v14.87";
 
 
 export const formatRoutineTimeLabel = (hhmm) => {
@@ -1343,7 +1370,7 @@ export const isRoutineTimeOverdue = (hhmm) => {
   const cur = getKstNowParts().hhmm;
   return cur > String(hhmm).trim();
 };
-export const APP_BUILD_DATE = "2026-12-01 07:57";
+export const APP_BUILD_DATE = "2026-12-01 09:40";
 export const UI_TOKENS = {
   ivoryBg: "bg-[#FAF8F3]",
   beigeSurface: "bg-[#F3EEE4]",
@@ -1413,6 +1440,29 @@ export const formatTime12Ko = (ms) => {
 
 
 export const INITIAL_PATCH_NOTES = [
+  {
+    id: "patch-v14.87",
+    version: "v14.87",
+    date: "2026-12-01",
+    title: "🤖 AI 최신 모델 체인·자가진단 폴백 고도화 + 🎛️ GPT/Gemini 모델 직접 선택 자유도(Firebase 동기화) + 🎨 설정창 색상/버튼 통일 & KST 로그 교정",
+    changes: [
+      "🤖 [AI 연결 자가진단 고도화] 단일 모델만 호출하던 자가진단을 실제 운영과 동일한 최신 폴백 체인(OpenAI: gpt-6.2-sol→gpt-6.1-terra→gpt-6-luna→gpt-4o-mini / Gemini: gemini-4-hydrogen→gemini-4-neon→gemini-4-argon→gemini-3.8-flash)과 15초 타임아웃으로 업그레이드하고, AI 오류센터에 OpenAI 성공 시에도 실제 연결된 모델 ID를 정확히 기록하도록 수정했습니다.",
+      "🎛️☁️ [AI 모델 직접 선택 자유도 & Firebase 이관] 설정창 [🤖 듀얼 AI 엔진 설정]에서 OpenAI GPT 모델과 Google Gemini 모델을 '자동(최신 우선)' 또는 원하는 모델(GPT-6.2 Sol/Astra · 6.1 Terra · 6 Luna / Gemini 4 Neon/Hydrogen/Argon · 3.8 Flash)로 자유 선택하고 family_meta_v4/api_config에 부부 기기 간 실시간 동기화합니다.",
+      "🐛🎨 [버그 수정 · 설정창 디자인 통일] ① pushAiLog의 기기 로컬시간을 KST(getKstNowParts)로 교정 ② 플레이팅 예시 이미지 Gemini 모델에 gemini-3.1-flash-image 폴백 추가 ③ 설정창 AI 엔진 선택·저장·테스트 버튼 및 저장됨/오류센터 배지 색상을 앱 공통 세이지그린(#3F624D / #EEF3EE)으로 통일했습니다. (기존 패치노트 524건 100% 보존)"
+    ]
+  },
+  {
+    id: "patch-v14.86",
+    version: "v14.86",
+    date: "2026-12-01",
+    title: "☑️ 식단표·일정 특정일자 일괄 추가·수정·삭제 신설 + 🐛 KST 시간대·할일 플래그·식사구분 버그 수정 & 🎨 세이지그린·폰트·중복버튼 정돈",
+    changes: [
+      "☑️ [식단표 일괄 추가·수정·삭제 신설] 식단 상단 [☑️ 일괄]에서 특정 날짜 여러 개를 직접 고르거나 기간+요일(월~일)로 한 번에 지정해 ① 같은 식단 일괄 추가(즐겨찾기·레시피북 1탭 연계, 중복 건너뛰기/교체 선택) ② 끼니·식사상태·식사구분·대상·날짜 일괄 수정 ③ 특정 날짜·끼니·식사구분 조건부 일괄 삭제(삭제 로그·Undo 지원)를 200건 분할 배치로 안전하게 처리합니다.",
+      "☑️ [일정·할 일 일괄 추가·수정·삭제 신설] 달력 상단과 할 일(To-Do) 헤더의 [☑️ 일괄]에서 가족 일정(🏠)과 관리자 개인일정(🔒)을 전환해 특정 날짜·요일별 같은 일정 일괄 추가, 완료·분류·담당자·날짜(±N일)·알림 일괄 수정, 특정 날짜·조건별 일괄 삭제를 지원합니다.",
+      "🐛 [전반 버그 4종 수정] ① 앱 내 잔여 기기 로컬시간(new Date().getHours/getDay/getFullYear/getMonth) 9곳을 KST(getKstNowParts/getKstDayOfWeek) 기준으로 교정 ② 식단 카드 '+' 버튼의 하드코딩 식사구분('집밥/온가족식')을 동적 mealSourceTypes[0]으로 교정 ③ 빠른 할 일 등록(handleQuickAddTodo)의 isTodo: true 플래그 누락 보완 ④ 신규 일괄 모달 2종을 전역 ESC·안드로이드 뒤로가기(popstate)·스크롤 잠금에 완전 연동했습니다.",
+      "🎨 [중복 버튼 정리 · 색상/폰트 통일 · 가이드 통합] ① 식단 상단 중복 [🗑️ 일괄삭제]를 [☑️ 일괄]로 통합하고 [📋 식단 복사]→[📋 복사]로 슬림화해 360px 모바일 1줄 정렬 확보 ② 잔여 bg-emerald-500 진행바·stone-900 주요 버튼을 세이지그린(#3F624D)으로 통일 및 알람 카운트다운 제목(16px→15px) 정돈 ③ 사용 가이드(식단·일정)에 일괄 관리 안내를 중복 없이 통합했습니다. (기존 패치노트 523건 100% 보존)"
+    ]
+  },
   {
     id: "patch-v14.85",
     version: "v14.85",
@@ -8978,7 +9028,7 @@ export const APP_FEATURE_GUIDES = [
       "상단 인원 바(전체·수혁·아리·시목·시율)로 개인별 또는 전체 ±3일 식단을 확인해요.",
       "빈 끼니를 누르거나 (+) 버튼으로 아침·오전간식·점심·오후간식·저녁·야식을 등록해요. [계획 식단]은 나중에 1탭으로 [✓ 먹음] 전환이 돼요.",
       "[📷 AI 스캔]으로 어린이집 식단표·화이트보드 손글씨를 찍어 한 번에 등록할 수 있어요.",
-      "[📋 식단 복사]로 특정 날짜·끼니를 다른 날에 복사하거나, 일별 카드의 [📌 공지]로 가족공지에 바로 공유해요."
+      "[📋 복사]와 [☑️ 일괄]로 특정 날짜·요일을 지정해 식단을 일괄 추가·수정·삭제하고, 일별 카드의 [📌 공지]로 가족공지에 바로 공유해요."
     ],
     tips: "[✨ AI 3일식단]·[📤 식단출력] 연계와 함께 식사 구분(집밥·유아식·외식 등)도 ⚙️ 버튼으로 자유롭게 추가·수정할 수 있어요."
   },
@@ -8991,7 +9041,7 @@ export const APP_FEATURE_GUIDES = [
     summary: "조르테 스타일 통합 달력, To-Do 체크리스트, 자동 리셋 루틴, D-Day 보드를 한곳에서 씁니다.",
     steps: [
       "📅 달력: 가족 일정(🏠)과 내 개인일정·다이어리(🔒, 관리자 본인 전용)를 함께 보고, 한국 공휴일·음력·기간 범위(시작~종료일)·시간·장소(네이버지도 연결)를 지원해요.",
-      "✅ 할 일(To-Do): 마감일별 할 일을 빠르게 추가·검색하고 1탭 완료 체크, 🛒 장보기, ⏰ 모닝콜 알람 예약으로 바로 보낼 수 있어요.",
+      "✅ 할 일(To-Do): 마감일별 할 일을 빠르게 추가·검색하고 [☑️ 일괄]로 특정 날짜 일정·할 일을 한 번에 추가·수정·삭제하며, 🛒 장보기·⏰ 알람으로 바로 보낼 수 있어요.",
       "🔄 루틴: [일간·주간·월간] 조회와 [카드·시간표] 표시를 분리해 날짜별 완료 기록·하루 다회차(1~4회)·메모(1탭 복사)·첨부파일을 관리해요. 제목을 쉼표(,)로 적으면 단계별 개별 체크가 돼요.",
       "⭐ D-Day: 기념일·생일 카운트다운을 모아보고, [📌 홈] 토글로 홈 상단 미니바에 고정할 수 있어요."
     ],

@@ -112,6 +112,8 @@ import {
   getAutoHomeTimeMode,
   DEFAULT_HOME_MENU_ORDER,
   DEFAULT_HOME_LAYOUT,
+  getKstNowParts,
+  getKstDayOfWeek,
   getKstTodayStr,
   parseKstDateStr,
   shiftKstDateStr,
@@ -181,6 +183,8 @@ import {
   BABY_VACCINES_AND_CHECKUPS,
   buildDaycareMeals,
   callReliableAiEngine,
+  AI_OPENAI_MODEL_OPTIONS,
+  AI_GEMINI_MODEL_OPTIONS,
   getNthWeekdayDateStr,
   PAGE_EMOJI_PRESETS,
   PAGE_HEADING_COLORS,
@@ -2585,7 +2589,7 @@ const ScheduleFormModal = React.memo(({
             {
               label: "주말",
               offset: (() => {
-                const d = new Date().getDay();
+                const d = getKstDayOfWeek(getTodayStr());
                 return d === 6 ? 0 : d === 0 ? 0 : 6 - d;
               })()
             },
@@ -4873,7 +4877,7 @@ function MainApp() {
   };
 
   useEffect(() => {
-    const y = new Date().getFullYear();
+    const y = getKstNowParts().year;
     fetchKoreanHolidaysForYears([y - 1, y, y + 1]);
   }, []);
 
@@ -5191,6 +5195,59 @@ function MainApp() {
   const [copyToDate, setCopyToDate] = useState(() => getTodayStr());
   const [selectedCopyMealIds, setSelectedCopyMealIds] = useState([]);
   const [copyTargetStatus, setCopyTargetStatus] = useState("planned");
+  const [isMealBatchModalOpen, setIsMealBatchModalOpen] = useState(false);
+  const [mealBatchTab, setMealBatchTab] = useState("add");
+  const [mealBatchDates, setMealBatchDates] = useState(() => [getTodayStr()]);
+  const [mealBatchDateInput, setMealBatchDateInput] = useState(() => getTodayStr());
+  const [mealBatchRangeStart, setMealBatchRangeStart] = useState(() => getTodayStr());
+  const [mealBatchRangeEnd, setMealBatchRangeEnd] = useState(() => getOffsetDateStr(getTodayStr(), 6));
+  const [mealBatchWeekdays, setMealBatchWeekdays] = useState([1, 2, 3, 4, 5]);
+  const [mealBatchAddForm, setMealBatchAddForm] = useState({
+    slot: "점심",
+    menu: "",
+    members: ["수혁", "아리나"],
+    sourceType: "집밥/온가족식",
+    mealStatus: "planned",
+    dupMode: "skip"
+  });
+  const [mealBatchFilter, setMealBatchFilter] = useState({ slot: "전체", member: "전체", sourceType: "전체", query: "" });
+  const [mealBatchSelectedIds, setMealBatchSelectedIds] = useState([]);
+  const [mealBatchEditPatch, setMealBatchEditPatch] = useState({
+    slot: "",
+    mealStatus: "",
+    sourceType: "",
+    members: [],
+    shiftDays: "0"
+  });
+  const [isMealBatchRunning, setIsMealBatchRunning] = useState(false);
+
+  const [isScheduleBatchModalOpen, setIsScheduleBatchModalOpen] = useState(false);
+  const [schBatchTab, setSchBatchTab] = useState("add");
+  const [schBatchScope, setSchBatchScope] = useState("family");
+  const [schBatchDates, setSchBatchDates] = useState(() => [getTodayStr()]);
+  const [schBatchDateInput, setSchBatchDateInput] = useState(() => getTodayStr());
+  const [schBatchRangeStart, setSchBatchRangeStart] = useState(() => getTodayStr());
+  const [schBatchRangeEnd, setSchBatchRangeEnd] = useState(() => getOffsetDateStr(getTodayStr(), 6));
+  const [schBatchWeekdays, setSchBatchWeekdays] = useState([1, 2, 3, 4, 5]);
+  const [schBatchAddForm, setSchBatchAddForm] = useState({
+    title: "",
+    category: "할일(To-Do)",
+    time: "",
+    location: "",
+    members: ["수혁", "아리나", "시목", "시율"],
+    memo: "",
+    skipDup: true
+  });
+  const [schBatchFilter, setSchBatchFilter] = useState({ category: "전체", doneMode: "all", query: "" });
+  const [schBatchSelectedIds, setSchBatchSelectedIds] = useState([]);
+  const [schBatchEditPatch, setSchBatchEditPatch] = useState({
+    doneMode: "",
+    category: "",
+    members: [],
+    shiftDays: "0",
+    notifMode: ""
+  });
+  const [isScheduleBatchRunning, setIsScheduleBatchRunning] = useState(false);
 
 
   const [babyDiaryEntries, setBabyDiaryEntries] = useState([]);
@@ -8819,6 +8876,12 @@ function MainApp() {
   const [aiProvider, setAiProvider] = useState(() => {
     try { return localStorage.getItem("kim_family_ai_provider") || "auto"; } catch (e) { return "auto"; }
   });
+  const [aiOpenaiModel, setAiOpenaiModel] = useState(() => {
+    try { return localStorage.getItem("kim_family_openai_model") || "auto"; } catch (e) { return "auto"; }
+  });
+  const [aiGeminiModel, setAiGeminiModel] = useState(() => {
+    try { return localStorage.getItem("kim_family_gemini_model") || "auto"; } catch (e) { return "auto"; }
+  });
   const [selectedAiIngredients, setSelectedAiIngredients] = useState([]);
   const [aiTargetGroup, setAiTargetGroup] = useState("온가족 한끼");
   const [aiPromptExtra, setAiPromptExtra] = useState("");
@@ -11143,83 +11206,119 @@ function MainApp() {
 
 
   const pushAiLog = (provider, task, ok, detail) => {
-    const now = new Date();
-    const timeStr = `${String(now.getHours()).padStart(2, "0")}:${String(
-      now.getMinutes()
-    ).padStart(2, "0")}:${String(now.getSeconds()).padStart(2, "0")}`;
+    const kst = getKstNowParts();
+    const timeStr = `${String(kst.hour).padStart(2, "0")}:${String(kst.minute).padStart(2, "0")}:${String(kst.second).padStart(2, "0")}`;
     setAiCallLogs((prev) => [{ id: Date.now() + Math.random(), time: timeStr, provider, task, ok, detail }, ...prev].slice(0, 15));
   };
 
 
-  // [v7.1 개선] OpenAI GPT + Google Gemini 통합 자가진단 테스트
+  // [v14.87 고도화] OpenAI GPT-6 + Google Gemini 4 최신 모델 폴백 체인 통합 자가진단 테스트
   const handleRunAiDiagnostic = async () => {
-    setAiDiagStatus("진단 중... GPT 및 Gemini 서버 상태를 확인하고 있습니다.");
+    setAiDiagStatus("진단 중... 최신 GPT-6 및 Gemini 4 서버 상태를 확인하고 있습니다.");
     const testGeminiKey = String(tempKeyInput || geminiApiKey || "").trim();
     const testOpenaiKey = String(tempOpenaiKeyInput || openaiApiKey || "").trim();
     const reportLines = [];
 
-
     if (testOpenaiKey) {
-      try {
-        const res = await fetch("https://api.openai.com/v1/chat/completions", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${testOpenaiKey}`
-          },
-          body: JSON.stringify({
-            model: "gpt-6-luna",
-            messages: [{ role: "user", content: "Hi" }]
-          })
-        });
-        const data = await res.json();
-        if (res.ok) {
-          reportLines.push("✅ [OpenAI GPT] 연결 성공! (gpt-6-luna 정상 작동)");
-          pushAiLog("OpenAI GPT", "자가진단", true, "정상 연결");
-        } else {
+      const oaiBase = ["gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna", "gpt-4o-mini"];
+      const oaiCandidates = aiOpenaiModel && aiOpenaiModel !== "auto"
+        ? Array.from(new Set([aiOpenaiModel, ...oaiBase]))
+        : oaiBase;
+      let oaiOkModel = "";
+      let oaiLastErr = "";
+      for (const mId of oaiCandidates) {
+        const ctrl = new AbortController();
+        const tmr = setTimeout(() => ctrl.abort(), 15000);
+        try {
+          const res = await fetch("https://api.openai.com/v1/chat/completions", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${testOpenaiKey}`
+            },
+            signal: ctrl.signal,
+            body: JSON.stringify({
+              model: mId,
+              messages: [{ role: "user", content: "Hi" }]
+            })
+          });
+          const data = await res.json();
+          if (res.ok) {
+            oaiOkModel = mId;
+            break;
+          }
           const msg = data?.error?.message || `HTTP ${res.status}`;
-          reportLines.push(`❌ [OpenAI GPT] 거절: ${msg}`);
-          pushAiLog("OpenAI GPT", "자가진단", false, msg);
+          oaiLastErr = `[${mId}] ${msg}`;
+          const isModelUnavail = res.status === 404 || /model_not_found|does not exist|not have access/i.test(msg);
+          if (!isModelUnavail) break;
+        } catch (e) {
+          oaiLastErr = `[${mId}] ${e.name === "AbortError" ? "응답 시간 초과(15초)" : e.message}`;
+          break;
+        } finally {
+          clearTimeout(tmr);
         }
-      } catch (e) {
-        reportLines.push(`❌ [OpenAI GPT] 네트워크 오류: ${e.message}`);
+      }
+      if (oaiOkModel) {
+        reportLines.push(`✅ [OpenAI GPT] 연결 성공! (${oaiOkModel} 정상 작동)`);
+        pushAiLog("OpenAI GPT", "자가진단", true, `${oaiOkModel} 정상 연결`);
+      } else {
+        reportLines.push(`❌ [OpenAI GPT] 거절: ${oaiLastErr || "연결 실패"}`);
+        pushAiLog("OpenAI GPT", "자가진단", false, oaiLastErr || "연결 실패");
       }
     } else {
       reportLines.push("⚪ [OpenAI GPT] API 키 미입력");
     }
 
-
     if (testGeminiKey) {
-      try {
-        const res = await fetch(
-          "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent",
-          {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              "x-goog-api-key": testGeminiKey
-            },
-            body: JSON.stringify({
-              contents: [{ parts: [{ text: "Hello" }] }]
-            })
+      const gemBase = ["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-argon", "gemini-3.8-flash"];
+      const gemCandidates = aiGeminiModel && aiGeminiModel !== "auto"
+        ? Array.from(new Set([aiGeminiModel, ...gemBase]))
+        : gemBase;
+      let gemOkModel = "";
+      let gemLastErr = "";
+      for (const mId of gemCandidates) {
+        const ctrl = new AbortController();
+        const tmr = setTimeout(() => ctrl.abort(), 15000);
+        try {
+          const res = await fetch(
+            `https://generativelanguage.googleapis.com/v1beta/models/${mId}:generateContent`,
+            {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                "x-goog-api-key": testGeminiKey
+              },
+              signal: ctrl.signal,
+              body: JSON.stringify({
+                contents: [{ parts: [{ text: "Hello" }] }]
+              })
+            }
+          );
+          const data = await res.json();
+          if (res.ok && data?.candidates) {
+            gemOkModel = mId;
+            break;
           }
-        );
-        const data = await res.json();
-        if (res.ok && data?.candidates) {
-          reportLines.push("✅ [Gemini] 연결 성공! (gemini-4-hydrogen 정상 작동)");
-          pushAiLog("Gemini", "자가진단", true, "gemini-4-hydrogen 정상 연결");
-        } else {
           const msg = data?.error?.message || `HTTP ${res.status}`;
-          reportLines.push(`❌ [Gemini] 거절: ${msg}`);
-          pushAiLog("Gemini", "자가진단", false, msg);
+          gemLastErr = `[${mId}] ${msg}`;
+          if (/API key not valid|blocked|expired/i.test(msg)) break;
+        } catch (e) {
+          gemLastErr = `[${mId}] ${e.name === "AbortError" ? "응답 시간 초과(15초)" : e.message}`;
+          break;
+        } finally {
+          clearTimeout(tmr);
         }
-      } catch (e) {
-        reportLines.push(`❌ [Gemini] 네트워크 오류: ${e.message}`);
+      }
+      if (gemOkModel) {
+        reportLines.push(`✅ [Gemini] 연결 성공! (${gemOkModel} 정상 작동)`);
+        pushAiLog("Gemini", "자가진단", true, `${gemOkModel} 정상 연결`);
+      } else {
+        reportLines.push(`❌ [Gemini] 거절: ${gemLastErr || "연결 실패"}`);
+        pushAiLog("Gemini", "자가진단", false, gemLastErr || "연결 실패");
       }
     } else {
       reportLines.push("⚪ [Gemini] API 키 미입력");
     }
-
 
     setAiDiagStatus(reportLines.join("\n"));
   };
@@ -11726,6 +11825,14 @@ function MainApp() {
               if (d.data().aiProvider) {
                 setAiProvider(d.data().aiProvider);
                 try { localStorage.setItem("kim_family_ai_provider", d.data().aiProvider); } catch (e) {}
+              }
+              if (d.data().openaiModel) {
+                setAiOpenaiModel(String(d.data().openaiModel));
+                try { localStorage.setItem("kim_family_openai_model", String(d.data().openaiModel)); } catch (e) {}
+              }
+              if (d.data().geminiModel) {
+                setAiGeminiModel(String(d.data().geminiModel));
+                try { localStorage.setItem("kim_family_gemini_model", String(d.data().geminiModel)); } catch (e) {}
               }
             }
             if (d.id === "backup_status") {
@@ -13240,7 +13347,7 @@ function MainApp() {
   };
 
 
-  const handleSaveApiKey = async (geminiKeyVal, openaiKeyVal = openaiApiKey, providerVal = aiProvider) => {
+  const handleSaveApiKey = async (geminiKeyVal, openaiKeyVal = openaiApiKey, providerVal = aiProvider, openaiModelVal = aiOpenaiModel, geminiModelVal = aiGeminiModel) => {
     if (!isAdminUnlocked) { showToast("🔒 관리자 전용 설정입니다."); setIsEditorUnlockModalOpen(true); return; }
     const cleanedGemini = String(geminiKeyVal || "").trim();
     const cleanedOpenai = String(openaiKeyVal || "").trim();
@@ -13258,6 +13365,12 @@ function MainApp() {
 
     setAiProvider(providerVal);
     try { localStorage.setItem("kim_family_ai_provider", providerVal); } catch (e) {}
+    const cleanOaiModel = String(openaiModelVal || "auto");
+    const cleanGemModel = String(geminiModelVal || "auto");
+    setAiOpenaiModel(cleanOaiModel);
+    setAiGeminiModel(cleanGemModel);
+    try { localStorage.setItem("kim_family_openai_model", cleanOaiModel); } catch (e) {}
+    try { localStorage.setItem("kim_family_gemini_model", cleanGemModel); } catch (e) {}
 
 
     setAiErrorMsg("");
@@ -13278,6 +13391,8 @@ function MainApp() {
           ...(cleanedGemini ? { geminiKey: cleanedGemini } : {}),
           openaiKey: cleanedOpenai,
           aiProvider: providerVal,
+          openaiModel: cleanOaiModel,
+          geminiModel: cleanGemModel,
           updatedAt: new Date().toISOString()
         },
         { merge: true }
@@ -14935,6 +15050,7 @@ function MainApp() {
       date: quickTodoDate || getTodayStr(),
       endDate: "",
       category: "할일(To-Do)",
+      isTodo: true,
       members: targetMembers,
       isAnnual: false,
       showDday: false,
@@ -15033,6 +15149,290 @@ function MainApp() {
       showToast("⚠️ 일정 삭제 실패: 네트워크 상태를 확인해 주세요.");
     } finally {
       endWrite(ok, errMsg);
+    }
+  };
+
+
+  // [신규 v14.86] 일정·할 일 특정일자 일괄 추가·수정·삭제 핸들러
+  const expandDateRangeByWeekdays = (startStr, endStr, weekdays = [0, 1, 2, 3, 4, 5, 6]) => {
+    const s = String(startStr || "").slice(0, 10);
+    const e = String(endStr || "").slice(0, 10);
+    if (!s || !e || s > e) return [];
+    const wkSet = new Set((Array.isArray(weekdays) ? weekdays : []).map(Number));
+    const out = [];
+    let cur = s;
+    for (let i = 0; i < 95; i++) {
+      if (cur > e) break;
+      if (wkSet.size === 0 || wkSet.has(getKstDayOfWeek(cur))) {
+        out.push(cur);
+      }
+      cur = shiftKstDateStr(cur, 1);
+    }
+    return out;
+  };
+
+  const openScheduleBatchModal = (defaultTab = "add") => {
+    const isPriv = isAdminUnlocked && scheduleCalScope === "private";
+    if (!isPriv && !requireEditorAccess("schedule")) return;
+    const baseDate = scheduleSelectedDate || getTodayStr();
+    setSchBatchScope(isPriv ? "private" : "family");
+    setSchBatchTab(defaultTab);
+    setSchBatchDates([baseDate]);
+    setSchBatchDateInput(baseDate);
+    setSchBatchRangeStart(baseDate);
+    setSchBatchRangeEnd(getOffsetDateStr(baseDate, 6));
+    setSchBatchAddForm({
+      title: "",
+      category: scheduleCategories.includes("할일(To-Do)") ? "할일(To-Do)" : (scheduleCategories[0] || "할일(To-Do)"),
+      time: "",
+      location: "",
+      members:
+        (scheduleMemberFilter === "전체" || scheduleMemberFilter === "공통")
+          ? ["수혁", "아리나", "시목", "시율"]
+          : [scheduleMemberFilter],
+      memo: "",
+      skipDup: true
+    });
+    setSchBatchFilter({ category: "전체", doneMode: "all", query: "" });
+    setSchBatchSelectedIds([]);
+    setSchBatchEditPatch({ doneMode: "", category: "", members: [], shiftDays: "0", notifMode: "" });
+    setIsScheduleBatchModalOpen(true);
+  };
+
+  const handleScheduleBatchAdd = async () => {
+    const isPriv = schBatchScope === "private" && isAdminUnlocked;
+    if (!isPriv && !requireEditorAccess("schedule")) return;
+    const title = String(schBatchAddForm.title || "").trim();
+    if (!title) { showToast("일정 제목을 입력해 주세요."); return; }
+    const dates = Array.from(new Set(schBatchDates.filter(Boolean))).sort();
+    if (dates.length === 0) { showToast("추가할 날짜를 1개 이상 지정해 주세요."); return; }
+    if (!user || !db) { showToast("⚠️ 서버 연결 후 일괄 추가할 수 있습니다."); return; }
+
+    const cleanTime = /^\d{1,2}:\d{2}$/.test(String(schBatchAddForm.time || "").trim())
+      ? String(schBatchAddForm.time).trim().padStart(5, "0")
+      : "";
+    const cleanLoc = String(schBatchAddForm.location || "").trim();
+    const cleanMemo = String(schBatchAddForm.memo || "").trim();
+    const safeMembers = toSafeArray(schBatchAddForm.members);
+    const cat = schBatchAddForm.category || "할일(To-Do)";
+
+    const existingList = isPriv ? myPrivateScheduleIndex.all : schedules;
+    const targetDates = schBatchAddForm.skipDup
+      ? dates.filter((d) => !existingList.some((s) => String(s.date || "").slice(0, 10) === d && String(s.title || "").trim() === title))
+      : dates;
+
+    if (targetDates.length === 0) {
+      showToast("선택한 날짜에 이미 동일한 일정이 모두 등록되어 있습니다.");
+      return;
+    }
+
+    setIsScheduleBatchRunning(true);
+    beginWrite();
+    let ok = false;
+    try {
+      const nowMs = Date.now();
+      if (isPriv) {
+        const newItems = targetDates.map((d, idx) => ({
+          id: `priv-${nowMs}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
+          owner: currentAdminOwner,
+          title,
+          date: d,
+          endDate: "",
+          time: cleanTime,
+          location: cleanLoc,
+          category: cat,
+          isTodo: isTodoScheduleItem({ category: cat }),
+          done: false,
+          memo: cleanMemo,
+          isAnnual: false,
+          colorId: "stone",
+          updatedAtMs: nowMs
+        }));
+        const nextAll = [...newItems, ...privateSchedules];
+        await savePrivateSchedulesToCloud(nextAll, currentAdminOwner);
+        setPrivateSchedules(nextAll);
+      } else {
+        const newItems = targetDates.map((d, idx) => ({
+          id: `sch-${nowMs}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
+          title,
+          date: d,
+          endDate: "",
+          time: cleanTime,
+          location: cleanLoc,
+          category: cat,
+          isTodo: isTodoScheduleItem({ category: cat }),
+          members: safeMembers.length > 0 ? safeMembers : ["수혁", "아리나", "시목", "시율"],
+          isAnnual: false,
+          showDday: false,
+          hasOriginYear: false,
+          notifEnabled: true,
+          done: false,
+          memo: cleanMemo,
+          attachments: []
+        }));
+        for (let i = 0; i < newItems.length; i += 200) {
+          const batch = writeBatch(db);
+          newItems.slice(i, i + 200).forEach((item) => {
+            batch.set(getDocRef("family_schedules_v4", item.id), item);
+          });
+          await batch.commit();
+        }
+        setSchedules((prev) => {
+          const idSet = new Set(prev.map((x) => x.id));
+          return [...newItems.filter((x) => !idSet.has(x.id)), ...prev];
+        });
+        recordActivity("일정", "일괄등록", `${title} (${targetDates.length}일)`);
+      }
+      ok = true;
+      showToast(`✅ '${title}' ${targetDates.length}일 일괄 등록 완료!`);
+      setIsScheduleBatchModalOpen(false);
+    } catch (e) {
+      setSyncErrorMsg(e?.message || "일정 일괄 등록 오류");
+      showToast("⚠️ 일정 일괄 등록 실패: 네트워크를 확인해 주세요.");
+    } finally {
+      setIsScheduleBatchRunning(false);
+      endWrite(ok);
+    }
+  };
+
+  const handleScheduleBatchEdit = async () => {
+    const isPriv = schBatchScope === "private" && isAdminUnlocked;
+    if (!isPriv && !requireEditorAccess("schedule")) return;
+    const idSet = new Set(schBatchSelectedIds);
+    const sourceList = isPriv ? myPrivateScheduleIndex.all : schedules;
+    const targets = sourceList.filter((s) => idSet.has(s.id));
+    if (targets.length === 0) { showToast("수정할 일정을 1개 이상 선택해 주세요."); return; }
+    const shiftNum = Number(schBatchEditPatch.shiftDays) || 0;
+    const hasChanges = Boolean(
+      schBatchEditPatch.doneMode ||
+      schBatchEditPatch.category ||
+      schBatchEditPatch.members.length > 0 ||
+      shiftNum !== 0 ||
+      schBatchEditPatch.notifMode
+    );
+    if (!hasChanges) { showToast("변경할 항목을 1개 이상 선택해 주세요."); return; }
+    if (!user || !db) { showToast("⚠️ 서버 연결 후 수정할 수 있습니다."); return; }
+
+    setIsScheduleBatchRunning(true);
+    beginWrite();
+    let ok = false;
+    try {
+      const updatedMap = new Map();
+      targets.forEach((s) => {
+        const { _isPrivate, calc, ...clean } = s;
+        const nextDate = shiftNum !== 0 && clean.date ? shiftKstDateStr(clean.date, shiftNum) : clean.date;
+        const nextEnd = shiftNum !== 0 && clean.endDate ? shiftKstDateStr(clean.endDate, shiftNum) : (clean.endDate || "");
+        const nextCat = schBatchEditPatch.category || clean.category;
+        const nextItem = {
+          ...clean,
+          date: nextDate,
+          endDate: nextEnd,
+          category: nextCat,
+          isTodo: isTodoScheduleItem({ isTodo: clean.isTodo, category: nextCat }),
+          ...(schBatchEditPatch.doneMode ? { done: schBatchEditPatch.doneMode === "done" } : {}),
+          ...(!isPriv && schBatchEditPatch.members.length > 0 ? { members: schBatchEditPatch.members } : {}),
+          ...(schBatchEditPatch.notifMode ? { notifEnabled: schBatchEditPatch.notifMode === "on" } : {}),
+          updatedAtMs: Date.now()
+        };
+        updatedMap.set(nextItem.id, nextItem);
+      });
+
+      if (isPriv) {
+        const nextAll = privateSchedules.map((s) => updatedMap.get(s.id) || s);
+        await savePrivateSchedulesToCloud(nextAll, currentAdminOwner);
+        setPrivateSchedules(nextAll);
+      } else {
+        const arr = Array.from(updatedMap.values());
+        for (let i = 0; i < arr.length; i += 200) {
+          const batch = writeBatch(db);
+          arr.slice(i, i + 200).forEach((item) => {
+            batch.set(getDocRef("family_schedules_v4", item.id), item);
+          });
+          await batch.commit();
+        }
+        setSchedules((prev) => prev.map((s) => updatedMap.get(s.id) || s));
+        recordActivity("일정", "일괄수정", `${targets.length}건`);
+      }
+      ok = true;
+      showToast(`✏️ 일정 ${targets.length}건 일괄 수정 완료!`);
+      setSchBatchSelectedIds([]);
+      setIsScheduleBatchModalOpen(false);
+    } catch (e) {
+      setSyncErrorMsg(e?.message || "일정 일괄 수정 오류");
+      showToast("⚠️ 일정 일괄 수정 실패");
+    } finally {
+      setIsScheduleBatchRunning(false);
+      endWrite(ok);
+    }
+  };
+
+  const handleScheduleBatchDelete = async () => {
+    const isPriv = schBatchScope === "private" && isAdminUnlocked;
+    if (!isPriv && !requireEditorAccess("schedule")) return;
+    const idSet = new Set(schBatchSelectedIds);
+    const sourceList = isPriv ? myPrivateScheduleIndex.all : schedules;
+    const targets = sourceList.filter((s) => idSet.has(s.id));
+    if (targets.length === 0) { showToast("삭제할 일정을 1개 이상 선택해 주세요."); return; }
+    if (!user || !db) { showToast("⚠️ 서버 연결 후 삭제할 수 있습니다."); return; }
+
+    const confirmed = await askConfirm(
+      `선택한 ${isPriv ? "개인" : "가족"} 일정 ${targets.length}건을 일괄 삭제할까요?`,
+      "일괄 삭제"
+    );
+    if (!confirmed) return;
+
+    setIsScheduleBatchRunning(true);
+    beginWrite();
+    let ok = false;
+    try {
+      if (isPriv) {
+        const nextAll = privateSchedules.filter((s) => !idSet.has(s.id));
+        await savePrivateSchedulesToCloud(nextAll, currentAdminOwner);
+        setPrivateSchedules(nextAll);
+      } else {
+        const newLogEntries = [];
+        for (let i = 0; i < targets.length; i += 100) {
+          const slice = targets.slice(i, i + 100);
+          const batch = writeBatch(db);
+          slice.forEach((item) => {
+            const entry = createLogEntryPayload("schedule", item.title || "가족 일정", item, "delete");
+            newLogEntries.push(entry);
+            batch.set(getDocRef("family_deleted_logs_v8", entry.logId), entry);
+            batch.delete(getDocRef("family_schedules_v4", item.id));
+          });
+          batch.set(
+            getDocRef("family_meta_v4", "deleted_tracker"),
+            { ids: arrayUnion(...slice.map((x) => x.id)) },
+            { merge: true }
+          );
+          await batch.commit();
+        }
+        const delIdArr = targets.map((x) => x.id);
+        setDeletedIds((prev) => {
+          const next = Array.from(new Set([...prev, ...delIdArr]));
+          try { localStorage.setItem("kim_family_deleted_ids", JSON.stringify(next)); } catch (e) {}
+          return next;
+        });
+        setSchedules((prev) => prev.filter((s) => !idSet.has(s.id)));
+        const cleanedMini = homeMiniDdayIds.filter((id) => !idSet.has(id) && !idSet.has(id.replace(/^elapsed:/, "")));
+        if (cleanedMini.length !== homeMiniDdayIds.length) {
+          setHomeMiniDdayIds(cleanedMini);
+          try { localStorage.setItem("kim_home_mini_dday_ids_v1", JSON.stringify(cleanedMini)); } catch (e) {}
+          setDoc(getDocRef("family_meta_v4", "home_mini_ddays_v1"), { ids: cleanedMini, updatedAtMs: Date.now() }, { merge: true }).catch(() => {});
+        }
+        setDeletedLogs((prev) => [...newLogEntries, ...prev].slice(0, 30));
+        recordActivity("일정", "일괄삭제", `${targets.length}건`);
+      }
+      ok = true;
+      showToast(`🗑️ 일정 ${targets.length}건 일괄 삭제 완료!`);
+      setSchBatchSelectedIds([]);
+      setIsScheduleBatchModalOpen(false);
+    } catch (e) {
+      setSyncErrorMsg(e?.message || "일정 일괄 삭제 오류");
+      showToast("⚠️ 일정 일괄 삭제 실패");
+    } finally {
+      setIsScheduleBatchRunning(false);
+      endWrite(ok);
     }
   };
 
@@ -15219,6 +15619,8 @@ function MainApp() {
         apiKey: geminiApiKey,
         openaiApiKey,
         aiProvider,
+        openaiModel: aiOpenaiModel,
+        geminiModel: aiGeminiModel,
         promptText: prompt,
         temperature: 0.65,
         onProviderUsed: (p) => { actualProvider = p; }
@@ -15580,6 +15982,8 @@ ${validText}
         apiKey: geminiApiKey,
         openaiApiKey,
         aiProvider,
+        openaiModel: aiOpenaiModel,
+        geminiModel: aiGeminiModel,
         promptText: prompt,
         temperature: 0.55,
         onProviderUsed: (prov) => { actualProvider = prov; }
@@ -15648,6 +16052,8 @@ ${validText}
         apiKey: geminiApiKey,
         openaiApiKey,
         aiProvider,
+        openaiModel: aiOpenaiModel,
+        geminiModel: aiGeminiModel,
         promptText: prompt,
         temperature: 0.7,
         onProviderUsed: (prov) => { actualProvider = prov; }
@@ -15690,6 +16096,8 @@ ${validText}
         apiKey: geminiApiKey,
         openaiApiKey,
         aiProvider,
+        openaiModel: aiOpenaiModel,
+        geminiModel: aiGeminiModel,
         promptText: prompt,
         temperature: 0.6,
         onProviderUsed: (prov) => { actualProvider = prov; }
@@ -16274,7 +16682,7 @@ const priceStr = exportIncludePrice && safeItPrice > 0 ? `${safeItPrice.toLocale
 
 
     try {
-      // 1순위: 가장 저렴한 OpenAI gpt-image-1-mini (low quality, 1024x1024, 25초 타임아웃)
+      // 1순위: OpenAI 최신 고속 이미지 모델 gpt-image-2.6-flare (low quality, 1024x1024, 25초 타임아웃)
       if (cleanOpenai) {
         const oaiCtrl = new AbortController();
         const oaiTimer = setTimeout(() => oaiCtrl.abort(), 25000);
@@ -16320,7 +16728,7 @@ const priceStr = exportIncludePrice && safeItPrice > 0 ? `${safeItPrice.toLocale
       }
 
 
-      // 2순위: Gemini 이미지 모델 (gemini-2.5-flash-image, 25초 타임아웃)
+      // 2순위: Gemini 최신 이미지 모델 (gemini-nano-banana-2.1 → gemini-3.1-flash-image 폴백, 25초 타임아웃)
       if (cleanGemini) {
         const gCtrl = new AbortController();
         const gTimer = setTimeout(() => gCtrl.abort(), 25000);
@@ -16401,6 +16809,8 @@ const priceStr = exportIncludePrice && safeItPrice > 0 ? `${safeItPrice.toLocale
         apiKey: geminiApiKey,
         openaiApiKey,
         aiProvider,
+        openaiModel: aiOpenaiModel,
+        geminiModel: aiGeminiModel,
         promptText,
         imagePart: platingImagePart,
         temperature: 0.4,
@@ -16619,6 +17029,8 @@ const priceStr = exportIncludePrice && safeItPrice > 0 ? `${safeItPrice.toLocale
         apiKey: geminiApiKey,
         openaiApiKey,
         aiProvider,
+        openaiModel: aiOpenaiModel,
+        geminiModel: aiGeminiModel,
         promptText,
         imagePart: { base64, mimeType },
         temperature: 0.1,
@@ -17018,6 +17430,8 @@ const priceStr = exportIncludePrice && safeItPrice > 0 ? `${safeItPrice.toLocale
         apiKey: geminiApiKey,
         openaiApiKey,
         aiProvider,
+        openaiModel: aiOpenaiModel,
+        geminiModel: aiGeminiModel,
         promptText,
         imagePart,
         temperature: 0.0,
@@ -17146,6 +17560,8 @@ const priceStr = exportIncludePrice && safeItPrice > 0 ? `${safeItPrice.toLocale
         apiKey: geminiApiKey,
         openaiApiKey,
         aiProvider,
+        openaiModel: aiOpenaiModel,
+        geminiModel: aiGeminiModel,
         promptText,
         imagePart,
         temperature: 0.0,
@@ -18553,12 +18969,250 @@ const priceStr = exportIncludePrice && safeItPrice > 0 ? `${safeItPrice.toLocale
         afterText: `${copyToDate} (${targets.length}끼 ${copyTargetStatus === "planned" ? "계획" : "기록"})`
       });
       setIsMealCopyModalOpen(false);
+      setIsMealBatchModalOpen(false);
+      setIsScheduleBatchModalOpen(false);
       setSelectedDate(copyToDate);
       showToast(`📋 ${targets.length}끼 식단을 ${copyToDate}에 붙여넣었습니다!`);
       ok = true;
     } catch (e) {
       showToast("⚠️ 식단 복사 실패");
     } finally {
+      endWrite(ok);
+    }
+  };
+
+
+  // [신규 v14.86] 식단표 특정일자 일괄 추가·수정·삭제 핸들러
+  const openMealBatchModal = (defaultTab = "add") => {
+    if (!requireEditorAccess("daily")) return;
+    const baseDate = selectedDate || getTodayStr();
+    setMealBatchTab(defaultTab);
+    setMealBatchDates([baseDate]);
+    setMealBatchDateInput(baseDate);
+    setMealBatchRangeStart(baseDate);
+    setMealBatchRangeEnd(getOffsetDateStr(baseDate, 6));
+    setMealBatchAddForm({
+      slot: "점심",
+      menu: "",
+      members: selectedMember === "전체" ? ["수혁", "아리나"] : [selectedMember],
+      sourceType: mealSourceTypes[0] || "집밥/온가족식",
+      mealStatus: baseDate > getTodayStr() ? "planned" : "recorded",
+      dupMode: "skip"
+    });
+    setMealBatchFilter({ slot: "전체", member: "전체", sourceType: "전체", query: "" });
+    setMealBatchSelectedIds([]);
+    setMealBatchEditPatch({ slot: "", mealStatus: "", sourceType: "", members: [], shiftDays: "0" });
+    setIsMealBatchModalOpen(true);
+  };
+
+  const handleMealBatchAdd = async () => {
+    if (!requireEditorAccess("daily")) return;
+    const menu = String(mealBatchAddForm.menu || "").trim();
+    if (!menu) { showToast("추가할 식단 메뉴를 입력해 주세요."); return; }
+    const dates = Array.from(new Set(mealBatchDates.filter(Boolean))).sort();
+    if (dates.length === 0) { showToast("추가할 날짜를 1개 이상 지정해 주세요."); return; }
+    if (!user || !db) { showToast("⚠️ 서버 연결 후 일괄 추가할 수 있습니다."); return; }
+
+    const slot = mealBatchAddForm.slot || "점심";
+    const safeMembers = toSafeArray(mealBatchAddForm.members);
+    const members = safeMembers.length > 0 ? safeMembers : ["수혁", "아리나"];
+    const sourceType = mealBatchAddForm.sourceType || mealSourceTypes[0] || "집밥/온가족식";
+    const mealStatus = mealBatchAddForm.mealStatus || "planned";
+    const dupMode = mealBatchAddForm.dupMode || "skip";
+
+    const replaceTargets = [];
+    const targetDates = [];
+    dates.forEach((d) => {
+      const existingSame = meals.filter((m) => m.date === d && m.slot === slot);
+      if (dupMode === "skip" && existingSame.some((m) => String(m.menu || "").trim() === menu)) {
+        return;
+      }
+      if (dupMode === "replace" && existingSame.length > 0) {
+        replaceTargets.push(...existingSame);
+      }
+      targetDates.push(d);
+    });
+
+    if (targetDates.length === 0) {
+      showToast("선택한 날짜에 이미 동일한 식단이 모두 등록되어 있습니다.");
+      return;
+    }
+
+    setIsMealBatchRunning(true);
+    beginWrite();
+    let ok = false;
+    try {
+      const nowMs = Date.now();
+      const newItems = targetDates.map((d, idx) => ({
+        id: `m-${nowMs}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
+        date: d,
+        slot,
+        menu,
+        members,
+        ingredients: [],
+        note: "",
+        sourceType,
+        cost: 0,
+        mealStatus,
+        updatedAt: new Date().toISOString()
+      }));
+
+      for (let i = 0; i < replaceTargets.length; i += 100) {
+        const slice = replaceTargets.slice(i, i + 100);
+        const batch = writeBatch(db);
+        slice.forEach((old) => {
+          batch.delete(getDocRef("family_meals_v3", old.id));
+          batch.delete(getDocRef("family_meals_v4", old.id));
+        });
+        batch.set(getDocRef("family_meta_v4", "deleted_tracker"), { ids: arrayUnion(...slice.map((x) => x.id)) }, { merge: true });
+        await batch.commit();
+      }
+      const localUpdates = {};
+      for (let i = 0; i < newItems.length; i += 100) {
+        const slice = newItems.slice(i, i + 100);
+        const batch = writeBatch(db);
+        slice.forEach((p) => {
+          batch.set(getDocRef("family_meals_v3", p.id), p);
+          batch.set(getDocRef("family_meals_v4", p.id), p);
+          localUpdates[p.id] = p;
+        });
+        await batch.commit();
+      }
+      if (replaceTargets.length > 0) {
+        const repIds = replaceTargets.map((x) => x.id);
+        setDeletedIds((prev) => {
+          const next = Array.from(new Set([...prev, ...repIds]));
+          try { localStorage.setItem("kim_family_deleted_ids", JSON.stringify(next)); } catch (e) {}
+          return next;
+        });
+      }
+      setMealsMap((prev) => ({ ...prev, local: { ...(prev.local || {}), ...localUpdates } }));
+      recordActivity("식단", "일괄등록", `${menu} (${slot} · ${targetDates.length}일)`);
+      ok = true;
+      showToast(`✅ '${menu}' (${slot}) ${targetDates.length}일 일괄 등록 완료!`);
+      setIsMealBatchModalOpen(false);
+    } catch (e) {
+      setSyncErrorMsg(e?.message || "식단 일괄 등록 오류");
+      showToast("⚠️ 식단 일괄 등록 실패");
+    } finally {
+      setIsMealBatchRunning(false);
+      endWrite(ok);
+    }
+  };
+
+  const handleMealBatchEdit = async () => {
+    if (!requireEditorAccess("daily")) return;
+    const idSet = new Set(mealBatchSelectedIds);
+    const targets = meals.filter((m) => idSet.has(m.id));
+    if (targets.length === 0) { showToast("수정할 식단을 1개 이상 선택해 주세요."); return; }
+    const shiftNum = Number(mealBatchEditPatch.shiftDays) || 0;
+    const hasChanges = Boolean(
+      mealBatchEditPatch.slot ||
+      mealBatchEditPatch.mealStatus ||
+      mealBatchEditPatch.sourceType ||
+      mealBatchEditPatch.members.length > 0 ||
+      shiftNum !== 0
+    );
+    if (!hasChanges) { showToast("변경할 속성을 1개 이상 선택해 주세요."); return; }
+    if (!user || !db) { showToast("⚠️ 서버 연결 후 수정할 수 있습니다."); return; }
+
+    setIsMealBatchRunning(true);
+    beginWrite();
+    let ok = false;
+    try {
+      const localUpdates = {};
+      const updatedArr = targets.map((m) => {
+        const nextDate = shiftNum !== 0 && m.date ? shiftKstDateStr(m.date, shiftNum) : m.date;
+        const nextItem = {
+          ...m,
+          date: nextDate,
+          ...(mealBatchEditPatch.slot ? { slot: mealBatchEditPatch.slot } : {}),
+          ...(mealBatchEditPatch.mealStatus ? { mealStatus: mealBatchEditPatch.mealStatus } : {}),
+          ...(mealBatchEditPatch.sourceType ? { sourceType: mealBatchEditPatch.sourceType } : {}),
+          ...(mealBatchEditPatch.members.length > 0 ? { members: mealBatchEditPatch.members } : {}),
+          updatedAt: new Date().toISOString()
+        };
+        localUpdates[nextItem.id] = nextItem;
+        return nextItem;
+      });
+
+      for (let i = 0; i < updatedArr.length; i += 100) {
+        const slice = updatedArr.slice(i, i + 100);
+        const batch = writeBatch(db);
+        slice.forEach((p) => {
+          batch.set(getDocRef("family_meals_v3", p.id), p);
+          batch.set(getDocRef("family_meals_v4", p.id), p);
+        });
+        await batch.commit();
+      }
+      setMealsMap((prev) => ({ ...prev, local: { ...(prev.local || {}), ...localUpdates } }));
+      recordActivity("식단", "일괄수정", `${targets.length}건`);
+      ok = true;
+      showToast(`✏️ 식단 ${targets.length}건 일괄 수정 완료!`);
+      setMealBatchSelectedIds([]);
+      setIsMealBatchModalOpen(false);
+    } catch (e) {
+      setSyncErrorMsg(e?.message || "식단 일괄 수정 오류");
+      showToast("⚠️ 식단 일괄 수정 실패");
+    } finally {
+      setIsMealBatchRunning(false);
+      endWrite(ok);
+    }
+  };
+
+  const handleMealBatchDelete = async () => {
+    if (!requireEditorAccess("daily")) return;
+    const idSet = new Set(mealBatchSelectedIds);
+    const targets = meals.filter((m) => idSet.has(m.id));
+    if (targets.length === 0) { showToast("삭제할 식단을 1개 이상 선택해 주세요."); return; }
+    if (!user || !db) { showToast("⚠️ 서버 연결 후 삭제할 수 있습니다."); return; }
+
+    const confirmed = await askConfirm(
+      `선택한 식단 ${targets.length}건을 일괄 삭제할까요?
+(삭제 로그는 설정에서 복구할 수 있습니다.)`,
+      "일괄 삭제"
+    );
+    if (!confirmed) return;
+
+    setIsMealBatchRunning(true);
+    beginWrite();
+    let ok = false;
+    try {
+      const newLogEntries = [];
+      for (let i = 0; i < targets.length; i += 60) {
+        const slice = targets.slice(i, i + 60);
+        const batch = writeBatch(db);
+        slice.forEach((m) => {
+          const entry = createLogEntryPayload("meal", m.menu || "식단", m, "delete");
+          newLogEntries.push(entry);
+          batch.set(getDocRef("family_deleted_logs_v8", entry.logId), entry);
+          batch.delete(getDocRef("family_meals_v3", m.id));
+          batch.delete(getDocRef("family_meals_v4", m.id));
+        });
+        batch.set(
+          getDocRef("family_meta_v4", "deleted_tracker"),
+          { ids: arrayUnion(...slice.map((x) => x.id)) },
+          { merge: true }
+        );
+        await batch.commit();
+      }
+      const delArr = targets.map((x) => x.id);
+      setDeletedIds((prev) => {
+        const next = Array.from(new Set([...prev, ...delArr]));
+        try { localStorage.setItem("kim_family_deleted_ids", JSON.stringify(next)); } catch (e) {}
+        return next;
+      });
+      setDeletedLogs((prev) => [...newLogEntries, ...prev].slice(0, 30));
+      recordActivity("식단", "일괄삭제", `${targets.length}건`);
+      ok = true;
+      showToast(`🗑️ 식단 ${targets.length}건 일괄 삭제 완료!`);
+      setMealBatchSelectedIds([]);
+      setIsMealBatchModalOpen(false);
+    } catch (e) {
+      setSyncErrorMsg(e?.message || "식단 일괄 삭제 오류");
+      showToast("⚠️ 식단 일괄 삭제 실패");
+    } finally {
+      setIsMealBatchRunning(false);
       endWrite(ok);
     }
   };
@@ -19895,6 +20549,8 @@ const priceStr = exportIncludePrice && safeItPrice > 0 ? `${safeItPrice.toLocale
             apiKey: geminiApiKey,
             openaiApiKey,
             aiProvider,
+            openaiModel: aiOpenaiModel,
+            geminiModel: aiGeminiModel,
             expectObject: true,
             promptText: `다음 한국어 장보기 메모/카톡 문장에서 구매할 품목만 추출해 JSON 객체로 응답하세요.\n문장: "${raw}"\n형식: {"items":[{"name":"품목명","quantity":"수량(예:1망,2모,1L,1개)","category":"${fridgeCategories.join("|")}"}]}`
           });
@@ -23432,7 +24088,7 @@ ${item.memo}` : `${item.title} 다녀옴!`,
     if (mmdd && mmdd[1] === "04" && mmdd[2] === "02") {
       date = "2023-04-02";
     } else if (mmdd) {
-      date = `${new Date().getFullYear()}-${mmdd[1]}-${mmdd[2]}`;
+      date = `${getKstNowParts().year}-${mmdd[1]}-${mmdd[2]}`;
     }
     return { date, type, category };
   };
@@ -23630,6 +24286,8 @@ ${item.memo}` : `${item.title} 다녀옴!`,
           apiKey: geminiApiKey,
           openaiApiKey,
           aiProvider,
+          openaiModel: aiOpenaiModel,
+          geminiModel: aiGeminiModel,
           promptText,
           temperature: 0.1,
           expectObject: true,
@@ -25126,6 +25784,8 @@ ${item.memo}` : `${item.title} 다녀옴!`,
       !isActivityModalOpen &&
       !isEditorUnlockModalOpen &&
       !isMealCopyModalOpen &&
+      !isMealBatchModalOpen &&
+      !isScheduleBatchModalOpen &&
       !diaryExportPreviewUrl &&
       !diaryLightboxUrl &&
       !diaryImportModal &&
@@ -25217,6 +25877,8 @@ ${item.memo}` : `${item.title} 다녀옴!`,
         setIsActivityModalOpen(false);
         setIsEditorUnlockModalOpen(false);
         setIsMealCopyModalOpen(false);
+        setIsMealBatchModalOpen(false);
+        setIsScheduleBatchModalOpen(false);
         setDiaryExportPreviewUrl("");
         setDiaryLightboxUrl("");
         setDiaryImportModal(null);
@@ -25278,7 +25940,7 @@ ${item.memo}` : `${item.title} 다녀옴!`,
     };
     window.addEventListener("keydown", onEsc);
     return () => window.removeEventListener("keydown", onEsc);
-  }, [isMoreNavOpen, isHomeEditMode, isQuickShoppingOpen, isGrowthPctPickerOpen, isHomeRoutineFilterOpen, isRoutineRangeEditOpen, isQuickFabOpen, isRoutineModalOpen, isActivityModalOpen, isEditorUnlockModalOpen, isMealCopyModalOpen, diaryExportPreviewUrl, diaryLightboxUrl, diaryImportModal, cropModal, isWeatherModalOpen, liveActivityPopup, activityEditModal, zipImportPicker, magazineMonth, isSettingsOpen, isHeroPhotoModalOpen, isPageModalOpen, pageMenuTargetId, isPageSwitcherOpen, isPagePasteModalOpen, activeTableTaskModal, isDreamLinksModalOpen, isQuickShortcutsModalOpen, confirmDialog, isGuideModalOpen, isPatchModalOpen, isBucketModalOpen, isHouseModalOpen, isHandoverModalOpen, isHomeDdayPickerOpen, categoryManageKind, isPrivateCalCsvModalOpen, isCondolenceFormOpen, isCondolenceExcelModalOpen, isCondolencePinModalOpen, calDayPopupDate, isScheduleModalOpen, isMealModalOpen, isFridgeModalOpen, isNoticeModalOpen, isRecipeModalOpen, isDaycareModalOpen, isMealBulkDeleteOpen, isReceiptModalOpen, isShoppingPhotoModalOpen, zoomedRecipePhoto, isInventoryExportOpen, stockInItem, quickLogRecipe, cookingConfirmModal, quickFridgeItem, isDiaryFormatOpen, isHouseRoomManageOpen, isNotifSettingsOpen, isPageEmojiPickerOpen, showAdminInboxModal, showRolePermModal, showSendAdminNoteModal, isGlobalSearchOpen, revisionModalState.open, isCookedModalOpen, cookedActionModal.open, fridgeFilterSheetOpen, fridgeAddMenuOpen, fridgeMoreMenuOpen, fridgeUseSheet, fridgeItemMoreSheet, cookedDetailSheet, fridgeDupModalOpen, isManualExpenseOpen]);
+  }, [isMoreNavOpen, isHomeEditMode, isQuickShoppingOpen, isGrowthPctPickerOpen, isHomeRoutineFilterOpen, isRoutineRangeEditOpen, isQuickFabOpen, isRoutineModalOpen, isActivityModalOpen, isEditorUnlockModalOpen, isMealCopyModalOpen, isMealBatchModalOpen, isScheduleBatchModalOpen, diaryExportPreviewUrl, diaryLightboxUrl, diaryImportModal, cropModal, isWeatherModalOpen, liveActivityPopup, activityEditModal, zipImportPicker, magazineMonth, isSettingsOpen, isHeroPhotoModalOpen, isPageModalOpen, pageMenuTargetId, isPageSwitcherOpen, isPagePasteModalOpen, activeTableTaskModal, isDreamLinksModalOpen, isQuickShortcutsModalOpen, confirmDialog, isGuideModalOpen, isPatchModalOpen, isBucketModalOpen, isHouseModalOpen, isHandoverModalOpen, isHomeDdayPickerOpen, categoryManageKind, isPrivateCalCsvModalOpen, isCondolenceFormOpen, isCondolenceExcelModalOpen, isCondolencePinModalOpen, calDayPopupDate, isScheduleModalOpen, isMealModalOpen, isFridgeModalOpen, isNoticeModalOpen, isRecipeModalOpen, isDaycareModalOpen, isMealBulkDeleteOpen, isReceiptModalOpen, isShoppingPhotoModalOpen, zoomedRecipePhoto, isInventoryExportOpen, stockInItem, quickLogRecipe, cookingConfirmModal, quickFridgeItem, isDiaryFormatOpen, isHouseRoomManageOpen, isNotifSettingsOpen, isPageEmojiPickerOpen, showAdminInboxModal, showRolePermModal, showSendAdminNoteModal, isGlobalSearchOpen, revisionModalState.open, isCookedModalOpen, cookedActionModal.open, fridgeFilterSheetOpen, fridgeAddMenuOpen, fridgeMoreMenuOpen, fridgeUseSheet, fridgeItemMoreSheet, cookedDetailSheet, fridgeDupModalOpen, isManualExpenseOpen]);
 
   // ==========================================
   // 모바일·브라우저 뒤로가기 이전 화면 이동 (Chrome User-Gesture History API + URL 해시)
@@ -26709,6 +27371,8 @@ ${item.memo}` : `${item.title} 다녀옴!`,
     isActivityModalOpen ||
     isEditorUnlockModalOpen ||
     isMealCopyModalOpen ||
+    isMealBatchModalOpen ||
+    isScheduleBatchModalOpen ||
     isWeatherModalOpen ||
     isDreamLinksModalOpen ||
     isQuickShortcutsModalOpen ||
@@ -30933,7 +31597,7 @@ time: "", location: "",
                       document.getElementById(`weekly-day-${today}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
                     }, 120);
                   }}
-                  className="px-2 py-1 rounded-lg bg-stone-900 text-white text-[11.5px] font-extrabold whitespace-nowrap"
+                  className="px-2 py-1 rounded-lg bg-[#3F624D] hover:bg-[#324E3D] text-white text-[11.5px] font-extrabold whitespace-nowrap"
                 >
                   오늘로
                 </button>
@@ -31017,17 +31681,19 @@ time: "", location: "",
               <button
                 type="button"
                 onClick={handleOpenMealCopyModal}
-                className="py-1.5 px-2.5 rounded-xl bg-[#EEF3EE] hover:bg-[#DFE9E0] text-[#35503C] border border-[#C9D8CC] text-[12.5px] font-extrabold whitespace-nowrap shrink-0"
+                className="py-1.5 px-2.5 rounded-xl bg-[#EEF3EE] hover:bg-[#DFE9E0] text-[#35503C] border border-[#C9D8CC] text-[12px] font-extrabold whitespace-nowrap shrink-0"
+                title="식단 골라서 복사"
               >
-                📋 식단 복사
+                📋 복사
               </button>
               {canEditTab("daily") && (
                 <button
                   type="button"
-                  onClick={() => handleOpenMealBulkDelete({ month: selectedDate.slice(0, 7) })}
-                  className="py-1.5 px-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[12.5px] font-extrabold whitespace-nowrap shrink-0"
+                  onClick={() => openMealBatchModal("add")}
+                  className="py-1.5 px-2.5 rounded-xl bg-[#3F624D] hover:bg-[#324E3D] text-white text-[12px] font-extrabold whitespace-nowrap shrink-0"
+                  title="특정 일자 식단 일괄 추가·수정·삭제"
                 >
-                  🗑️ 일괄삭제
+                  ☑️ 일괄
                 </button>
               )}
             </div>
@@ -31165,7 +31831,7 @@ time: "", location: "",
                       <button
                         type="button"
                         onClick={() => {
-                          const h = new Date().getHours();
+                          const h = getKstNowParts().hour;
                           const smartSlot =
                             h >= 5 && h < 10 ? "아침" : h >= 10 && h < 14 ? "점심" : h >= 14 && h < 17 ? "오후간식" : h >= 17 && h < 21 ? "저녁" : "야식";
                           setEditingMeal(null);
@@ -31176,7 +31842,7 @@ time: "", location: "",
                             members: selectedMember === "전체" ? ["수혁", "아리나"] : [selectedMember],
                             ingredients: [],
                             note: "",
-                            sourceType: "집밥/온가족식",
+                            sourceType: mealSourceTypes[0] || "집밥/온가족식",
                             cost: "",
                             mealStatus: "recorded"
                           });
@@ -31206,7 +31872,7 @@ time: "", location: "",
                             members: selectedMember === "전체" ? ["수혁", "아리나"] : [selectedMember],
                             ingredients: [],
                             note: "",
-                            sourceType: "집밥/온가족식",
+                            sourceType: mealSourceTypes[0] || "집밥/온가족식",
                             cost: "",
                             mealStatus: "recorded"
                           });
@@ -33296,6 +33962,16 @@ time: "", location: "",
                             <span>CSV</span>
                           </button>
                         )}
+                        {(canEditTab("schedule") || (isAdminUnlocked && effectiveScope === "private")) && (
+                          <button
+                            type="button"
+                            onClick={() => openScheduleBatchModal("add")}
+                            className="px-2 py-1.5 rounded-xl bg-[#EEF3EE] hover:bg-[#DFE9E0] text-[#35503C] border border-[#C9D8CC] text-[11px] font-extrabold whitespace-nowrap shrink-0"
+                            title="특정 일자 일정·할 일 일괄 추가·수정·삭제"
+                          >
+                            ☑️ 일괄
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => {
@@ -33323,7 +33999,7 @@ time: "", location: "",
                               setIsScheduleModalOpen(true);
                             }
                           }}
-                          className="px-2.5 py-1.5 rounded-xl bg-stone-900 hover:bg-stone-800 text-white text-[11.5px] font-extrabold whitespace-nowrap flex items-center gap-0.5 shadow-sm"
+                          className="px-2.5 py-1.5 rounded-xl bg-[#3F624D] hover:bg-[#324E3D] text-white text-[11.5px] font-extrabold whitespace-nowrap shrink-0 flex items-center gap-0.5 shadow-sm"
                         >
                           <Plus className="w-3.5 h-3.5" />
                           <span>추가</span>
@@ -35652,6 +36328,16 @@ time: "", location: "",
                   >
                     📋
                   </button>
+                  {canEditTab("schedule") && (
+                    <button
+                      type="button"
+                      onClick={() => openScheduleBatchModal("edit")}
+                      className="h-7 px-2 rounded-lg bg-[#EEF3EE] hover:bg-[#DFE9E0] border border-[#C9D8CC] text-[#35503C] text-[10.5px] font-extrabold whitespace-nowrap shrink-0"
+                      title="특정 일자 할 일·일정 일괄 추가·수정·삭제"
+                    >
+                      ☑️ 일괄
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -35701,7 +36387,7 @@ time: "", location: "",
                       {
                         label: "주말",
                         offset: (() => {
-                          const d = new Date().getDay();
+                          const d = getKstDayOfWeek(getTodayStr());
                           return d === 6 ? 0 : d === 0 ? 0 : 6 - d;
                         })()
                       }
@@ -45573,7 +46259,7 @@ time: "", location: "",
                   <div className="text-[11px] font-extrabold text-stone-400">
                     {nextAlarmObj ? `다음 알람 · ${formatAlarm12h(nextAlarmObj.time).ampm} ${formatAlarm12h(nextAlarmObj.time).timeText} (${nextAlarmObj.label || "모닝콜"})` : "알람 대기 중"}
                   </div>
-                  <h2 className="text-[16px] font-black text-stone-900 tracking-tight mt-0.5 leading-snug">
+                  <h2 className="text-[15px] font-black text-stone-900 tracking-tight mt-0.5 leading-snug">
                     {nextCountdownText}
                   </h2>
                 </div>
@@ -51199,7 +51885,7 @@ time: "", location: "",
                             m.val < m.p3 || m.val > m.p97
                               ? "bg-amber-100 text-amber-900"
                               : tone === "emerald"
-                              ? "bg-emerald-100 text-emerald-800"
+                              ? "bg-[#EEF3EE] text-[#35503C]"
                               : tone === "amber"
                               ? "bg-amber-100 text-amber-800"
                               : "bg-[#EEF3EE] text-[#35503C]"
@@ -51209,7 +51895,7 @@ time: "", location: "",
                         </div>
                         <div className="relative h-2 rounded-full bg-stone-200 overflow-visible">
                           <div
-                            className={`h-full rounded-full ${tone === "emerald" ? "bg-emerald-500" : tone === "amber" ? "bg-amber-500" : "bg-[#3F624D]"}`}
+                            className={`h-full rounded-full ${tone === "emerald" ? "bg-[#3F624D]" : tone === "amber" ? "bg-amber-500" : "bg-[#3F624D]"}`}
                             style={{ width: `${barPct}%` }}
                           />
                           <div
@@ -61853,7 +62539,7 @@ time: "", location: "",
                   <button
                     type="button"
                     onClick={async () => {
-                      const y = new Date().getFullYear();
+                      const y = getKstNowParts().year;
                       showToast("🇰🇷 한국 공휴일 정보를 최신화하는 중...");
                       await fetchKoreanHolidaysForYears([y - 1, y, y + 1], true);
                       showToast("🇰🇷 한국 공휴일 최신 동기화 완료!");
@@ -61972,10 +62658,10 @@ time: "", location: "",
                     key={opt.id}
                     type="button"
                     onClick={() => setAiProvider(opt.id)}
-                    className={`py-1.5 rounded-xl text-[11.5px] font-extrabold border ${
+                    className={`py-1.5 rounded-xl text-[11.5px] font-extrabold border whitespace-nowrap transition ${
                       aiProvider === opt.id
-                        ? "bg-stone-900 text-white border-stone-900"
-                        : "bg-white text-stone-600 border-stone-300"
+                        ? "bg-[#3F624D] text-white border-[#3F624D]"
+                        : "bg-white text-stone-600 border-stone-300 hover:bg-stone-50"
                     }`}
                   >
                     {opt.label}
@@ -61983,13 +62669,39 @@ time: "", location: "",
                 ))}
               </div>
 
+              <div className="grid grid-cols-2 gap-1.5">
+                <div className="min-w-0">
+                  <label className="block text-[10px] font-extrabold text-stone-500 mb-0.5 truncate">OpenAI 모델 선택</label>
+                  <select
+                    value={aiOpenaiModel}
+                    onChange={(e) => setAiOpenaiModel(e.target.value)}
+                    className="w-full h-7 px-1.5 rounded-lg border border-stone-300 bg-white text-[10.5px] font-bold text-stone-800 min-w-0 truncate"
+                  >
+                    {AI_OPENAI_MODEL_OPTIONS.map((m) => (
+                      <option key={m.id} value={m.id}>{m.label}</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="min-w-0">
+                  <label className="block text-[10px] font-extrabold text-stone-500 mb-0.5 truncate">Gemini 모델 선택</label>
+                  <select
+                    value={aiGeminiModel}
+                    onChange={(e) => setAiGeminiModel(e.target.value)}
+                    className="w-full h-7 px-1.5 rounded-lg border border-stone-300 bg-white text-[10.5px] font-bold text-stone-800 min-w-0 truncate"
+                  >
+                    {AI_GEMINI_MODEL_OPTIONS.map((m) => (
+                      <option key={m.id} value={m.id}>{m.label}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
 
               <div>
                 <div className="flex items-center justify-between mb-1">
                   <label className="text-[11.5px] font-bold text-stone-600">
                     🟢 OpenAI GPT API 키
                   </label>
-                  <span className={`text-[10.5px] font-extrabold px-1.5 py-0.5 rounded ${openaiApiKey ? "bg-emerald-100 text-emerald-800" : "bg-stone-200 text-stone-500"} whitespace-nowrap`}>
+                  <span className={`text-[10.5px] font-extrabold px-1.5 py-0.5 rounded ${openaiApiKey ? "bg-[#EEF3EE] text-[#35503C] border border-[#C9D8CC]" : "bg-stone-200 text-stone-500"} whitespace-nowrap`}>
                     {openaiApiKey ? "✅ 저장됨" : "미입력"}
                   </span>
                 </div>
@@ -62008,7 +62720,7 @@ time: "", location: "",
                   <label className="text-[11.5px] font-bold text-stone-600">
                     🔵 Google Gemini API 키
                   </label>
-                  <span className={`text-[10.5px] font-extrabold px-1.5 py-0.5 rounded ${geminiApiKey ? "bg-emerald-100 text-emerald-800" : "bg-stone-200 text-stone-500"} whitespace-nowrap`}>
+                  <span className={`text-[10.5px] font-extrabold px-1.5 py-0.5 rounded ${geminiApiKey ? "bg-[#EEF3EE] text-[#35503C] border border-[#C9D8CC]" : "bg-stone-200 text-stone-500"} whitespace-nowrap`}>
                     {geminiApiKey ? "✅ 저장됨" : "미입력"}
                   </span>
                 </div>
@@ -62023,7 +62735,7 @@ time: "", location: "",
 
 
               {aiDiagStatus && (
-                <div className="p-2 rounded-lg bg-white border border-amber-300 text-[10.5px] font-bold text-stone-800 whitespace-pre-line">
+                <div className="p-2 rounded-lg bg-white border border-[#C9D8CC] text-[10.5px] font-bold text-stone-800 whitespace-pre-line">
                   {aiDiagStatus}
                 </div>
               )}
@@ -62033,10 +62745,10 @@ time: "", location: "",
                 <button
                   type="button"
                   onClick={() => {
-                    handleSaveApiKey(tempKeyInput, tempOpenaiKeyInput, aiProvider);
-                    setAiDiagStatus(`✅ 설정이 저장되었습니다! (엔진: ${aiProvider}, OpenAI: ${tempOpenaiKeyInput ? "입력됨" : "없음"}, Gemini: ${tempKeyInput ? "입력됨" : "없음"})`);
+                    handleSaveApiKey(tempKeyInput, tempOpenaiKeyInput, aiProvider, aiOpenaiModel, aiGeminiModel);
+                    setAiDiagStatus(`✅ 설정이 저장되었습니다! (엔진: ${aiProvider}, GPT: ${aiOpenaiModel}, Gemini: ${aiGeminiModel})`);
                   }}
-                  className="py-1.5 rounded-lg bg-stone-800 text-white text-[11px] font-extrabold whitespace-nowrap"
+                  className="py-1.5 rounded-lg bg-[#EEF3EE] hover:bg-[#DFE9E0] text-[#35503C] border border-[#C9D8CC] text-[11px] font-extrabold whitespace-nowrap"
                 >
                   AI 설정 저장
                 </button>
@@ -62071,7 +62783,7 @@ time: "", location: "",
                       key={log.id}
                       className={`p-1.5 rounded-lg text-[10px] border ${
                         log.ok
-                          ? "bg-emerald-50 border-emerald-200 text-emerald-900"
+                          ? "bg-[#EEF3EE]/70 border-[#C9D8CC] text-[#2F523E]"
                           : "bg-rose-50 border-rose-200 text-rose-900"
                       }`}
                     >
@@ -62088,13 +62800,13 @@ time: "", location: "",
 
             <div className="p-2.5 rounded-xl bg-stone-50 border border-stone-200 space-y-1.5">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-black text-stone-800">
+                <span className="text-[11px] font-black text-stone-800 truncate min-w-0">
                   🧪 핵심 로직 자가진단 (단위·날짜·매칭·완성도)
                 </span>
                 <button
                   type="button"
                   onClick={runCoreLogicSelfTests}
-                  className="px-2 py-1 rounded-lg bg-stone-900 text-white text-[10.5px] font-extrabold shrink-0 whitespace-nowrap"
+                  className="px-2 py-1 rounded-lg bg-[#3F624D] hover:bg-[#324E3D] text-white text-[10.5px] font-extrabold shrink-0 whitespace-nowrap"
                 >
                   테스트 실행
                 </button>
@@ -62955,6 +63667,889 @@ time: "", location: "",
       })()}
 
 
+      {/* [신규 v14.86] ☑️ 식단표 특정일자 일괄 추가·수정·삭제 모달 */}
+      {isMealBatchModalOpen && (() => {
+        const addMealBatchDate = (dStr) => {
+          if (!dStr) return;
+          setMealBatchDates((prev) => Array.from(new Set([...prev, dStr])).sort());
+        };
+        const applyMealBatchRange = () => {
+          const added = expandDateRangeByWeekdays(mealBatchRangeStart, mealBatchRangeEnd, mealBatchWeekdays);
+          if (added.length === 0) { showToast("기간 또는 요일 조건에 해당하는 날짜가 없습니다."); return; }
+          setMealBatchDates((prev) => Array.from(new Set([...prev, ...added])).sort());
+          showToast(`📅 ${added.length}개 날짜가 선택되었습니다.`);
+        };
+        const dateSet = new Set(mealBatchDates);
+        const filteredMeals = meals
+          .filter((m) => {
+            if (dateSet.size > 0 && !dateSet.has(m.date)) return false;
+            if (mealBatchFilter.slot !== "전체" && m.slot !== mealBatchFilter.slot) return false;
+            if (mealBatchFilter.member !== "전체" && !toSafeArray(m.members).includes(mealBatchFilter.member)) return false;
+            if (mealBatchFilter.sourceType !== "전체" && (m.sourceType || "") !== mealBatchFilter.sourceType) return false;
+            const q = mealBatchFilter.query.trim().toLowerCase();
+            if (q && !String(m.menu || "").toLowerCase().includes(q)) return false;
+            return true;
+          })
+          .sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.slot).localeCompare(String(b.slot)));
+
+        return (
+          <div
+            className="fixed inset-0 bg-black/50 z-[60] flex items-center justify-center p-3"
+            onClick={() => !isMealBatchRunning && setIsMealBatchModalOpen(false)}
+          >
+            <div
+              className="bg-white rounded-2xl max-w-md w-full p-4 space-y-3 max-h-[88vh] flex flex-col shadow-2xl border border-stone-200"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-[13.5px] font-black text-stone-900 truncate">☑️ 식단표 일괄 추가·수정·삭제</h3>
+                <button
+                  type="button"
+                  onClick={() => !isMealBatchRunning && setIsMealBatchModalOpen(false)}
+                  className="h-7 w-7 rounded-lg bg-stone-100 hover:bg-stone-200 text-stone-600 flex items-center justify-center shrink-0"
+                  aria-label="닫기"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-3 gap-1 bg-stone-100 p-1 rounded-xl shrink-0">
+                {[
+                  { id: "add", label: "+ 일괄 추가" },
+                  { id: "edit", label: "✏️ 일괄 수정" },
+                  { id: "delete", label: "🗑️ 일괄 삭제" }
+                ].map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => { setMealBatchTab(t.id); setMealBatchSelectedIds([]); }}
+                    className={`py-1.5 rounded-lg text-[11.5px] font-extrabold whitespace-nowrap transition ${
+                      mealBatchTab === t.id ? "bg-[#3F624D] text-white shadow-sm" : "text-stone-600 hover:text-stone-900"
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex-1 overflow-y-auto space-y-2.5 pr-0.5">
+                <div className="p-2.5 rounded-xl bg-[#FAF8F3] border border-stone-200 space-y-2">
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span className="text-[11.5px] font-black text-stone-800">📅 대상 일자 지정 ({mealBatchDates.length}일)</span>
+                    {mealBatchDates.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setMealBatchDates([])}
+                        className="text-[10.5px] font-bold text-stone-500 hover:text-rose-600 whitespace-nowrap"
+                      >
+                        전체 해제
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="date"
+                      value={mealBatchDateInput}
+                      onChange={(e) => setMealBatchDateInput(e.target.value)}
+                      className="flex-1 min-w-0 h-8 px-2 rounded-lg border border-stone-200 bg-white text-[11.5px] font-bold"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => addMealBatchDate(mealBatchDateInput)}
+                      className="h-8 px-2.5 rounded-lg bg-[#3F624D] text-white text-[11px] font-extrabold whitespace-nowrap shrink-0"
+                    >
+                      + 날짜추가
+                    </button>
+                  </div>
+                  <div className="flex flex-wrap gap-1">
+                    {[
+                      { label: "오늘", fn: () => addMealBatchDate(getTodayStr()) },
+                      { label: "내일", fn: () => addMealBatchDate(getOffsetDateStr(getTodayStr(), 1)) },
+                      { label: "이번주 평일", fn: () => setMealBatchDates((p) => Array.from(new Set([...p, ...getKstWeekDates(getTodayStr()).slice(0, 5)])).sort()) },
+                      { label: "이번주 주말", fn: () => setMealBatchDates((p) => Array.from(new Set([...p, ...getKstWeekDates(getTodayStr()).slice(5, 7)])).sort()) }
+                    ].map((q) => (
+                      <button
+                        key={q.label}
+                        type="button"
+                        onClick={q.fn}
+                        className="px-2 py-0.5 rounded-md bg-white border border-stone-200 text-[10.5px] font-extrabold text-stone-700 whitespace-nowrap"
+                      >
+                        + {q.label}
+                      </button>
+                    ))}
+                  </div>
+                  <details className="text-[11px]">
+                    <summary className="cursor-pointer font-extrabold text-[#35503C] select-none">📆 기간 범위 + 요일로 한 번에 채우기</summary>
+                    <div className="mt-1.5 space-y-1.5 pt-1.5 border-t border-stone-200">
+                      <div className="flex items-center gap-1">
+                        <input type="date" value={mealBatchRangeStart} onChange={(e) => setMealBatchRangeStart(e.target.value)} className="flex-1 min-w-0 h-7 px-1.5 rounded border border-stone-200 bg-white text-[10.5px] font-bold" />
+                        <span className="text-stone-400 font-bold">~</span>
+                        <input type="date" value={mealBatchRangeEnd} onChange={(e) => setMealBatchRangeEnd(e.target.value)} className="flex-1 min-w-0 h-7 px-1.5 rounded border border-stone-200 bg-white text-[10.5px] font-bold" />
+                      </div>
+                      <div className="flex items-center justify-between gap-1">
+                        <div className="flex gap-0.5">
+                          {WEEKDAY_KO.map((wLabel, dow) => {
+                            const on = mealBatchWeekdays.includes(dow);
+                            return (
+                              <button
+                                key={wLabel}
+                                type="button"
+                                onClick={() => setMealBatchWeekdays((p) => on ? p.filter((x) => x !== dow) : [...p, dow])}
+                                className={`w-6 h-6 rounded text-[10px] font-extrabold border ${on ? "bg-[#3F624D] text-white border-[#3F624D]" : "bg-white text-stone-600 border-stone-200"}`}
+                              >
+                                {wLabel}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={applyMealBatchRange}
+                          className="h-6 px-2 rounded bg-[#EEF3EE] text-[#35503C] border border-[#C9D8CC] text-[10px] font-extrabold whitespace-nowrap shrink-0"
+                        >
+                          범위 채우기
+                        </button>
+                      </div>
+                    </div>
+                  </details>
+                  {mealBatchDates.length > 0 && (
+                    <div className="flex flex-wrap gap-1 max-h-20 overflow-y-auto pt-0.5">
+                      {mealBatchDates.map((d) => (
+                        <button
+                          key={d}
+                          type="button"
+                          onClick={() => setMealBatchDates((p) => p.filter((x) => x !== d))}
+                          className="px-1.5 py-0.5 rounded-md bg-[#EEF3EE] text-[#35503C] border border-[#C9D8CC] text-[10.5px] font-extrabold whitespace-nowrap"
+                          title="눌러서 제외"
+                        >
+                          {d.slice(5)}({getDayName(d)}) ×
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {mealBatchTab === "add" && (
+                  <div className="p-2.5 rounded-xl bg-white border border-stone-200 space-y-2">
+                    <div className="grid grid-cols-3 gap-1">
+                      {MEAL_SLOTS.map((s) => (
+                        <button
+                          key={s.id}
+                          type="button"
+                          onClick={() => setMealBatchAddForm((p) => ({ ...p, slot: s.id }))}
+                          className={`py-1 px-1 rounded-lg text-[11px] font-extrabold border whitespace-nowrap ${
+                            mealBatchAddForm.slot === s.id ? "bg-[#3F624D] text-white border-[#3F624D]" : "bg-stone-50 text-stone-700 border-stone-200"
+                          }`}
+                        >
+                          {s.icon} {s.shortLabel}
+                        </button>
+                      ))}
+                    </div>
+                    <input
+                      type="text"
+                      value={mealBatchAddForm.menu}
+                      onChange={(e) => setMealBatchAddForm((p) => ({ ...p, menu: e.target.value }))}
+                      placeholder="일괄 추가할 메뉴명 (예: 미역국 + 계란찜)"
+                      className="w-full h-9 px-2.5 rounded-xl border border-stone-200 bg-stone-50 text-[12.5px] font-bold"
+                    />
+                    {(favoriteSingleMenus.length > 0 || recipes.length > 0) && (
+                      <div className="flex flex-wrap gap-1 max-h-16 overflow-y-auto">
+                        {favoriteSingleMenus.slice(0, 6).map((fav) => (
+                          <button
+                            key={`fav-${fav}`}
+                            type="button"
+                            onClick={() => setMealBatchAddForm((p) => ({ ...p, menu: p.menu ? `${p.menu} + ${fav}` : fav }))}
+                            className="px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-900 text-[10px] font-extrabold whitespace-nowrap"
+                          >
+                            ⭐ {fav}
+                          </button>
+                        ))}
+                        {recipes.slice(0, 4).map((r) => (
+                          <button
+                            key={`rec-${r.id}`}
+                            type="button"
+                            onClick={() => setMealBatchAddForm((p) => ({ ...p, menu: r.title }))}
+                            className="px-2 py-0.5 rounded-full bg-[#EEF3EE] border border-[#C9D8CC] text-[#35503C] text-[10px] font-extrabold whitespace-nowrap"
+                          >
+                            📖 {r.title}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    <div className="grid grid-cols-4 gap-1">
+                      {FAMILY_MEMBERS.map((m) => {
+                        const on = mealBatchAddForm.members.includes(m.id);
+                        return (
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={() => setMealBatchAddForm((p) => ({
+                              ...p,
+                              members: on ? p.members.filter((x) => x !== m.id) : [...p.members, m.id]
+                            }))}
+                            className={`py-1 rounded-lg text-[11px] font-extrabold border whitespace-nowrap ${
+                              on ? "bg-[#3F624D] text-white border-[#3F624D]" : "bg-stone-50 text-stone-600 border-stone-200"
+                            }`}
+                          >
+                            {m.name}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <select
+                        value={mealBatchAddForm.sourceType}
+                        onChange={(e) => setMealBatchAddForm((p) => ({ ...p, sourceType: e.target.value }))}
+                        className="h-8 px-2 rounded-lg border border-stone-200 bg-stone-50 text-[11px] font-bold min-w-0 truncate"
+                      >
+                        {mealSourceTypes.map((st) => <option key={st} value={st}>{st}</option>)}
+                      </select>
+                      <select
+                        value={mealBatchAddForm.mealStatus}
+                        onChange={(e) => setMealBatchAddForm((p) => ({ ...p, mealStatus: e.target.value }))}
+                        className="h-8 px-2 rounded-lg border border-stone-200 bg-stone-50 text-[11px] font-bold min-w-0"
+                      >
+                        <option value="planned">📅 계획 식단</option>
+                        <option value="recorded">📝 실제 기록</option>
+                      </select>
+                    </div>
+                    <div className="grid grid-cols-3 gap-1">
+                      {[
+                        { id: "skip", label: "중복 건너뛰기" },
+                        { id: "add", label: "그대로 추가" },
+                        { id: "replace", label: "기존 끼니 교체" }
+                      ].map((dm) => (
+                        <button
+                          key={dm.id}
+                          type="button"
+                          onClick={() => setMealBatchAddForm((p) => ({ ...p, dupMode: dm.id }))}
+                          className={`py-1 rounded-lg text-[10.5px] font-extrabold border whitespace-nowrap ${
+                            mealBatchAddForm.dupMode === dm.id ? "bg-stone-800 text-white border-stone-800" : "bg-white text-stone-600 border-stone-200"
+                          }`}
+                        >
+                          {dm.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {(mealBatchTab === "edit" || mealBatchTab === "delete") && (
+                  <div className="space-y-2">
+                    <div className="p-2 rounded-xl bg-white border border-stone-200 space-y-1.5">
+                      <div className="grid grid-cols-3 gap-1">
+                        <select
+                          value={mealBatchFilter.slot}
+                          onChange={(e) => setMealBatchFilter((p) => ({ ...p, slot: e.target.value }))}
+                          className="h-7 px-1.5 rounded-lg border border-stone-200 text-[10.5px] font-bold min-w-0"
+                        >
+                          <option value="전체">전체 끼니</option>
+                          {MEAL_SLOTS.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
+                        </select>
+                        <select
+                          value={mealBatchFilter.member}
+                          onChange={(e) => setMealBatchFilter((p) => ({ ...p, member: e.target.value }))}
+                          className="h-7 px-1.5 rounded-lg border border-stone-200 text-[10.5px] font-bold min-w-0"
+                        >
+                          <option value="전체">전체 가족</option>
+                          {FAMILY_MEMBERS.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+                        </select>
+                        <select
+                          value={mealBatchFilter.sourceType}
+                          onChange={(e) => setMealBatchFilter((p) => ({ ...p, sourceType: e.target.value }))}
+                          className="h-7 px-1.5 rounded-lg border border-stone-200 text-[10.5px] font-bold min-w-0 truncate"
+                        >
+                          <option value="전체">전체 구분</option>
+                          {mealSourceTypes.map((st) => <option key={st} value={st}>{st}</option>)}
+                        </select>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="text"
+                          value={mealBatchFilter.query}
+                          onChange={(e) => setMealBatchFilter((p) => ({ ...p, query: e.target.value }))}
+                          placeholder="메뉴명 검색..."
+                          className="flex-1 min-w-0 h-7 px-2 rounded-lg border border-stone-200 text-[11px] font-semibold"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setMealBatchSelectedIds(
+                            mealBatchSelectedIds.length === filteredMeals.length && filteredMeals.length > 0
+                              ? []
+                              : filteredMeals.map((m) => m.id)
+                          )}
+                          className="h-7 px-2 rounded-lg bg-[#EEF3EE] text-[#35503C] text-[10.5px] font-extrabold whitespace-nowrap shrink-0"
+                        >
+                          {mealBatchSelectedIds.length === filteredMeals.length && filteredMeals.length > 0 ? "전체해제" : `전체선택 (${filteredMeals.length})`}
+                        </button>
+                      </div>
+                      <div className="max-h-36 overflow-y-auto space-y-1">
+                        {filteredMeals.length === 0 ? (
+                          <div className="py-3 text-center text-[11px] font-bold text-stone-400">조건에 맞는 식단이 없습니다.</div>
+                        ) : filteredMeals.map((m) => {
+                          const checked = mealBatchSelectedIds.includes(m.id);
+                          return (
+                            <button
+                              key={m.id}
+                              type="button"
+                              onClick={() => setMealBatchSelectedIds((p) => checked ? p.filter((x) => x !== m.id) : [...p, m.id])}
+                              className={`w-full px-2 py-1.5 rounded-lg border text-left flex items-center gap-1.5 text-[11px] ${
+                                checked ? "bg-[#EEF3EE] border-[#3F624D] text-stone-900" : "bg-stone-50 border-stone-200 text-stone-600"
+                              }`}
+                            >
+                              <span className={`w-4 h-4 rounded flex items-center justify-center text-[10px] font-black shrink-0 ${checked ? "bg-[#3F624D] text-white" : "bg-white border border-stone-300"}`}>
+                                {checked ? "✓" : ""}
+                              </span>
+                              <span className="font-bold text-stone-500 shrink-0">{m.date.slice(5)}·{m.slot}</span>
+                              <span className="font-extrabold truncate flex-1 min-w-0">{m.menu}</span>
+                              <span className="text-[10px] text-stone-400 shrink-0">{toSafeArray(m.members).join(",")}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {mealBatchTab === "edit" && (
+                      <div className="p-2.5 rounded-xl bg-[#FAF8F3] border border-stone-200 space-y-1.5">
+                        <div className="text-[11px] font-black text-stone-800">변경할 속성 (비워두면 유지)</div>
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <select value={mealBatchEditPatch.slot} onChange={(e) => setMealBatchEditPatch((p) => ({ ...p, slot: e.target.value }))} className="h-7 px-2 rounded-lg border border-stone-200 bg-white text-[10.5px] font-bold">
+                            <option value="">끼니 유지</option>
+                            {MEAL_SLOTS.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
+                          </select>
+                          <select value={mealBatchEditPatch.mealStatus} onChange={(e) => setMealBatchEditPatch((p) => ({ ...p, mealStatus: e.target.value }))} className="h-7 px-2 rounded-lg border border-stone-200 bg-white text-[10.5px] font-bold">
+                            <option value="">상태 유지</option>
+                            <option value="planned">📅 계획 식단</option>
+                            <option value="recorded">📝 실제 기록</option>
+                          </select>
+                          <select value={mealBatchEditPatch.sourceType} onChange={(e) => setMealBatchEditPatch((p) => ({ ...p, sourceType: e.target.value }))} className="h-7 px-2 rounded-lg border border-stone-200 bg-white text-[10.5px] font-bold truncate">
+                            <option value="">식사구분 유지</option>
+                            {mealSourceTypes.map((st) => <option key={st} value={st}>{st}</option>)}
+                          </select>
+                          <select value={mealBatchEditPatch.shiftDays} onChange={(e) => setMealBatchEditPatch((p) => ({ ...p, shiftDays: e.target.value }))} className="h-7 px-2 rounded-lg border border-stone-200 bg-white text-[10.5px] font-bold">
+                            <option value="0">날짜 이동 안함</option>
+                            <option value="-7">-7일 (1주 전)</option>
+                            <option value="-1">-1일 (하루 전)</option>
+                            <option value="1">+1일 (내일)</option>
+                            <option value="7">+7일 (1주 뒤)</option>
+                          </select>
+                        </div>
+                        <div className="grid grid-cols-4 gap-1">
+                          {FAMILY_MEMBERS.map((m) => {
+                            const on = mealBatchEditPatch.members.includes(m.id);
+                            return (
+                              <button
+                                key={m.id}
+                                type="button"
+                                onClick={() => setMealBatchEditPatch((p) => ({
+                                  ...p,
+                                  members: on ? p.members.filter((x) => x !== m.id) : [...p.members, m.id]
+                                }))}
+                                className={`py-1 rounded-lg text-[10.5px] font-extrabold border whitespace-nowrap ${
+                                  on ? "bg-[#3F624D] text-white border-[#3F624D]" : "bg-white text-stone-600 border-stone-200"
+                                }`}
+                              >
+                                {m.name}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex gap-2 pt-1 shrink-0">
+                {mealBatchTab === "add" && (
+                  <button
+                    type="button"
+                    disabled={isMealBatchRunning}
+                    onClick={handleMealBatchAdd}
+                    className="flex-1 py-2.5 rounded-xl bg-[#3F624D] hover:bg-[#324E3D] disabled:opacity-50 text-white text-[12.5px] font-black whitespace-nowrap"
+                  >
+                    {isMealBatchRunning ? "처리 중..." : `✅ ${mealBatchDates.length}일 일괄 추가`}
+                  </button>
+                )}
+                {mealBatchTab === "edit" && (
+                  <button
+                    type="button"
+                    disabled={isMealBatchRunning || mealBatchSelectedIds.length === 0}
+                    onClick={handleMealBatchEdit}
+                    className="flex-1 py-2.5 rounded-xl bg-[#3F624D] hover:bg-[#324E3D] disabled:opacity-50 text-white text-[12.5px] font-black whitespace-nowrap"
+                  >
+                    {isMealBatchRunning ? "처리 중..." : `✏️ 선택 ${mealBatchSelectedIds.length}건 일괄 수정`}
+                  </button>
+                )}
+                {mealBatchTab === "delete" && (
+                  <button
+                    type="button"
+                    disabled={isMealBatchRunning || mealBatchSelectedIds.length === 0}
+                    onClick={handleMealBatchDelete}
+                    className="flex-1 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-[12.5px] font-black whitespace-nowrap"
+                  >
+                    {isMealBatchRunning ? "삭제 중..." : `🗑️ 선택 ${mealBatchSelectedIds.length}건 일괄 삭제`}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={isMealBatchRunning}
+                  onClick={() => setIsMealBatchModalOpen(false)}
+                  className="px-4 py-2.5 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-700 text-[12.5px] font-extrabold whitespace-nowrap"
+                >
+                  닫기
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+
+      {/* [신규 v14.86] ☑️ 일정·할 일 특정일자 일괄 추가·수정·삭제 모달 */}
+      {isScheduleBatchModalOpen && (() => {
+        const isPriv = schBatchScope === "private" && isAdminUnlocked;
+        const addSchBatchDate = (dStr) => {
+          if (!dStr) return;
+          setSchBatchDates((prev) => Array.from(new Set([...prev, dStr])).sort());
+        };
+        const applySchBatchRange = () => {
+          const added = expandDateRangeByWeekdays(schBatchRangeStart, schBatchRangeEnd, schBatchWeekdays);
+          if (added.length === 0) { showToast("기간 또는 요일 조건에 해당하는 날짜가 없습니다."); return; }
+          setSchBatchDates((prev) => Array.from(new Set([...prev, ...added])).sort());
+          showToast(`📅 ${added.length}개 날짜가 선택되었습니다.`);
+        };
+        const dateSet = new Set(schBatchDates);
+        const sourceList = isPriv ? myPrivateScheduleIndex.all : schedules;
+        const filteredSchedules = sourceList
+          .filter((s) => {
+            const sDate = String(s.date || "").slice(0, 10);
+            if (dateSet.size > 0 && !dateSet.has(sDate)) return false;
+            if (schBatchFilter.category !== "전체" && s.category !== schBatchFilter.category) return false;
+            if (schBatchFilter.doneMode === "active" && s.done) return false;
+            if (schBatchFilter.doneMode === "done" && !s.done) return false;
+            const q = schBatchFilter.query.trim().toLowerCase();
+            if (q && !String(s.title || "").toLowerCase().includes(q) && !String(s.memo || "").toLowerCase().includes(q)) return false;
+            return true;
+          })
+          .sort((a, b) => String(a.date || "").localeCompare(String(b.date || "")));
+
+        return (
+          <div
+            className="fixed inset-0 bg-black/50 z-[60] flex items-center justify-center p-3"
+            onClick={() => !isScheduleBatchRunning && setIsScheduleBatchModalOpen(false)}
+          >
+            <div
+              className="bg-white rounded-2xl max-w-md w-full p-4 space-y-3 max-h-[88vh] flex flex-col shadow-2xl border border-stone-200"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-[13.5px] font-black text-stone-900 truncate">☑️ 일정·할 일 일괄 추가·수정·삭제</h3>
+                <button
+                  type="button"
+                  onClick={() => !isScheduleBatchRunning && setIsScheduleBatchModalOpen(false)}
+                  className="h-7 w-7 rounded-lg bg-stone-100 hover:bg-stone-200 text-stone-600 flex items-center justify-center shrink-0"
+                  aria-label="닫기"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {isAdminUnlocked && (
+                <div className="grid grid-cols-2 gap-1 bg-stone-100 p-1 rounded-xl shrink-0">
+                  {[
+                    { id: "family", label: "🏠 가족 일정" },
+                    { id: "private", label: `🔒 ${currentAdminOwner} 개인일정` }
+                  ].map((sc) => (
+                    <button
+                      key={sc.id}
+                      type="button"
+                      onClick={() => { setSchBatchScope(sc.id); setSchBatchSelectedIds([]); }}
+                      className={`py-1 rounded-lg text-[11px] font-extrabold whitespace-nowrap ${
+                        schBatchScope === sc.id ? "bg-white text-stone-900 shadow-sm" : "text-stone-500"
+                      }`}
+                    >
+                      {sc.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              <div className="grid grid-cols-3 gap-1 bg-stone-100 p-1 rounded-xl shrink-0">
+                {[
+                  { id: "add", label: "+ 일괄 추가" },
+                  { id: "edit", label: "✏️ 일괄 수정" },
+                  { id: "delete", label: "🗑️ 일괄 삭제" }
+                ].map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => { setSchBatchTab(t.id); setSchBatchSelectedIds([]); }}
+                    className={`py-1.5 rounded-lg text-[11.5px] font-extrabold whitespace-nowrap transition ${
+                      schBatchTab === t.id ? "bg-[#3F624D] text-white shadow-sm" : "text-stone-600 hover:text-stone-900"
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex-1 overflow-y-auto space-y-2.5 pr-0.5">
+                <div className="p-2.5 rounded-xl bg-[#FAF8F3] border border-stone-200 space-y-2">
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span className="text-[11.5px] font-black text-stone-800">📅 대상 일자 지정 ({schBatchDates.length}일)</span>
+                    {schBatchDates.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setSchBatchDates([])}
+                        className="text-[10.5px] font-bold text-stone-500 hover:text-rose-600 whitespace-nowrap"
+                      >
+                        전체 해제
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="date"
+                      value={schBatchDateInput}
+                      onChange={(e) => setSchBatchDateInput(e.target.value)}
+                      className="flex-1 min-w-0 h-8 px-2 rounded-lg border border-stone-200 bg-white text-[11.5px] font-bold"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => addSchBatchDate(schBatchDateInput)}
+                      className="h-8 px-2.5 rounded-lg bg-[#3F624D] text-white text-[11px] font-extrabold whitespace-nowrap shrink-0"
+                    >
+                      + 날짜추가
+                    </button>
+                  </div>
+                  <div className="flex flex-wrap gap-1">
+                    {[
+                      { label: "오늘", fn: () => addSchBatchDate(getTodayStr()) },
+                      { label: "내일", fn: () => addSchBatchDate(getOffsetDateStr(getTodayStr(), 1)) },
+                      { label: "이번주 평일", fn: () => setSchBatchDates((p) => Array.from(new Set([...p, ...getKstWeekDates(getTodayStr()).slice(0, 5)])).sort()) },
+                      { label: "이번주 주말", fn: () => setSchBatchDates((p) => Array.from(new Set([...p, ...getKstWeekDates(getTodayStr()).slice(5, 7)])).sort()) }
+                    ].map((q) => (
+                      <button
+                        key={q.label}
+                        type="button"
+                        onClick={q.fn}
+                        className="px-2 py-0.5 rounded-md bg-white border border-stone-200 text-[10.5px] font-extrabold text-stone-700 whitespace-nowrap"
+                      >
+                        + {q.label}
+                      </button>
+                    ))}
+                  </div>
+                  <details className="text-[11px]">
+                    <summary className="cursor-pointer font-extrabold text-[#35503C] select-none">📆 기간 범위 + 요일로 한 번에 채우기</summary>
+                    <div className="mt-1.5 space-y-1.5 pt-1.5 border-t border-stone-200">
+                      <div className="flex items-center gap-1">
+                        <input type="date" value={schBatchRangeStart} onChange={(e) => setSchBatchRangeStart(e.target.value)} className="flex-1 min-w-0 h-7 px-1.5 rounded border border-stone-200 bg-white text-[10.5px] font-bold" />
+                        <span className="text-stone-400 font-bold">~</span>
+                        <input type="date" value={schBatchRangeEnd} onChange={(e) => setSchBatchRangeEnd(e.target.value)} className="flex-1 min-w-0 h-7 px-1.5 rounded border border-stone-200 bg-white text-[10.5px] font-bold" />
+                      </div>
+                      <div className="flex items-center justify-between gap-1">
+                        <div className="flex gap-0.5">
+                          {WEEKDAY_KO.map((wLabel, dow) => {
+                            const on = schBatchWeekdays.includes(dow);
+                            return (
+                              <button
+                                key={wLabel}
+                                type="button"
+                                onClick={() => setSchBatchWeekdays((p) => on ? p.filter((x) => x !== dow) : [...p, dow])}
+                                className={`w-6 h-6 rounded text-[10px] font-extrabold border ${on ? "bg-[#3F624D] text-white border-[#3F624D]" : "bg-white text-stone-600 border-stone-200"}`}
+                              >
+                                {wLabel}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={applySchBatchRange}
+                          className="h-6 px-2 rounded bg-[#EEF3EE] text-[#35503C] border border-[#C9D8CC] text-[10px] font-extrabold whitespace-nowrap shrink-0"
+                        >
+                          범위 채우기
+                        </button>
+                      </div>
+                    </div>
+                  </details>
+                  {schBatchDates.length > 0 && (
+                    <div className="flex flex-wrap gap-1 max-h-20 overflow-y-auto pt-0.5">
+                      {schBatchDates.map((d) => (
+                        <button
+                          key={d}
+                          type="button"
+                          onClick={() => setSchBatchDates((p) => p.filter((x) => x !== d))}
+                          className="px-1.5 py-0.5 rounded-md bg-[#EEF3EE] text-[#35503C] border border-[#C9D8CC] text-[10.5px] font-extrabold whitespace-nowrap"
+                          title="눌러서 제외"
+                        >
+                          {d.slice(5)}({getDayName(d)}) ×
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {schBatchTab === "add" && (
+                  <div className="p-2.5 rounded-xl bg-white border border-stone-200 space-y-2">
+                    <input
+                      type="text"
+                      value={schBatchAddForm.title}
+                      onChange={(e) => setSchBatchAddForm((p) => ({ ...p, title: e.target.value }))}
+                      placeholder="일괄 추가할 일정/할 일 제목 (예: 시목이 특별활동)"
+                      className="w-full h-9 px-2.5 rounded-xl border border-stone-200 bg-stone-50 text-[12.5px] font-bold"
+                    />
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <select
+                        value={schBatchAddForm.category}
+                        onChange={(e) => setSchBatchAddForm((p) => ({ ...p, category: e.target.value }))}
+                        className="h-8 px-2 rounded-lg border border-stone-200 bg-stone-50 text-[11px] font-bold min-w-0 truncate"
+                      >
+                        {scheduleCategories.map((c) => <option key={c} value={c}>{c}</option>)}
+                      </select>
+                      <input
+                        type="time"
+                        value={schBatchAddForm.time}
+                        onChange={(e) => setSchBatchAddForm((p) => ({ ...p, time: e.target.value }))}
+                        className="h-8 px-2 rounded-lg border border-stone-200 bg-stone-50 text-[11px] font-bold min-w-0"
+                      />
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      {scheduleQuickTimes.slice(0, 5).map((qt) => (
+                        <button
+                          key={qt}
+                          type="button"
+                          onClick={() => setSchBatchAddForm((p) => ({ ...p, time: qt }))}
+                          className={`px-2 py-0.5 rounded-md text-[10px] font-extrabold border whitespace-nowrap ${
+                            schBatchAddForm.time === qt ? "bg-[#3F624D] text-white border-[#3F624D]" : "bg-stone-50 text-stone-600 border-stone-200"
+                          }`}
+                        >
+                          🕒 {qt}
+                        </button>
+                      ))}
+                    </div>
+                    <input
+                      type="text"
+                      value={schBatchAddForm.location}
+                      onChange={(e) => setSchBatchAddForm((p) => ({ ...p, location: e.target.value }))}
+                      placeholder="장소 (선택)"
+                      className="w-full h-8 px-2.5 rounded-lg border border-stone-200 bg-stone-50 text-[11.5px] font-semibold"
+                    />
+                    <div className="flex flex-wrap gap-1">
+                      {schedulePlaces.slice(0, 5).map((pl) => (
+                        <button
+                          key={pl}
+                          type="button"
+                          onClick={() => setSchBatchAddForm((p) => ({ ...p, location: pl }))}
+                          className="px-2 py-0.5 rounded-md bg-stone-50 border border-stone-200 text-[10px] font-bold text-stone-600 whitespace-nowrap"
+                        >
+                          📍 {pl}
+                        </button>
+                      ))}
+                    </div>
+                    {!isPriv && (
+                      <div className="grid grid-cols-4 gap-1">
+                        {FAMILY_MEMBERS.map((m) => {
+                          const on = schBatchAddForm.members.includes(m.id);
+                          return (
+                            <button
+                              key={m.id}
+                              type="button"
+                              onClick={() => setSchBatchAddForm((p) => ({
+                                ...p,
+                                members: on ? p.members.filter((x) => x !== m.id) : [...p.members, m.id]
+                              }))}
+                              className={`py-1 rounded-lg text-[11px] font-extrabold border whitespace-nowrap ${
+                                on ? "bg-[#3F624D] text-white border-[#3F624D]" : "bg-stone-50 text-stone-600 border-stone-200"
+                              }`}
+                            >
+                              {m.name}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                    <label className="flex items-center gap-1.5 text-[11px] font-bold text-stone-700 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={schBatchAddForm.skipDup}
+                        onChange={(e) => setSchBatchAddForm((p) => ({ ...p, skipDup: e.target.checked }))}
+                        className="accent-[#3F624D]"
+                      />
+                      <span>같은 날짜에 동일 제목 있으면 건너뛰기</span>
+                    </label>
+                  </div>
+                )}
+
+                {(schBatchTab === "edit" || schBatchTab === "delete") && (
+                  <div className="space-y-2">
+                    <div className="p-2 rounded-xl bg-white border border-stone-200 space-y-1.5">
+                      <div className="grid grid-cols-2 gap-1">
+                        <select
+                          value={schBatchFilter.category}
+                          onChange={(e) => setSchBatchFilter((p) => ({ ...p, category: e.target.value }))}
+                          className="h-7 px-1.5 rounded-lg border border-stone-200 text-[10.5px] font-bold min-w-0 truncate"
+                        >
+                          <option value="전체">전체 분류</option>
+                          {scheduleCategories.map((c) => <option key={c} value={c}>{c}</option>)}
+                        </select>
+                        <select
+                          value={schBatchFilter.doneMode}
+                          onChange={(e) => setSchBatchFilter((p) => ({ ...p, doneMode: e.target.value }))}
+                          className="h-7 px-1.5 rounded-lg border border-stone-200 text-[10.5px] font-bold min-w-0"
+                        >
+                          <option value="all">전체 상태</option>
+                          <option value="active">미완료만</option>
+                          <option value="done">완료만</option>
+                        </select>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="text"
+                          value={schBatchFilter.query}
+                          onChange={(e) => setSchBatchFilter((p) => ({ ...p, query: e.target.value }))}
+                          placeholder="제목·메모 검색..."
+                          className="flex-1 min-w-0 h-7 px-2 rounded-lg border border-stone-200 text-[11px] font-semibold"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setSchBatchSelectedIds(
+                            schBatchSelectedIds.length === filteredSchedules.length && filteredSchedules.length > 0
+                              ? []
+                              : filteredSchedules.map((s) => s.id)
+                          )}
+                          className="h-7 px-2 rounded-lg bg-[#EEF3EE] text-[#35503C] text-[10.5px] font-extrabold whitespace-nowrap shrink-0"
+                        >
+                          {schBatchSelectedIds.length === filteredSchedules.length && filteredSchedules.length > 0 ? "전체해제" : `전체선택 (${filteredSchedules.length})`}
+                        </button>
+                      </div>
+                      <div className="max-h-36 overflow-y-auto space-y-1">
+                        {filteredSchedules.length === 0 ? (
+                          <div className="py-3 text-center text-[11px] font-bold text-stone-400">조건에 맞는 일정이 없습니다.</div>
+                        ) : filteredSchedules.map((s) => {
+                          const checked = schBatchSelectedIds.includes(s.id);
+                          return (
+                            <button
+                              key={s.id}
+                              type="button"
+                              onClick={() => setSchBatchSelectedIds((p) => checked ? p.filter((x) => x !== s.id) : [...p, s.id])}
+                              className={`w-full px-2 py-1.5 rounded-lg border text-left flex items-center gap-1.5 text-[11px] ${
+                                checked ? "bg-[#EEF3EE] border-[#3F624D] text-stone-900" : "bg-stone-50 border-stone-200 text-stone-600"
+                              }`}
+                            >
+                              <span className={`w-4 h-4 rounded flex items-center justify-center text-[10px] font-black shrink-0 ${checked ? "bg-[#3F624D] text-white" : "bg-white border border-stone-300"}`}>
+                                {checked ? "✓" : ""}
+                              </span>
+                              <span className="font-bold text-stone-500 shrink-0">{String(s.date || "").slice(5)}</span>
+                              <span className={`font-extrabold truncate flex-1 min-w-0 ${s.done ? "line-through text-stone-400" : ""}`}>{s.title}</span>
+                              <span className="text-[10px] text-stone-400 shrink-0">{s.category}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {schBatchTab === "edit" && (
+                      <div className="p-2.5 rounded-xl bg-[#FAF8F3] border border-stone-200 space-y-1.5">
+                        <div className="text-[11px] font-black text-stone-800">변경할 속성 (비워두면 유지)</div>
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <select value={schBatchEditPatch.doneMode} onChange={(e) => setSchBatchEditPatch((p) => ({ ...p, doneMode: e.target.value }))} className="h-7 px-2 rounded-lg border border-stone-200 bg-white text-[10.5px] font-bold">
+                            <option value="">완료상태 유지</option>
+                            <option value="done">✅ 완료로 변경</option>
+                            <option value="active">↩️ 미완료로 변경</option>
+                          </select>
+                          <select value={schBatchEditPatch.category} onChange={(e) => setSchBatchEditPatch((p) => ({ ...p, category: e.target.value }))} className="h-7 px-2 rounded-lg border border-stone-200 bg-white text-[10.5px] font-bold truncate">
+                            <option value="">분류 유지</option>
+                            {scheduleCategories.map((c) => <option key={c} value={c}>{c}</option>)}
+                          </select>
+                          <select value={schBatchEditPatch.shiftDays} onChange={(e) => setSchBatchEditPatch((p) => ({ ...p, shiftDays: e.target.value }))} className="h-7 px-2 rounded-lg border border-stone-200 bg-white text-[10.5px] font-bold">
+                            <option value="0">날짜 이동 안함</option>
+                            <option value="-7">-7일 (1주 전)</option>
+                            <option value="-1">-1일 (하루 전)</option>
+                            <option value="1">+1일 (내일)</option>
+                            <option value="7">+7일 (1주 뒤)</option>
+                          </select>
+                          <select value={schBatchEditPatch.notifMode} onChange={(e) => setSchBatchEditPatch((p) => ({ ...p, notifMode: e.target.value }))} className="h-7 px-2 rounded-lg border border-stone-200 bg-white text-[10.5px] font-bold">
+                            <option value="">알림설정 유지</option>
+                            <option value="on">🔔 알림 켜기</option>
+                            <option value="off">🔕 알림 끄기</option>
+                          </select>
+                        </div>
+                        {!isPriv && (
+                          <div className="grid grid-cols-4 gap-1">
+                            {FAMILY_MEMBERS.map((m) => {
+                              const on = schBatchEditPatch.members.includes(m.id);
+                              return (
+                                <button
+                                  key={m.id}
+                                  type="button"
+                                  onClick={() => setSchBatchEditPatch((p) => ({
+                                    ...p,
+                                    members: on ? p.members.filter((x) => x !== m.id) : [...p.members, m.id]
+                                  }))}
+                                  className={`py-1 rounded-lg text-[10.5px] font-extrabold border whitespace-nowrap ${
+                                    on ? "bg-[#3F624D] text-white border-[#3F624D]" : "bg-white text-stone-600 border-stone-200"
+                                  }`}
+                                >
+                                  {m.name}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex gap-2 pt-1 shrink-0">
+                {schBatchTab === "add" && (
+                  <button
+                    type="button"
+                    disabled={isScheduleBatchRunning}
+                    onClick={handleScheduleBatchAdd}
+                    className="flex-1 py-2.5 rounded-xl bg-[#3F624D] hover:bg-[#324E3D] disabled:opacity-50 text-white text-[12.5px] font-black whitespace-nowrap"
+                  >
+                    {isScheduleBatchRunning ? "처리 중..." : `✅ ${schBatchDates.length}일 일괄 추가`}
+                  </button>
+                )}
+                {schBatchTab === "edit" && (
+                  <button
+                    type="button"
+                    disabled={isScheduleBatchRunning || schBatchSelectedIds.length === 0}
+                    onClick={handleScheduleBatchEdit}
+                    className="flex-1 py-2.5 rounded-xl bg-[#3F624D] hover:bg-[#324E3D] disabled:opacity-50 text-white text-[12.5px] font-black whitespace-nowrap"
+                  >
+                    {isScheduleBatchRunning ? "처리 중..." : `✏️ 선택 ${schBatchSelectedIds.length}건 일괄 수정`}
+                  </button>
+                )}
+                {schBatchTab === "delete" && (
+                  <button
+                    type="button"
+                    disabled={isScheduleBatchRunning || schBatchSelectedIds.length === 0}
+                    onClick={handleScheduleBatchDelete}
+                    className="flex-1 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-[12.5px] font-black whitespace-nowrap"
+                  >
+                    {isScheduleBatchRunning ? "삭제 중..." : `🗑️ 선택 ${schBatchSelectedIds.length}건 일괄 삭제`}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={isScheduleBatchRunning}
+                  onClick={() => setIsScheduleBatchModalOpen(false)}
+                  className="px-4 py-2.5 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-700 text-[12.5px] font-extrabold whitespace-nowrap"
+                >
+                  닫기
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+
       {isWeatherModalOpen && weatherInfo && (
         <div
           className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4"
@@ -63014,7 +64609,7 @@ time: "", location: "",
                 <div className="text-[12.5px] font-black text-stone-800">⏰ 오늘 시간대별 예보 (강수확률·강수량)</div>
                 <div className="flex gap-1.5 overflow-x-auto pb-1">
                   {weatherInfo.todayHourly
-                    .filter((h) => h.hour >= new Date().getHours())
+                    .filter((h) => h.hour >= getKstNowParts().hour)
                     .map((h) => (
                       <div
                         key={h.hour}
@@ -63920,8 +65515,9 @@ time: "", location: "",
 
       {magazineMonth && (() => {
         const ym = String(magazineMonth).slice(0, 7);
-        const yearNum = Number(ym.slice(0, 4)) || new Date().getFullYear();
-        const monthNum = Number(ym.slice(5, 7)) || (new Date().getMonth() + 1);
+        const kstNowYm = getKstNowParts();
+        const yearNum = Number(ym.slice(0, 4)) || kstNowYm.year;
+    const monthNum = Number(ym.slice(5, 7)) || kstNowYm.month;
         const ymEndDate = `${ym}-31`;
 
 
@@ -71413,7 +73009,7 @@ time: "", location: "",
                             members: toSafeArray(batch?.members).length > 0 ? toSafeArray(batch?.members) : ["수혁", "아리나"],
                             ingredients: [],
                             note: `🍲 만든 음식 예약 (${p.location})`,
-                            sourceType: "집밥/온가족식",
+                            sourceType: mealSourceTypes[0] || "집밥/온가족식",
                             cost: "",
                             mealStatus: "planned",
                             cookedPortionId: p.id,
