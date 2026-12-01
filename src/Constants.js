@@ -19,8 +19,13 @@ export const toSafeArray = (val) => {
 // 2. 실시간 오늘 날짜 & D-Day 정밀 계산 유틸리티
 // ==========================================
 export const formatDate = (dateObj) => {
-  if (!dateObj || isNaN(dateObj.getTime())) {
-    return getKstTodayStr();
+  if (dateObj === undefined) return getKstTodayStr();
+  if (typeof dateObj === "string") {
+    const parsed = parseKstDateStr(dateObj);
+    return parsed ? parsed.dateStr : "";
+  }
+  if (!(dateObj instanceof Date) || Number.isNaN(dateObj.getTime())) {
+    return "";
   }
   const y = dateObj.getFullYear();
   const m = String(dateObj.getMonth() + 1).padStart(2, "0");
@@ -85,9 +90,14 @@ export const getCurrentYearMonth = () => getTodayStr().slice(0, 7);
 
 
 export const getIsoWeekKey = (dateStr = getTodayStr()) => {
-  const d = new Date(String(dateStr).slice(0, 10) + "T00:00:00");
-  if (Number.isNaN(d.getTime())) return "2026-W47";
-  const tmp = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+  const parsed = parseKstDateStr(dateStr);
+  if (!parsed) {
+    if (dateStr !== undefined && dateStr !== null && String(dateStr).trim() !== "") return "";
+    const todayP = parseKstDateStr(getKstTodayStr());
+    if (!todayP) return "";
+    return getIsoWeekKey(todayP.dateStr);
+  }
+  const tmp = new Date(Date.UTC(parsed.year, parsed.month - 1, parsed.day));
   const dayNum = tmp.getUTCDay() || 7;
   tmp.setUTCDate(tmp.getUTCDate() + 4 - dayNum);
   const yearStart = new Date(Date.UTC(tmp.getUTCFullYear(), 0, 1));
@@ -318,25 +328,39 @@ export const DEFAULT_HOME_LAYOUT = {
 };
 
 
-export const getNthWeekdayDateStr = (year, month1Based, nthWeek, weekDay) => {
-  const lastDay = new Date(year, month1Based, 0).getDate();
-  if (Number(nthWeek) === -1) {
+export const getNthWeekdayDateStr = (year, month1Based, nthWeek, weekDay, { fallbackToLast = false } = {}) => {
+  const y = Number(year);
+  const m = Number(month1Based);
+  const nth = Number(nthWeek);
+  const wd = Number(weekDay);
+  if (!Number.isInteger(y) || !Number.isInteger(m) || m < 1 || m > 12 || !Number.isInteger(wd) || wd < 0 || wd > 6) {
+    return null;
+  }
+  const lastDay = new Date(Date.UTC(y, m, 0, 12, 0, 0)).getUTCDate();
+  if (nth === -1) {
     for (let d = lastDay; d >= 1; d--) {
-      if (new Date(year, month1Based - 1, d).getDay() === Number(weekDay)) {
-        return `${year}-${String(month1Based).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+      if (new Date(Date.UTC(y, m - 1, d, 12, 0, 0)).getUTCDay() === wd) {
+        return `${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
       }
     }
+    return null;
   }
+  if (!Number.isInteger(nth) || nth < 1 || nth > 5) return null;
   let count = 0;
+  let lastMatchedDay = null;
   for (let d = 1; d <= lastDay; d++) {
-    if (new Date(year, month1Based - 1, d).getDay() === Number(weekDay)) {
+    if (new Date(Date.UTC(y, m - 1, d, 12, 0, 0)).getUTCDay() === wd) {
       count += 1;
-      if (count === Number(nthWeek)) {
-        return `${year}-${String(month1Based).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+      lastMatchedDay = d;
+      if (count === nth) {
+        return `${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
       }
     }
   }
-  return `${year}-${String(month1Based).padStart(2, "0")}-${String(lastDay).padStart(2, "0")}`;
+  if (fallbackToLast && lastMatchedDay !== null) {
+    return `${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}-${String(lastMatchedDay).padStart(2, "0")}`;
+  }
+  return null;
 };
 
 
@@ -375,21 +399,24 @@ export const getRoutineNextDateInfo = (rt, dayStr = getTodayStr()) => {
     return { dateLabel: fmt(target), diff };
   }
   if (rt.cycle === "monthly_weekday") {
-    const y = base.getFullYear();
-    const m = base.getMonth() + 1;
+    const y0 = base.getFullYear();
+    const m0 = base.getMonth() + 1;
     const nth = Number(rt.nthWeek) || 1;
     const wd = Number(rt.weekDay ?? 6);
-    let targetStr = getNthWeekdayDateStr(y, m, nth, wd);
-    let target = new Date(targetStr + "T00:00:00");
-    let diff = Math.round((target - base) / 86400000);
-    if (diff < 0) {
-      const ny = m === 12 ? y + 1 : y;
-      const nm = m === 12 ? 1 : m + 1;
-      targetStr = getNthWeekdayDateStr(ny, nm, nth, wd);
-      target = new Date(targetStr + "T00:00:00");
-      diff = Math.round((target - base) / 86400000);
+    const fbLast = Boolean(rt.nthFallbackToLast);
+    for (let step = 0; step <= 12; step++) {
+      const totalM = (y0 * 12 + (m0 - 1)) + step;
+      const cy = Math.floor(totalM / 12);
+      const cm = (totalM % 12) + 1;
+      const targetStr = getNthWeekdayDateStr(cy, cm, nth, wd, { fallbackToLast: fbLast });
+      if (!targetStr) continue;
+      const target = new Date(targetStr + "T00:00:00");
+      const diff = Math.round((target - base) / 86400000);
+      if (diff >= 0) {
+        return { dateLabel: fmt(target), diff, targetDateStr: targetStr };
+      }
     }
-    return { dateLabel: fmt(target), diff };
+    return null;
   }
   return null;
 };
@@ -429,20 +456,20 @@ export const getDaysDiff = (expiryStr) => {
 
 
 export const formatBabyAgeLabel = (birthDateStr, targetDateStr = getTodayStr()) => {
-  const bStr = String(birthDateStr || "").slice(0, 10);
-  const tStr = String(targetDateStr || getTodayStr()).slice(0, 10);
-  const b = new Date(bStr + "T00:00:00");
-  const t = new Date(tStr + "T00:00:00");
-  if (isNaN(b.getTime()) || isNaN(t.getTime())) return "";
-  const dPlus = Math.max(1, Math.round((t - b) / 86400000) + 1);
-  let months = (t.getFullYear() - b.getFullYear()) * 12 + (t.getMonth() - b.getMonth());
-  let remDays = t.getDate() - b.getDate();
+  const bp = parseKstDateStr(birthDateStr);
+  const tp = parseKstDateStr(targetDateStr || getTodayStr());
+  if (!bp || !tp) return "";
+  const diffDays = Math.round((tp.utcMs - bp.utcMs) / 86400000);
+  if (diffDays < 0) return "출생 전";
+  const dPlus = diffDays + 1;
+  let months = (tp.year - bp.year) * 12 + (tp.month - bp.month);
+  let remDays = tp.day - bp.day;
   if (remDays < 0) {
     months -= 1;
-    const prevMonthLast = new Date(t.getFullYear(), t.getMonth(), 0).getDate();
-    const prevAnnivDay = Math.min(b.getDate(), prevMonthLast);
-    const prevAnniv = new Date(t.getFullYear(), t.getMonth() - 1, prevAnnivDay);
-    remDays = Math.max(0, Math.round((t - prevAnniv) / 86400000));
+    const prevMonthLast = new Date(Date.UTC(tp.year, tp.month - 1, 0, 12, 0, 0)).getUTCDate();
+    const prevAnnivDay = Math.min(bp.day, prevMonthLast);
+    const prevAnnivMs = Date.UTC(tp.year, tp.month - 2, prevAnnivDay, 12, 0, 0);
+    remDays = Math.max(0, Math.round((tp.utcMs - prevAnnivMs) / 86400000));
   }
   if (months >= 12) {
     return `${months}개월 ${remDays}일`;
@@ -458,73 +485,75 @@ export const getDaysInMonth = (yearMonth) => {
 };
 
 
-export const shiftYearMonth = (yearMonth, deltaMonths) => {
-  const [y, m] = String(yearMonth).split("-").map(Number);
-  const d = new Date(y || 2026, (m || 11) - 1 + deltaMonths, 1);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+export const shiftYearMonth = (yearMonth, deltaMonths = 0) => {
+  const kst = getKstNowParts();
+  const mMatch = String(yearMonth || "").trim().match(/^(\d{4})-(\d{1,2})/);
+  const y = mMatch ? Number(mMatch[1]) : kst.year;
+  const m = mMatch ? Number(mMatch[2]) : kst.month;
+  if (!Number.isInteger(y) || !Number.isInteger(m) || m < 1 || m > 12) {
+    const d = new Date(Date.UTC(kst.year, kst.month - 1 + (Number(deltaMonths) || 0), 1, 12, 0, 0));
+    return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+  }
+  const d = new Date(Date.UTC(y, m - 1 + (Number(deltaMonths) || 0), 1, 12, 0, 0));
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
 };
 
 
-// 특정 기준 날짜가 속한 주간(월~일) 7일 배열 반환
+// 특정 기준 날짜가 속한 주간(월~일) 7일 배열 반환 (KST 기준)
 export const getWeekDatesFromBase = (baseDateStr) => {
-  const base = new Date(String(baseDateStr).slice(0, 10) + "T00:00:00");
-  if (isNaN(base.getTime())) {
-    const today = getTodayStr();
-    return [today, today, today, today, today, today, today];
-  }
-  const day = base.getDay();
-  const diffToMon = day === 0 ? -6 : 1 - day;
-  const mon = new Date(base);
-  mon.setDate(base.getDate() + diffToMon);
-  return Array.from({ length: 7 }, (_, i) => {
-    const d = new Date(mon);
-    d.setDate(mon.getDate() + i);
-    return formatDate(d);
-  });
+  const parsed = parseKstDateStr(baseDateStr);
+  return getKstWeekDates(parsed ? parsed.dateStr : getKstTodayStr());
 };
 
 
 export const calculateScheduleDday = (item) => {
-  const todayStr = getTodayStr();
-  const today = new Date(todayStr + "T00:00:00");
-  const currentYear = today.getFullYear();
-
-
-  const rawDate = String(item.date || todayStr).slice(0, 10);
-  const [origYear, origMonth, origDay] = rawDate.split("-").map(Number);
-  if (!origMonth || !origDay) {
-    return { dDayText: "D-Day", daysUntil: 0, elapsedDays: null, nextDateStr: todayStr };
+  const todayStr = getKstTodayStr();
+  const todayP = parseKstDateStr(todayStr);
+  if (!todayP) {
+    return { valid: false, dDayText: "날짜 오류", daysUntil: null, elapsedDays: null, yearsCount: null, nextDateStr: "" };
+  }
+  const currentYear = todayP.year;
+  const rawDate = String(item?.date || "").trim().slice(0, 10);
+  const origP = parseKstDateStr(rawDate);
+  if (!origP) {
+    return { valid: false, dDayText: "날짜 오류", daysUntil: null, elapsedDays: null, yearsCount: null, nextDateStr: "" };
   }
 
-
   let elapsedDays = null;
-  if (item.hasOriginYear === true && origYear >= 1950 && origYear <= currentYear) {
-    const origDateObj = new Date(origYear, origMonth - 1, origDay);
-    const diffFromOrigin = Math.floor((today - origDateObj) / (1000 * 60 * 60 * 24));
+  if (item?.hasOriginYear === true && origP.year >= 1950 && origP.year <= currentYear) {
+    const diffFromOrigin = Math.round((todayP.utcMs - origP.utcMs) / 86400000);
     if (diffFromOrigin >= 0) {
       elapsedDays = diffFromOrigin + 1;
     }
   }
 
-
-  if (item.isAnnual) {
-    let targetDate = new Date(currentYear, origMonth - 1, origDay);
-    if (targetDate < today) {
-      targetDate = new Date(currentYear + 1, origMonth - 1, origDay);
+  if (item?.isAnnual) {
+    const buildAnnualUtc = (yr) => {
+      const lastDay = new Date(Date.UTC(yr, origP.month, 0, 12, 0, 0)).getUTCDate();
+      const clampedDay = Math.min(origP.day, lastDay);
+      const ms = Date.UTC(yr, origP.month - 1, clampedDay, 12, 0, 0);
+      return {
+        year: yr,
+        utcMs: ms,
+        dateStr: `${String(yr).padStart(4, "0")}-${String(origP.month).padStart(2, "0")}-${String(clampedDay).padStart(2, "0")}`
+      };
+    };
+    let target = buildAnnualUtc(currentYear);
+    if (target.utcMs < todayP.utcMs) {
+      target = buildAnnualUtc(currentYear + 1);
     }
-    const daysUntil = Math.round((targetDate - today) / (1000 * 60 * 60 * 24));
-    const nextDateStr = formatDate(targetDate);
+    const daysUntil = Math.round((target.utcMs - todayP.utcMs) / 86400000);
     const dDayText = daysUntil === 0 ? "🎉 D-Day (오늘!)" : `D-${daysUntil}`;
     return {
+      valid: true,
       dDayText,
       daysUntil,
       elapsedDays,
-      yearsCount: targetDate.getFullYear() - origYear,
-      nextDateStr
+      yearsCount: target.year - origP.year,
+      nextDateStr: target.dateStr
     };
   } else {
-    const targetDate = new Date(origYear, origMonth - 1, origDay);
-    const daysUntil = Math.round((targetDate - today) / (1000 * 60 * 60 * 24));
+    const daysUntil = Math.round((origP.utcMs - todayP.utcMs) / 86400000);
     const dDayText =
       daysUntil === 0
         ? "🔥 D-Day (오늘!)"
@@ -532,11 +561,12 @@ export const calculateScheduleDday = (item) => {
         ? `D-${daysUntil}`
         : `D+${Math.abs(daysUntil)}`;
     return {
+      valid: true,
       dDayText,
       daysUntil,
       elapsedDays,
       yearsCount: null,
-      nextDateStr: rawDate
+      nextDateStr: origP.dateStr
     };
   }
 };
@@ -599,25 +629,144 @@ export const extractJsonObject = (rawText) => {
 
 
 export const AI_OPENAI_MODEL_OPTIONS = [
-  { id: "auto", label: "자동 (GPT-6.2/6.1 최신 우선)" },
-  { id: "gpt-6.2-sol", label: "GPT-6.2 Sol (최신 균형)" },
-  { id: "gpt-6.1-terra", label: "GPT-6.1 Terra (빠른 비전·작성)" },
-  { id: "gpt-6-luna", label: "GPT-6 Luna (초저비용·고속)" },
-  { id: "gpt-6.2-astra", label: "GPT-6.2 Astra (최고급 추론)" }
+  { id: "auto", label: "자동 (공식 안정 모델 우선)" },
+  { id: "gpt-4o-mini", label: "GPT-4o mini (저비용·고속·비전)" },
+  { id: "gpt-4o", label: "GPT-4o (고정밀 비전·OCR)" },
+  { id: "gpt-4.1-mini", label: "GPT-4.1 mini (최신 균형)" },
+  { id: "gpt-4.1", label: "GPT-4.1 (고급 추론)" }
 ];
 
 export const AI_GEMINI_MODEL_OPTIONS = [
-  { id: "auto", label: "자동 (Gemini 4 최신 우선)" },
-  { id: "gemini-4-neon", label: "Gemini 4 Neon (최신 플래그십)" },
-  { id: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen (최신 균형)" },
-  { id: "gemini-4-argon", label: "Gemini 4 Argon (고급 추론)" },
-  { id: "gemini-3.8-flash", label: "Gemini 3.8 Flash (안정 고속)" }
+  { id: "auto", label: "자동 (Gemini 2.5 Flash 우선)" },
+  { id: "gemini-2.5-flash", label: "Gemini 2.5 Flash (고속·비전·JSON)" },
+  { id: "gemini-2.5-pro", label: "Gemini 2.5 Pro (고정밀 추론)" },
+  { id: "gemini-2.0-flash", label: "Gemini 2.0 Flash (호환 안정)" }
 ];
 
-export async function callOpenAiEngine({ openaiKey, promptText, imagePart = null, temperature = 0.5, expectObject = false, timeoutMs = 30000, preferredModel = "auto" }) {
-  const cleanKey = String(openaiKey || "").trim();
-  if (!cleanKey) throw new Error("OpenAI API 키가 비어 있습니다.");
+export class AiEngineError extends Error {
+  constructor(message, { status = 0, errorCode = "AI_ERROR", retryAfterMs = 0, provider = "", modelUsed = "", retryable = false } = {}) {
+    super(message);
+    this.name = "AiEngineError";
+    this.status = Number(status) || 0;
+    this.errorCode = String(errorCode || "AI_ERROR");
+    this.retryAfterMs = Math.max(0, Number(retryAfterMs) || 0);
+    this.provider = String(provider || "");
+    this.modelUsed = String(modelUsed || "");
+    this.retryable = Boolean(retryable);
+  }
+}
 
+export const parseRetryAfterMs = (headerVal) => {
+  if (!headerVal) return 0;
+  const s = String(headerVal).trim();
+  const sec = Number(s);
+  if (Number.isFinite(sec) && sec > 0) return Math.min(30000, Math.round(sec * 1000));
+  const dtMs = Date.parse(s);
+  if (Number.isFinite(dtMs)) {
+    return Math.max(0, Math.min(30000, dtMs - Date.now()));
+  }
+  return 0;
+};
+
+const _isRetryableHttpStatus = (status) => [429, 500, 502, 503, 504].includes(Number(status));
+
+const _createLinkedAbortController = (externalSignal, timeoutMs) => {
+  const controller = new AbortController();
+  let timedOut = false;
+  const onExternalAbort = () => {
+    try { controller.abort(externalSignal?.reason || new DOMException("요청이 취소되었습니다.", "AbortError")); } catch {}
+  };
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      onExternalAbort();
+    } else {
+      externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+    }
+  }
+  const timer = timeoutMs > 0
+    ? setTimeout(() => {
+        timedOut = true;
+        try { controller.abort(new DOMException("응답 시간 초과", "TimeoutError")); } catch {}
+      }, Math.max(3000, Number(timeoutMs) || 20000))
+    : null;
+  const cleanup = () => {
+    if (timer) clearTimeout(timer);
+    if (externalSignal) {
+      try { externalSignal.removeEventListener("abort", onExternalAbort); } catch {}
+    }
+  };
+  return { signal: controller.signal, cleanup, isTimedOut: () => timedOut };
+};
+
+export const buildScopedAiCacheKey = ({
+  uid = "guest",
+  taskType = "general",
+  aiProvider = "auto",
+  openaiModel = "auto",
+  geminiModel = "auto",
+  promptText = "",
+  imagePart = null,
+  expectObject = false
+} = {}) => {
+  const imgSig = imagePart?.base64 ? `img:${imagePart.mimeType || ""}:${imagePart.base64.length}:${imagePart.base64.slice(0, 24)}` : "noimg";
+  const raw = `${uid}|${taskType}|${aiProvider}|${openaiModel}|${geminiModel}|${expectObject ? "obj" : "arr"}|${imgSig}|${String(promptText || "")}`;
+  return `ai_${computeBackupDataHash(raw)}`;
+};
+
+export const validateAiResponseSchema = (data, taskType = "general") => {
+  if (data === null || data === undefined) {
+    return { ok: false, error: "AI 응답 데이터가 비어 있습니다.", data: null };
+  }
+  if (taskType === "receipt_ocr") {
+    const items = Array.isArray(data?.items) ? data.items : (Array.isArray(data) ? data : null);
+    if (!items) return { ok: false, error: "영수증 품목 배열을 찾지 못했습니다.", data: null };
+    const sanitized = items
+      .filter((it) => it && String(it.name || "").trim())
+      .map((it) => {
+        const qtyNum = Number(it.quantity ?? 1);
+        const priceNum = Number(it.price ?? 0);
+        const expRaw = String(it.expiryDate || "").slice(0, 10);
+        return {
+          ...it,
+          name: String(it.name).trim(),
+          quantity: Number.isFinite(qtyNum) && qtyNum > 0 && qtyNum <= 999 ? roundQty2(qtyNum) : 1,
+          price: Number.isFinite(priceNum) && priceNum >= 0 && priceNum <= 50000000 ? Math.round(priceNum) : 0,
+          expiryDate: parseKstDateStr(expRaw) ? expRaw : ""
+        };
+      });
+    return { ok: true, data: Array.isArray(data) ? sanitized : { ...data, items: sanitized } };
+  }
+  if (taskType === "shopping_parse") {
+    const list = Array.isArray(data) ? data : (Array.isArray(data?.items) ? data.items : null);
+    if (!list) return { ok: false, error: "장보기 품목 목록 형식이 올바르지 않습니다.", data: null };
+    const sanitized = list
+      .filter((it) => it && String(it.name || "").trim())
+      .map((it) => ({
+        ...it,
+        name: String(it.name).trim(),
+        quantity: String(it.quantity || "1개").trim()
+      }));
+    return { ok: true, data: sanitized };
+  }
+  return { ok: true, data };
+};
+
+export async function callOpenAiEngine({
+  openaiKey,
+  promptText,
+  imagePart = null,
+  temperature = 0.5,
+  expectObject = false,
+  timeoutMs = 24000,
+  perModelTimeoutMs = 18000,
+  preferredModel = "auto",
+  signal = null
+}) {
+  if (signal?.aborted) throw new DOMException("요청이 취소되었습니다.", "AbortError");
+  const cleanKey = String(openaiKey || "").trim();
+  if (!cleanKey) {
+    throw new AiEngineError("OpenAI API 키가 비어 있습니다.", { status: 401, errorCode: "OPENAI_KEY_MISSING", provider: "openai", retryable: false });
+  }
 
   const userContent = [{ type: "text", text: promptText }];
   if (imagePart) {
@@ -630,30 +779,35 @@ export async function callOpenAiEngine({ openaiKey, promptText, imagePart = null
     });
   }
 
-
   const baseCandidates = imagePart
-    ? ["gpt-6.2-sol", "gpt-6.1-terra", "gpt-4o"]
-    : ["gpt-6.1-terra", "gpt-6.2-sol", "gpt-6-luna", "gpt-4o-mini"];
+    ? ["gpt-4o", "gpt-4o-mini", "gpt-4.1-mini"]
+    : ["gpt-4o-mini", "gpt-4.1-mini", "gpt-4o"];
   const prefOai = String(preferredModel || "auto").trim();
   const candidates = prefOai && prefOai !== "auto"
     ? Array.from(new Set([prefOai, ...baseCandidates]))
     : baseCandidates;
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), Math.max(10000, Number(timeoutMs) || 30000));
-  try {
-    let lastErr = null;
-    for (const modelName of candidates) {
+  const deadlineMs = Date.now() + Math.max(8000, Number(timeoutMs) || 24000);
+  let lastErr = null;
+  for (const modelName of candidates) {
+    if (signal?.aborted) throw new DOMException("요청이 취소되었습니다.", "AbortError");
+    const remainingMs = deadlineMs - Date.now();
+    if (remainingMs <= 1000) {
+      throw lastErr || new AiEngineError("OpenAI 전체 요청 시간 초과", { status: 504, errorCode: "OPENAI_TOTAL_TIMEOUT", provider: "openai", modelUsed: modelName, retryable: true });
+    }
+    const linked = _createLinkedAbortController(signal, Math.min(remainingMs, Math.max(6000, Number(perModelTimeoutMs) || 18000)));
+    try {
       const res = await fetch("https://api.openai.com/v1/chat/completions", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${cleanKey}`
         },
-        signal: controller.signal,
+        signal: linked.signal,
         body: JSON.stringify({
           model: modelName,
           temperature,
+          ...(expectObject ? { response_format: { type: "json_object" } } : {}),
           messages: [
             {
               role: "system",
@@ -668,22 +822,58 @@ export async function callOpenAiEngine({ openaiKey, promptText, imagePart = null
           ]
         })
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (res.ok) {
         const text = data?.choices?.[0]?.message?.content || "";
         const parsed = expectObject ? extractJsonObject(text) : extractJsonArray(text);
-        if (!parsed) throw new Error(`[${modelName}] 응답을 JSON으로 변환하지 못했습니다.`);
-        return { data: parsed, modelUsed: modelName };
+        if (!parsed) {
+          throw new AiEngineError(`[${modelName}] 응답을 JSON으로 변환하지 못했습니다.`, {
+            status: 502,
+            errorCode: "JSON_PARSE_ERROR",
+            provider: "openai",
+            modelUsed: modelName,
+            retryable: false
+          });
+        }
+        return { data: parsed, provider: "openai", modelUsed: modelName };
       }
-      const errMsg = data?.error?.message || "OpenAI 호출 오류";
-      lastErr = new Error(`[${modelName} ${res.status}] ${errMsg}`);
+      const errMsg = data?.error?.message || `HTTP ${res.status}`;
+      const retryAfterMs = parseRetryAfterMs(res.headers?.get?.("retry-after"));
+      lastErr = new AiEngineError(`[${modelName} ${res.status}] ${errMsg}`, {
+        status: res.status,
+        errorCode: `HTTP_${res.status}`,
+        retryAfterMs,
+        provider: "openai",
+        modelUsed: modelName,
+        retryable: _isRetryableHttpStatus(res.status)
+      });
       const isModelUnavailable = res.status === 404 || /model_not_found|does not exist|not have access/i.test(errMsg);
       if (!isModelUnavailable) throw lastErr;
+    } catch (e) {
+      if (signal?.aborted || (e?.name === "AbortError" && !linked.isTimedOut())) {
+        throw new DOMException("요청이 취소되었습니다.", "AbortError");
+      }
+      if (e instanceof AiEngineError) {
+        lastErr = e;
+        if (e.status !== 404) throw e;
+      } else {
+        lastErr = new AiEngineError(
+          `[${modelName}] ${linked.isTimedOut() ? "응답 시간 초과" : (e?.message || "네트워크 오류")}`,
+          {
+            status: linked.isTimedOut() ? 504 : 503,
+            errorCode: linked.isTimedOut() ? "TIMEOUT" : "NETWORK_ERROR",
+            provider: "openai",
+            modelUsed: modelName,
+            retryable: true
+          }
+        );
+        throw lastErr;
+      }
+    } finally {
+      linked.cleanup();
     }
-    throw lastErr || new Error("OpenAI 호출 오류");
-  } finally {
-    clearTimeout(timer);
   }
+  throw lastErr || new AiEngineError("OpenAI 호출 오류", { status: 502, errorCode: "OPENAI_FAILED", provider: "openai", retryable: false });
 }
 
 
@@ -702,264 +892,381 @@ export async function callReliableAiEngine({
   expectObject = false,
   onProviderUsed = null,
   signal = null,
-  timeoutMs = 28000,
-  maxRetries = 1,
+  timeoutMs = 30000,
+  perModelTimeoutMs = 18000,
+  maxRetries = 2,
   requestKey = "",
   cacheKey = "",
   cacheTtlMs = 0,
   taskType = "general",
+  uid = "guest",
+  proxyEndpoint = "",
+  authToken = "",
   onAuditLog = null
 }) {
   if (signal?.aborted) {
     throw new DOMException("요청이 취소되었습니다.", "AbortError");
   }
   const nowStart = Date.now();
-  if (cacheKey && cacheTtlMs > 0) {
-    const cached = _aiResponseCache.get(cacheKey);
+  const effectiveCacheKey = cacheKey
+    ? `${cacheKey}::${buildScopedAiCacheKey({ uid, taskType, aiProvider, openaiModel, geminiModel, promptText, imagePart, expectObject })}`
+    : "";
+
+  if (effectiveCacheKey && cacheTtlMs > 0) {
+    const cached = _aiResponseCache.get(effectiveCacheKey);
     if (cached && nowStart - cached.ts < cacheTtlMs) {
+      if (onProviderUsed && cached.modelUsed) onProviderUsed(cached.modelUsed);
       if (onAuditLog) {
-        try { onAuditLog({ taskType, provider: cached.provider || aiProvider, status: "cached", errorCode: "", durationMs: 0 }); } catch {}
+        try {
+          onAuditLog({
+            taskType,
+            provider: cached.provider || aiProvider,
+            modelUsed: cached.modelUsed || "",
+            status: "cached",
+            errorCode: "",
+            attemptCount: 0,
+            durationMs: 0
+          });
+        } catch {}
       }
       return cached.data;
     }
   }
+
+  // 공유 in-flight 요청 시 개별 호출자의 signal 취소는 해당 호출자만 거절(다른 호출자 영향 없음)
   if (requestKey && _aiInFlightRequests.has(requestKey)) {
-    return _aiInFlightRequests.get(requestKey);
+    const sharedPromise = _aiInFlightRequests.get(requestKey);
+    if (!signal) return sharedPromise;
+    return new Promise((resolve, reject) => {
+      const onAbort = () => reject(new DOMException("요청이 취소되었습니다.", "AbortError"));
+      if (signal.aborted) { onAbort(); return; }
+      signal.addEventListener("abort", onAbort, { once: true });
+      sharedPromise.then(
+        (v) => { signal.removeEventListener("abort", onAbort); resolve(v); },
+        (e) => { signal.removeEventListener("abort", onAbort); reject(e); }
+      );
+    });
   }
+
+  // requestKey로 공유되는 요청은 개별 호출자 signal과 분리해 다른 요청자 보호
+  const coreSignal = requestKey ? null : signal;
+
   const _executeCore = async () => {
-  const effectiveGeminiKey = String(apiKey || EMBEDDED_GEMINI_KEY || "").trim();
-  const effectiveOpenaiKey = String(openaiApiKey || "").trim();
+    if (coreSignal?.aborted) throw new DOMException("요청이 취소되었습니다.", "AbortError");
 
-
-  if (!effectiveGeminiKey && !effectiveOpenaiKey) {
-    throw new Error(
-      "AI API 키가 없습니다. 우측 상단 ⚙️설정에서 Gemini 또는 OpenAI GPT API 키를 입력해 주세요."
-    );
-  }
-
-
-  const runGemini = async () => {
-    if (!effectiveGeminiKey) throw new Error("Gemini API 키가 설정되지 않았습니다.");
-
-
-    const parts = [{ text: promptText }];
-    if (imagePart) {
-      parts.push({
-        inlineData: {
-          mimeType: imagePart.mimeType,
-          data: imagePart.base64
-        }
-      });
-    }
-
-
-    const genConfig = {
-      temperature,
-      responseMimeType: "application/json"
-    };
-    if (imagePart) {
-      genConfig.mediaResolution = "MEDIA_RESOLUTION_HIGH";
-    }
-
-
-    const geminiBody = JSON.stringify({
-      contents: [{ role: "user", parts }],
-      generationConfig: genConfig
-    });
-
-
-    const trySingleModel = async (modelId) => {
-      const cleanModel = String(modelId).replace(/^models\//, "");
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), Math.max(10000, Number(timeoutMs) || 25000));
+    // 0. 서버 측 Firebase Cloud Functions AI 프록시 우선 사용 (설정된 경우)
+    const cleanProxy = String(proxyEndpoint || "").trim();
+    if (cleanProxy && authToken) {
+      const linked = _createLinkedAbortController(coreSignal, timeoutMs);
       try {
-        const res = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${cleanModel}:generateContent`,
-          {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              "x-goog-api-key": effectiveGeminiKey
-            },
-            body: geminiBody,
-            signal: controller.signal
-          }
-        );
-        const data = await res.json();
-        if (res.ok) {
-          const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
-          const parsed = expectObject ? extractJsonObject(text) : extractJsonArray(text);
-          if (parsed) return { ok: true, data: parsed };
-          return { ok: false, error: `[${cleanModel}] 응답을 JSON으로 파싱하지 못했습니다.` };
+        const res = await fetch(cleanProxy, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${authToken}`
+          },
+          signal: linked.signal,
+          body: JSON.stringify({
+            provider: aiProvider,
+            openaiModel,
+            geminiModel,
+            promptText,
+            imagePart,
+            temperature,
+            expectObject
+          })
+        });
+        const body = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new AiEngineError(body?.error || `AI 프록시 오류 (HTTP ${res.status})`, {
+            status: res.status,
+            errorCode: body?.errorCode || `HTTP_${res.status}`,
+            retryAfterMs: parseRetryAfterMs(res.headers?.get?.("retry-after")),
+            provider: "proxy",
+            retryable: _isRetryableHttpStatus(res.status)
+          });
         }
-        const errMsg = data?.error?.message || `HTTP ${res.status}`;
-        return { ok: false, error: `[${cleanModel} ${res.status}] ${errMsg}`, rawMsg: errMsg };
+        const parsed = expectObject ? extractJsonObject(body?.text || "") : extractJsonArray(body?.text || "");
+        if (!parsed) {
+          throw new AiEngineError("프록시 AI 응답 JSON 파싱 실패", { status: 502, errorCode: "JSON_PARSE_ERROR", provider: body?.provider || "proxy", modelUsed: body?.modelUsed || "", retryable: false });
+        }
+        return { data: parsed, provider: body?.provider || "proxy", modelUsed: body?.modelUsed || "proxy" };
       } catch (e) {
-        return {
-          ok: false,
-          error: `[${cleanModel}] ${e.name === "AbortError" ? "응답 시간 초과" : e.message}`
-        };
+        if (coreSignal?.aborted || (e?.name === "AbortError" && !linked.isTimedOut())) {
+          throw new DOMException("요청이 취소되었습니다.", "AbortError");
+        }
+        if (e instanceof AiEngineError) throw e;
+        throw new AiEngineError(linked.isTimedOut() ? "AI 프록시 응답 시간 초과" : (e?.message || "AI 프록시 네트워크 오류"), {
+          status: linked.isTimedOut() ? 504 : 503,
+          errorCode: linked.isTimedOut() ? "TIMEOUT" : "NETWORK_ERROR",
+          provider: "proxy",
+          retryable: true
+        });
       } finally {
-        clearTimeout(timer);
-      }
-    };
-
-
-    const baseGeminiModels = imagePart
-      ? ["gemini-4-neon", "gemini-4-hydrogen", "gemini-3.8-flash"]
-      : ["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-argon", "gemini-3.8-flash"];
-    const prefGem = String(geminiModel || "auto").trim();
-    const preferredModels = prefGem && prefGem !== "auto"
-      ? Array.from(new Set([prefGem, ...baseGeminiModels]))
-      : baseGeminiModels;
-
-    let lastRes = null;
-    for (const modelId of preferredModels) {
-      const res = await trySingleModel(modelId);
-      if (res.ok) return { data: res.data, modelUsed: modelId };
-      lastRes = res;
-      const raw = res.rawMsg || "";
-      if (
-        raw.includes("blocked") ||
-        raw.includes("API_KEY_SERVICE_BLOCKED") ||
-        raw.includes("API key not valid") ||
-        raw.includes("expired")
-      ) {
-        throw new Error(res.error || "Gemini API 키 오류");
+        linked.cleanup();
       }
     }
 
-    try {
-      const listRes = await fetch("https://generativelanguage.googleapis.com/v1beta/models", {
-        headers: { "x-goog-api-key": effectiveGeminiKey }
-      });
-      if (listRes.ok) {
-        const listData = await listRes.json();
-        const available = (listData?.models || [])
-          .filter(
-            (m) =>
-              Array.isArray(m.supportedGenerationMethods) &&
-              m.supportedGenerationMethods.includes("generateContent") &&
-              m.name &&
-              (m.name.includes("gemini-4") || m.name.includes("flash")) &&
-              !preferredModels.some((pm) => m.name.includes(pm)) &&
-              !m.name.includes("thinking") &&
-              !m.name.includes("image") &&
-              !m.name.includes("tts") &&
-              !m.name.includes("live")
-          )
-          .map((m) => m.name)
-          .slice(0, 2);
+    const effectiveGeminiKey = String(apiKey || EMBEDDED_GEMINI_KEY || "").trim();
+    const effectiveOpenaiKey = String(openaiApiKey || "").trim();
 
-        for (const candidate of available) {
-          const retryRes = await trySingleModel(candidate);
-          if (retryRes.ok) return { data: retryRes.data, modelUsed: String(candidate).replace(/^models\//, "") };
+    if (!effectiveGeminiKey && !effectiveOpenaiKey) {
+      throw new AiEngineError(
+        "AI API 키가 없습니다. 우측 상단 ⚙️설정에서 Gemini 또는 OpenAI GPT API 키를 입력하거나 서버 AI 프록시를 설정해 주세요.",
+        { status: 401, errorCode: "NO_API_KEY", retryable: false }
+      );
+    }
+
+    const runGemini = async () => {
+      if (!effectiveGeminiKey) {
+        throw new AiEngineError("Gemini API 키가 설정되지 않았습니다.", { status: 401, errorCode: "GEMINI_KEY_MISSING", provider: "gemini", retryable: false });
+      }
+      const parts = [{ text: promptText }];
+      if (imagePart) {
+        parts.push({ inlineData: { mimeType: imagePart.mimeType, data: imagePart.base64 } });
+      }
+      const genConfig = { temperature, responseMimeType: "application/json" };
+      const geminiBody = JSON.stringify({ contents: [{ role: "user", parts }], generationConfig: genConfig });
+      const deadlineMs = Date.now() + Math.max(8000, Number(timeoutMs) || 30000);
+
+      const trySingleModel = async (modelId) => {
+        if (coreSignal?.aborted) throw new DOMException("요청이 취소되었습니다.", "AbortError");
+        const cleanModel = String(modelId).replace(/^models\//, "");
+        const remainingMs = deadlineMs - Date.now();
+        if (remainingMs <= 1000) {
+          throw new AiEngineError(`[${cleanModel}] 전체 요청 시간 초과`, { status: 504, errorCode: "GEMINI_TOTAL_TIMEOUT", provider: "gemini", modelUsed: cleanModel, retryable: true });
+        }
+        const linked = _createLinkedAbortController(coreSignal, Math.min(remainingMs, Math.max(6000, Number(perModelTimeoutMs) || 18000)));
+        try {
+          const res = await fetch(
+            `https://generativelanguage.googleapis.com/v1beta/models/${cleanModel}:generateContent`,
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json", "x-goog-api-key": effectiveGeminiKey },
+              body: geminiBody,
+              signal: linked.signal
+            }
+          );
+          const data = await res.json().catch(() => ({}));
+          if (res.ok) {
+            const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
+            const parsed = expectObject ? extractJsonObject(text) : extractJsonArray(text);
+            if (parsed) return { ok: true, data: parsed, modelUsed: cleanModel };
+            return {
+              ok: false,
+              err: new AiEngineError(`[${cleanModel}] 응답을 JSON으로 파싱하지 못했습니다.`, { status: 502, errorCode: "JSON_PARSE_ERROR", provider: "gemini", modelUsed: cleanModel, retryable: false })
+            };
+          }
+          const errMsg = data?.error?.message || `HTTP ${res.status}`;
+          return {
+            ok: false,
+            rawMsg: errMsg,
+            err: new AiEngineError(`[${cleanModel} ${res.status}] ${errMsg}`, {
+              status: res.status,
+              errorCode: `HTTP_${res.status}`,
+              retryAfterMs: parseRetryAfterMs(res.headers?.get?.("retry-after")),
+              provider: "gemini",
+              modelUsed: cleanModel,
+              retryable: _isRetryableHttpStatus(res.status)
+            })
+          };
+        } catch (e) {
+          if (coreSignal?.aborted || (e?.name === "AbortError" && !linked.isTimedOut())) {
+            throw new DOMException("요청이 취소되었습니다.", "AbortError");
+          }
+          return {
+            ok: false,
+            err: new AiEngineError(`[${cleanModel}] ${linked.isTimedOut() ? "응답 시간 초과" : (e?.message || "네트워크 오류")}`, {
+              status: linked.isTimedOut() ? 504 : 503,
+              errorCode: linked.isTimedOut() ? "TIMEOUT" : "NETWORK_ERROR",
+              provider: "gemini",
+              modelUsed: cleanModel,
+              retryable: true
+            })
+          };
+        } finally {
+          linked.cleanup();
+        }
+      };
+
+      const baseGeminiModels = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-2.5-pro"];
+      const prefGem = String(geminiModel || "auto").trim();
+      const preferredModels = prefGem && prefGem !== "auto"
+        ? Array.from(new Set([prefGem, ...baseGeminiModels]))
+        : baseGeminiModels;
+
+      let lastErr = null;
+      for (const modelId of preferredModels) {
+        const res = await trySingleModel(modelId);
+        if (res.ok) return { data: res.data, provider: "gemini", modelUsed: res.modelUsed };
+        lastErr = res.err;
+        if (lastErr && [400, 401, 403].includes(lastErr.status)) {
+          throw lastErr;
+        }
+        const raw = res.rawMsg || "";
+        if (/blocked|API_KEY_SERVICE_BLOCKED|API key not valid|expired/i.test(raw)) {
+          throw lastErr;
         }
       }
-    } catch {}
-    throw new Error(lastRes?.error || "Gemini 호출 실패");
-  };
 
+      // 계정별 사용 가능 모델 목록 조회 (8초 timeout + 외부 signal 연동)
+      if (!coreSignal?.aborted && deadlineMs - Date.now() > 3000) {
+        const listLinked = _createLinkedAbortController(coreSignal, Math.min(8000, deadlineMs - Date.now()));
+        try {
+          const listRes = await fetch("https://generativelanguage.googleapis.com/v1beta/models", {
+            headers: { "x-goog-api-key": effectiveGeminiKey },
+            signal: listLinked.signal
+          });
+          if (listRes.ok) {
+            const listData = await listRes.json().catch(() => ({}));
+            const available = (listData?.models || [])
+              .filter(
+                (m) =>
+                  Array.isArray(m.supportedGenerationMethods) &&
+                  m.supportedGenerationMethods.includes("generateContent") &&
+                  m.name &&
+                  m.name.includes("flash") &&
+                  !preferredModels.some((pm) => m.name.includes(pm)) &&
+                  !m.name.includes("thinking") &&
+                  !m.name.includes("image") &&
+                  !m.name.includes("tts") &&
+                  !m.name.includes("live")
+              )
+              .map((m) => m.name)
+              .slice(0, 2);
 
-  const runOpenAi = () =>
-    callOpenAiEngine({
-      openaiKey: effectiveOpenaiKey,
-      promptText,
-      imagePart,
-      temperature,
-      expectObject,
-      timeoutMs,
-      preferredModel: openaiModel
-    });
+            for (const candidate of available) {
+              const retryRes = await trySingleModel(candidate);
+              if (retryRes.ok) return { data: retryRes.data, provider: "gemini", modelUsed: retryRes.modelUsed };
+              lastErr = retryRes.err;
+            }
+          }
+        } catch (e) {
+          if (coreSignal?.aborted || e?.name === "AbortError") throw new DOMException("요청이 취소되었습니다.", "AbortError");
+        } finally {
+          listLinked.cleanup();
+        }
+      }
+      throw lastErr || new AiEngineError("Gemini 호출 실패", { status: 502, errorCode: "GEMINI_FAILED", provider: "gemini", retryable: false });
+    };
 
+    const runOpenAi = () =>
+      callOpenAiEngine({
+        openaiKey: effectiveOpenaiKey,
+        promptText,
+        imagePart,
+        temperature,
+        expectObject,
+        timeoutMs,
+        perModelTimeoutMs,
+        preferredModel: openaiModel,
+        signal: coreSignal
+      });
 
-  // 엔진 선택 정책에 따른 실행 및 자동 페일오버
-  if (aiProvider === "openai") {
-    const res = await runOpenAi();
-    if (onProviderUsed) onProviderUsed(res.modelUsed || "OpenAI GPT-6");
-    return res.data;
-  }
-  if (aiProvider === "gemini") {
-    const res = await runGemini();
-    if (onProviderUsed) onProviderUsed(res.modelUsed || "Gemini 4");
-    return res.data;
-  }
+    if (aiProvider === "openai") return await runOpenAi();
+    if (aiProvider === "gemini") return await runGemini();
 
+    // auto 모드: 이미지 OCR은 Gemini 우선 → 실패 시 OpenAI, 텍스트는 OpenAI 우선 → 실패 시 Gemini
+    const tryOrder = imagePart && effectiveGeminiKey
+      ? [runGemini, ...(effectiveOpenaiKey ? [runOpenAi] : [])]
+      : [...(effectiveOpenaiKey ? [runOpenAi] : []), ...(effectiveGeminiKey ? [runGemini] : [])];
 
-  // auto 모드: 이미지 OCR은 한국어 판독이 강한 Gemini 4 우선 -> 실패 시 GPT-6 / 일반 텍스트는 기존 순서
-  const errors = [];
-  if (imagePart && effectiveGeminiKey) {
-    try {
-      const res = await runGemini();
-      if (onProviderUsed) onProviderUsed(res.modelUsed || "Gemini 4");
-      return res.data;
-    } catch (e) {
-      errors.push(e.message);
-    }
-    if (effectiveOpenaiKey) {
+    let lastErr = null;
+    for (const fn of tryOrder) {
+      if (coreSignal?.aborted) throw new DOMException("요청이 취소되었습니다.", "AbortError");
       try {
-        const res = await runOpenAi();
-        if (onProviderUsed) onProviderUsed(res.modelUsed || "OpenAI GPT-6");
-        return res.data;
+        return await fn();
       } catch (e) {
-        errors.push(e.message);
+        if (e?.name === "AbortError") throw e;
+        lastErr = e;
       }
     }
-    throw new Error(`AI 호출 오류: ${errors.join(" / ")} (⚙️설정에서 API 키를 확인해 주세요)`);
-  }
-
-
-  if (effectiveOpenaiKey) {
-    try {
-      const res = await runOpenAi();
-      if (onProviderUsed) onProviderUsed(res.modelUsed || "OpenAI GPT-6");
-      return res.data;
-    } catch (e) {
-      errors.push(e.message);
-    }
-  }
-  if (effectiveGeminiKey) {
-    try {
-      const res = await runGemini();
-      if (onProviderUsed) onProviderUsed(res.modelUsed || "Gemini 4");
-      return res.data;
-    } catch (e) {
-      errors.push(e.message);
-    }
-  }
-  throw new Error(`AI 호출 오류: ${errors.join(" / ")} (⚙️설정에서 API 키를 확인해 주세요)`);
-
+    throw lastErr || new AiEngineError("AI 호출 오류 (⚙️설정에서 API 키를 확인해 주세요)", { status: 502, errorCode: "AI_ALL_FAILED", retryable: false });
   };
 
   const runWithRetry = async () => {
     let lastErr = null;
-    for (let attempt = 0; attempt <= Math.max(0, Number(maxRetries) || 0); attempt++) {
-      if (signal?.aborted) throw new DOMException("요청이 취소되었습니다.", "AbortError");
+    let attemptCount = 0;
+    const retryLimit = Math.max(0, Number(maxRetries) || 0);
+    for (let attempt = 0; attempt <= retryLimit; attempt++) {
+      if (coreSignal?.aborted) throw new DOMException("요청이 취소되었습니다.", "AbortError");
+      attemptCount = attempt + 1;
       try {
         const res = await _executeCore();
-        if (cacheKey && cacheTtlMs > 0) {
-          _aiResponseCache.set(cacheKey, { ts: Date.now(), data: res, provider: aiProvider });
+        const validated = validateAiResponseSchema(res.data, taskType);
+        if (!validated.ok) {
+          throw new AiEngineError(validated.error || "AI 응답 스키마 검증 실패", {
+            status: 422,
+            errorCode: "SCHEMA_VALIDATION_FAILED",
+            provider: res.provider || aiProvider,
+            modelUsed: res.modelUsed || "",
+            retryable: false
+          });
+        }
+        if (onProviderUsed) onProviderUsed(res.modelUsed || res.provider || aiProvider);
+        if (effectiveCacheKey && cacheTtlMs > 0) {
+          _aiResponseCache.set(effectiveCacheKey, { ts: Date.now(), data: validated.data, provider: res.provider, modelUsed: res.modelUsed });
           if (_aiResponseCache.size > 40) {
             const firstK = _aiResponseCache.keys().next().value;
             if (firstK) _aiResponseCache.delete(firstK);
           }
         }
         if (onAuditLog) {
-          try { onAuditLog({ taskType, provider: aiProvider, status: "ok", errorCode: "", durationMs: Date.now() - nowStart }); } catch {}
+          try {
+            onAuditLog({
+              taskType,
+              provider: res.provider || aiProvider,
+              modelUsed: res.modelUsed || "",
+              status: "ok",
+              errorCode: "",
+              attemptCount,
+              durationMs: Date.now() - nowStart
+            });
+          } catch {}
         }
-        return res;
+        return validated.data;
       } catch (err) {
         lastErr = err;
+        const isAbort = err?.name === "AbortError";
+        const status = Number(err?.status) || 0;
         const msg = String(err?.message || "");
-        const retryable = /(429|500|502|503|504)/.test(msg) && err?.name !== "AbortError";
-        if (!retryable || attempt >= (Number(maxRetries) || 0)) {
+        const fallbackCodeMatch = msg.match(/\b(400|401|403|404|429|500|502|503|504)\b/);
+        const inferredStatus = status || (fallbackCodeMatch ? Number(fallbackCodeMatch[1]) : 0);
+        const isRetryable = !isAbort && (err?.retryable === true || _isRetryableHttpStatus(inferredStatus));
+        if (!isRetryable || attempt >= retryLimit) {
           if (onAuditLog) {
-            const codeMatch = msg.match(/(400|401|403|404|429|500|502|503|504)/);
-            try { onAuditLog({ taskType, provider: aiProvider, status: "error", errorCode: err?.name === "AbortError" ? "ABORTED" : (codeMatch?.[1] || "ERR"), durationMs: Date.now() - nowStart }); } catch {}
+            try {
+              onAuditLog({
+                taskType,
+                provider: err?.provider || aiProvider,
+                modelUsed: err?.modelUsed || "",
+                status: "error",
+                errorCode: isAbort ? "ABORTED" : (err?.errorCode || (inferredStatus ? `HTTP_${inferredStatus}` : "ERR")),
+                statusCode: inferredStatus,
+                attemptCount,
+                durationMs: Date.now() - nowStart
+              });
+            } catch {}
           }
           throw err;
         }
-        await new Promise((r) => setTimeout(r, 600 * (attempt + 1)));
+        // Retry-After 우선, 없으면 Exponential Backoff + Jitter
+        const jitter = Math.floor(Math.random() * 250);
+        const backoffMs = Math.min(15000, (err?.retryAfterMs > 0 ? err.retryAfterMs : 700 * Math.pow(2, attempt)) + jitter);
+        await new Promise((resolve, reject) => {
+          const t = setTimeout(() => {
+            if (coreSignal) coreSignal.removeEventListener("abort", onAb);
+            resolve();
+          }, backoffMs);
+          const onAb = () => {
+            clearTimeout(t);
+            reject(new DOMException("요청이 취소되었습니다.", "AbortError"));
+          };
+          if (coreSignal) {
+            if (coreSignal.aborted) { onAb(); return; }
+            coreSignal.addEventListener("abort", onAb, { once: true });
+          }
+        });
       }
     }
     throw lastErr;
@@ -970,84 +1277,128 @@ export async function callReliableAiEngine({
     _aiInFlightRequests.set(requestKey, promise);
     promise.finally(() => { _aiInFlightRequests.delete(requestKey); }).catch(() => {});
   }
+  if (signal && requestKey) {
+    return new Promise((resolve, reject) => {
+      const onAbort = () => reject(new DOMException("요청이 취소되었습니다.", "AbortError"));
+      if (signal.aborted) { onAbort(); return; }
+      signal.addEventListener("abort", onAbort, { once: true });
+      promise.then(
+        (v) => { signal.removeEventListener("abort", onAbort); resolve(v); },
+        (e) => { signal.removeEventListener("abort", onAbort); reject(e); }
+      );
+    });
+  }
   return promise;
 }
 
 
-
 // 서울 중구 날씨 코드 & 환경부 기준 미세먼지(PM10/PM2.5) 등급 판별 유틸리티
 export const parseWeatherCode = (code, temp) => {
-  let label = "맑음";
-  let emoji = "☀️";
+  const codeNum = code === null || code === undefined || code === "" ? NaN : Number(code);
+  const tempNum = temp === null || temp === undefined || temp === "" ? NaN : Number(temp);
+
+  if (!Number.isInteger(codeNum) || codeNum < 0 || codeNum > 99) {
+    return {
+      label: "정보 확인 불가",
+      emoji: "❓",
+      tip: "현재 날씨 정보를 확인할 수 없습니다.",
+      unavailable: true
+    };
+  }
+
+  let label = "";
+  let emoji = "❓";
   let tip = "아이들과 산책하기 좋은 날씨예요!";
 
-
-  if (code === 0 || code === 1) {
+  if (codeNum === 0 || codeNum === 1) {
     label = "쾌청/맑음";
     emoji = "☀️";
-  } else if (code === 2 || code === 3) {
+  } else if (codeNum === 2 || codeNum === 3) {
     label = "구름/흐림";
     emoji = "⛅";
-  } else if (code >= 45 && code <= 48) {
+  } else if (codeNum >= 45 && codeNum <= 48) {
     label = "안개";
     emoji = "🌫️";
     tip = "시야가 흐리니 등하원길 안전에 유의하세요.";
-  } else if (code >= 51 && code <= 67) {
+  } else if (codeNum >= 51 && codeNum <= 67) {
     label = "비/이슬비";
     emoji = "🌧️";
     tip = "외출 시 우산과 레인부츠를 챙겨주세요!";
-  } else if (code >= 71 && code <= 77) {
+  } else if (codeNum >= 71 && codeNum <= 77) {
     label = "눈";
     emoji = "❄️";
     tip = "길이 미끄러우니 따뜻하게 입히고 조심하세요!";
-  } else if (code >= 80 && code <= 99) {
+  } else if (codeNum >= 80 && codeNum <= 99) {
     label = "소나기/천둥";
     emoji = "⛈️";
     tip = "갑작스러운 비에 대비해 휴대용 우산을 챙기세요.";
+  } else {
+    return {
+      label: "정보 확인 불가",
+      emoji: "❓",
+      tip: "알 수 없는 기상 코드입니다.",
+      unavailable: true
+    };
   }
 
-
-  if (temp <= 5) {
-    tip = "날씨가 쌀쌀해요! 시목이·시율이 체온 유지에 신경 써주세요 🧣";
-  } else if (temp >= 28) {
-    tip = "날씨가 더워요! 시원한 물과 수분 보충을 자주 해주세요 💧";
+  if (Number.isFinite(tempNum)) {
+    if (tempNum <= 5) {
+      tip = "날씨가 쌀쌀해요! 시목이·시율이 체온 유지에 신경 써주세요 🧣";
+    } else if (tempNum >= 28) {
+      tip = "날씨가 더워요! 시원한 물과 수분 보충을 자주 해주세요 💧";
+    }
   }
 
-
-  return { label, emoji, tip };
+  return { label, emoji, tip, unavailable: false };
 };
 
 
 export const getDustGrade = (pm10, pm25) => {
+  const p10 = pm10 === null || pm10 === undefined || pm10 === "" ? NaN : Number(pm10);
+  const p25 = pm25 === null || pm25 === undefined || pm25 === "" ? NaN : Number(pm25);
+  const valid10 = Number.isFinite(p10) && p10 >= 0;
+  const valid25 = Number.isFinite(p25) && p25 >= 0;
+  if (!valid10 && !valid25) {
+    return {
+      label: "정보 확인 불가",
+      emoji: "⚪",
+      badgeClass: "bg-stone-100 text-stone-600 border-stone-200",
+      tip: "미세먼지 관측 정보를 확인할 수 없습니다.",
+      unavailable: true
+    };
+  }
   const getPm10Level = (v) => (v <= 30 ? 0 : v <= 80 ? 1 : v <= 150 ? 2 : 3);
   const getPm25Level = (v) => (v <= 15 ? 0 : v <= 35 ? 1 : v <= 75 ? 2 : 3);
-  const maxLevel = Math.max(getPm10Level(pm10), getPm25Level(pm25));
-
+  const maxLevel = Math.max(valid10 ? getPm10Level(p10) : 0, valid25 ? getPm25Level(p25) : 0);
 
   const levels = [
     {
       label: "좋음",
       emoji: "🟢",
       badgeClass: "bg-emerald-100 text-emerald-800 border-emerald-200",
-      tip: "공기가 맑아 환기·산책하기 좋아요!"
+      tip: "공기가 맑아 환기·산책하기 좋아요!",
+      unavailable: false
     },
     {
       label: "보통",
       emoji: "🔵",
       badgeClass: "bg-sky-100 text-sky-800 border-sky-200",
-      tip: "무난한 대기질이에요."
+      tip: "무난한 대기질이에요.",
+      unavailable: false
     },
     {
       label: "나쁨",
       emoji: "🟠",
       badgeClass: "bg-amber-100 text-amber-900 border-amber-300",
-      tip: "미세먼지가 나빠요! 아이들 외출 시 마스크 챙기세요 😷"
+      tip: "미세먼지가 나빠요! 아이들 외출 시 마스크 챙기세요 😷",
+      unavailable: false
     },
     {
       label: "매우나쁨",
       emoji: "🔴",
       badgeClass: "bg-rose-100 text-rose-900 border-rose-300",
-      tip: "공기가 매우 탁해요! 오늘은 실내 놀이를 추천해요 🏠"
+      tip: "공기가 매우 탁해요! 오늘은 실내 놀이를 추천해요 🏠",
+      unavailable: false
     }
   ];
   return levels[maxLevel];
@@ -1074,6 +1425,10 @@ export const fileToBase64 = (file, { maxSide = 720, quality = 0.65, enhanceContr
         canvas.width = w;
         canvas.height = h;
         const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          reject(new Error("브라우저 캔버스 컨텍스트를 생성할 수 없습니다."));
+          return;
+        }
         ctx.drawImage(img, 0, 0, w, h);
         const previewDataUrl = canvas.toDataURL("image/jpeg", quality);
         let aiDataUrl = previewDataUrl;
@@ -1342,6 +1697,7 @@ export const compressDataUrlForFirestore = (dataUrl, maxSide = 720, quality = 0.
         canvas.width = w;
         canvas.height = h;
         const ctx = canvas.getContext("2d");
+        if (!ctx) { resolve(""); return; }
         ctx.drawImage(img, 0, 0, w, h);
         resolve(canvas.toDataURL("image/jpeg", quality));
       } catch {
@@ -1353,7 +1709,7 @@ export const compressDataUrlForFirestore = (dataUrl, maxSide = 720, quality = 0.
   });
 
 
-export const APP_CODE_VERSION = "v14.87";
+export const APP_CODE_VERSION = "v14.89";
 
 
 export const formatRoutineTimeLabel = (hhmm) => {
@@ -1370,7 +1726,7 @@ export const isRoutineTimeOverdue = (hhmm) => {
   const cur = getKstNowParts().hhmm;
   return cur > String(hhmm).trim();
 };
-export const APP_BUILD_DATE = "2026-12-01 09:40";
+export const APP_BUILD_DATE = "2026-12-01 15:00";
 export const UI_TOKENS = {
   ivoryBg: "bg-[#FAF8F3]",
   beigeSurface: "bg-[#F3EEE4]",
@@ -1440,6 +1796,30 @@ export const formatTime12Ko = (ms) => {
 
 
 export const INITIAL_PATCH_NOTES = [
+  {
+    id: "patch-v14.89",
+    version: "v14.89",
+    date: "2026-12-01",
+    title: "🛡️ 전면 안정성·보안·데이터 정합성 고도화 (AI 제어문자/AbortSignal/공식모델/프록시 · API키 동기화 삭제 · 루틴 공통엔진/월별로그 · 차량 삭제이력/영속대기열/타이머해제 · 날짜/날씨/미세먼지 검증)",
+    changes: [
+      "🤖 [AI 엔진 핵심 버그 수정] ① callReliableAiEngine 내 백스페이스 제어문자(U+0008)를 제거하고 구조화된 AiEngineError(HTTP status·errorCode·Retry-After·Exponential Backoff)로 429/5xx만 재시도하도록 교정 ② 외부 AbortSignal을 OpenAI·Gemini·모델목록 조회 fetch에 직접 연결하고 모델별/전체 타임아웃 분리 및 타이머·리스너 완전 해제 ③ 공식 실존 모델 ID(gpt-4o-mini/gpt-4o/gpt-4.1 · gemini-2.5-flash/pro/2.0-flash) 적용, 사용자·모델·이미지 포함 스코프 캐시키, 응답 스키마 검증 및 서버 AI 프록시(Cloud Functions) 호출 경로를 추가했습니다.",
+      "🔐 [API 키 동기화 삭제 & 보안 기반] handleSaveApiKey 및 api_config 구독 시 키 삭제(빈 문자열)가 모든 기기에 즉시 동기화되도록 수정하고, 설정창 [🔒 노출 키 일괄 제거] 기능 및 서버 측 Firebase Cloud Functions(Secret Manager)·Firestore/Storage Security Rules 파일을 함께 제공합니다.",
+      "🔄 [루틴 공통 판정 엔진 · 반복일정 · 월별 로그] ① getNthWeekdayDateStr가 존재하지 않는 5주차 요일에서 월말을 오반환하던 버그를 null 반환(선택적 마지막 요일 대체 옵션)으로 수정 ② isRoutineDueTodayOrPast를 공통 evaluateRoutineDueState/isRoutineScheduledOnDate로 통합하고 고정간격(fixed)/완료일기준(from_last_done)을 분리 ③ 루틴 완료 기록을 월별 샤딩 문서(routine_logs_m_YYYY-MM)에도 병행 저장하도록 확장했습니다.",
+      "🚗📅 [차량 정합성 · 날짜/날씨/미세먼지 · React 안정성] ① 차량 mergeCarNotebookSnapshots에 documents·odometerHistory 삭제 이력(tombstone) 추가 및 장기 오프라인 보존 상향 ② saveCarNotebookToCloud에 동기 락(isSavingCarRef)과 고유 operationId 기반 영속 변경 대기열 적용 ③ uploadCarParkingPhoto timeout 타이머 해제(clearTimeout) 및 전체 문서 용량 검증 보강 ④ formatDate·getIsoWeekKey·getWeekDatesFromBase·shiftYearMonth·calculateScheduleDday·formatBabyAgeLabel·parseWeatherCode·getDustGrade의 비정상/결측값 오류 수정 및 비보호 localStorage·canvas context 예외처리를 완료했습니다. (기존 패치노트 526건 100% 보존)"
+    ]
+  },
+  {
+    id: "patch-v14.88",
+    version: "v14.88",
+    date: "2026-12-01",
+    title: "🐛 맞춤 접종·검진 클라우드 동기화 오매핑 & JSON 복원 불리언·KST 시간대 8곳 수정 + ☁️ 성장백분위·정렬 Firebase 이관 + 💉 접종 수정(✏️)·⏰ 알람 연계 + 🔍 분류탭 검색 & 🎨 세이지그린·모바일 잘림 일괄 정돈",
+    changes: [
+      "🐛 [핵심 버그 3종 수정] ① 맞춤 접종·검진(baby_custom_vaccines) 실시간 수신 리스너가 잘못된 문서(emailjs_config_v1)에 걸려 기기 간 동기화가 안 되던 버그를 실제 저장 문서(custom_categories_v1)로 교정 ② JSON 복원 시 routineShowFuture·todoIncludeOtherCats·showDepletedCooked가 '1'/'0'으로 저장돼 새로고침 시 초기화되던 불리언 문자열 불일치 수정 ③ 날씨 갱신·월초 백업 배너·스마트 알림·알람 트리거·식단 어제/오늘/내일 버튼·차량 연간 유지비(Constants.js) 등 잔여 기기 로컬시간 8곳을 KST(getKstNowParts/getKstTodayStr) 기준으로 교정했습니다.",
+      "☁️ [로컬/비영속 설정 Firebase 이관 & 백업 확장] 새로고침·기기 전환 시 초기화되던 육아 성장그래프 백분위 선택(growthChartPercentiles), 경조사비 정렬(condolenceSort), 차량 정비 정렬(carRecordSort) 3종을 Firestore(family_meta_v4/home_layout) 실시간 동기화 및 JSON 전체 백업·복원으로 이관했습니다.",
+      "💉🔍🔗 [시스템 자유도 · 편의성 · 메뉴 연계] ① 육아수첩 [접종·검진]에서 직접 추가한 항목의 수정(✏️) 및 Enter 즉시 저장·삭제 실패 롤백을 지원하고, 미완료 접종·검진 카드에 [⏰] 1탭 모닝콜·알람 예약 연계를 추가 ② 40종 이상 탭이 모인 [⚙️ 통합 세부 분류 관리] 모달에 1줄 빠른 검색창(🔍 분류 탭 찾기)을 신설해 시각적 피로도를 줄였습니다.",
+      "🎨📱 [디자인·색상·폰트·잘림 통일] ① 잔여 비표준 text-[15px] 1곳(알람 카운트다운 제목)을 표준 text-[14px]로 통일 ② 주요 저장·등록 버튼 14곳의 이질적 bg-stone-900을 앱 공통 세이지그린(#3F624D)으로 통일 및 공유노트 저장 버튼 whitespace-nowrap 보강 ③ 360px 모바일에서 옆 버튼을 밀던 flex-1 min-w-[120px+] 입력창 9곳을 min-w-0으로 교정하고 사용 가이드를 통합 갱신했습니다. (기존 패치노트 525건 100% 보존)"
+    ]
+  },
   {
     id: "patch-v14.87",
     version: "v14.87",
@@ -9058,7 +9438,7 @@ export const APP_FEATURE_GUIDES = [
       "🍼 수유·생활: 모유·분유·이유식·기저귀·수면·유축 등을 원탭/타이머로 기록하고, [📥 베이비타임(.zip)] 일괄 업로드도 가능해요.",
       "📖 일기 (관리자): 사진 최대 4장 첨부, 부분 글자 서식(크기·색·형광펜), 오늘 기록 불러오기, [📰 매거진]·한 장 이미지 내보내기를 지원해요.",
       "📏 성장: 키·몸무게·머리둘레를 입력하면 질병관리청 2017 표준 성장도표 기준 백분위·BMI 그래프를 자동으로 그려줘요.",
-      "🩺 진료·체온 / 💉 접종·검진 / 🌱 발달: 체온 프리셋(36.8°~38.5°)·증상 태그 기록, 필수/선택 접종 및 영유아검진 일정 등록, 0~24개월 12단계 발달 가이드를 확인해요."
+      "🩺 진료·체온 / 💉 접종·검진 / 🌱 발달: 체온 프리셋(36.8°~38.5°)·증상 태그 기록, 맞춤 접종·검진 추가·수정(✏️)·일정/⏰ 알람 1탭 연계, 0~24개월 12단계 발달 가이드를 확인해요."
     ],
     tips: "수유·생활 상단 [⏰ 수유알람]으로 다음 수유 퀵알람(기본 180분)을 1탭 예약하고, [📖 일기쓰기]로 오늘 요약을 바로 옮길 수 있어요."
   },
@@ -9250,7 +9630,7 @@ export const APP_FEATURE_GUIDES = [
       "로그인 & 승인: Google 또는 이메일로 가입 후 관리자가 승인하면 이용 가능해요. 카톡 등 인앱 브라우저에서는 [크롬으로 열기] 또는 이메일 로그인을 권장해요.",
       "3단계 권한 & 쪽지: 미로그인(보기 전용) · 육아지원군(분류/개별 메뉴별 열람·편집 제어) · 관리자(전체 권한)로 나뉘며, 비관리자는 더보기에서 [관리자에게 쪽지남기기]를 쓸 수 있어요.",
       "🔔 수정 알림 & 스마트 알림: 다른 기기 수정 내역을 실시간 팝업과 상태바 알림으로 받고, 일정·유통기한·루틴·수유 간격·방해금지 시간을 세부 설정해요.",
-      "⚙️ 설정: 전 메뉴 세부 분류 통합 관리(26종+), 클라우드/JSON 전체·경량 백업 및 1초 복원, 회원 승인·권한 관리를 한곳에서 할 수 있어요."
+      "⚙️ 설정: 전 메뉴 세부 분류 통합 관리(40종+ · 탭 빠른 검색 지원), 클라우드/JSON 전체·경량 백업 및 1초 복원, 회원 승인·권한 관리를 한곳에서 할 수 있어요."
     ],
     tips: "모바일에서는 뒤로가기 버튼으로 열린 팝업이나 이전 탭을 차례대로 닫을 수 있어요."
   },
@@ -10001,6 +10381,8 @@ export const mergeCarNotebookSnapshots = (serverNorm, candidateNorm, tombstones 
   const delParkIds = Array.from(new Set([...(srv.deletedParkingHistoryIds || []), ...(cand.deletedParkingHistoryIds || []), ...(tombstones.deletedParkingHistoryIds || [])]));
   const delFuelIds = Array.from(new Set([...(srv.deletedFuelLogIds || []), ...(cand.deletedFuelLogIds || []), ...(tombstones.deletedFuelLogIds || [])]));
   const delTypeIds = Array.from(new Set([...(srv.deletedRecordTypeIds || []), ...(cand.deletedRecordTypeIds || []), ...(tombstones.deletedRecordTypeIds || [])]));
+  const delDocIds = Array.from(new Set([...(srv.deletedDocumentIds || []), ...(cand.deletedDocumentIds || []), ...(tombstones.deletedDocumentIds || [])]));
+  const delOdoIds = Array.from(new Set([...(srv.deletedOdometerIds || []), ...(cand.deletedOdometerIds || []), ...(tombstones.deletedOdometerIds || [])]));
 
   // Item-level merge for vehicles (including per-vehicle parking, parkingHistory, fuelLogs, documents, odometerHistory)
   const srvVehMap = new Map((Array.isArray(srv.vehicles) ? srv.vehicles : []).filter((v) => v?.id && !delVehIds.includes(v.id)).map((v) => [v.id, v]));
@@ -10020,8 +10402,8 @@ export const mergeCarNotebookSnapshots = (serverNorm, candidateNorm, tombstones 
       .sort((a, b) => (Number(b.exitedAtMs || b.updatedAtMs || 0) - Number(a.exitedAtMs || a.updatedAtMs || 0)));
     const mergedFuelLogs = _mergeByIdLatest(sv.fuelLogs, cv.fuelLogs, delFuelIds)
       .sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")) || (Number(b.updatedAtMs) || 0) - (Number(a.updatedAtMs) || 0));
-    const mergedDocs = _mergeByIdLatest(sv.documents, cv.documents, []);
-    const mergedOdo = _mergeByIdLatest(sv.odometerHistory, cv.odometerHistory, [])
+    const mergedDocs = _mergeByIdLatest(sv.documents, cv.documents, delDocIds);
+    const mergedOdo = _mergeByIdLatest(sv.odometerHistory, cv.odometerHistory, delOdoIds)
       .sort((a, b) => String(a.date || "").localeCompare(String(b.date || "")) || (Number(a.updatedAtMs) || 0) - (Number(b.updatedAtMs) || 0));
     return {
       ...olderVeh,
@@ -10043,11 +10425,13 @@ export const mergeCarNotebookSnapshots = (serverNorm, candidateNorm, tombstones 
     vehicles: mergedVehicles,
     records: mergedRecords,
     recordTypes: mergedTypes.length > 0 ? mergedTypes : (cand.recordTypes || srv.recordTypes || []),
-    deletedRecordIds: delRecIds.slice(-500),
-    deletedVehicleIds: delVehIds.slice(-200),
-    deletedParkingHistoryIds: delParkIds.slice(-500),
-    deletedFuelLogIds: delFuelIds.slice(-500),
-    deletedRecordTypeIds: delTypeIds.slice(-200)
+    deletedRecordIds: delRecIds.slice(-5000),
+    deletedVehicleIds: delVehIds.slice(-1000),
+    deletedParkingHistoryIds: delParkIds.slice(-5000),
+    deletedFuelLogIds: delFuelIds.slice(-5000),
+    deletedRecordTypeIds: delTypeIds.slice(-1000),
+    deletedDocumentIds: delDocIds.slice(-5000),
+    deletedOdometerIds: delOdoIds.slice(-5000)
   };
 };
 
@@ -10208,7 +10592,7 @@ export const computeVehicleFuelEfficiency = (fuelLogs = [], vehicleFuelType = "�
   };
 };
 
-export const computeVehicleCostSummary = (records = [], fuelLogs = [], { vehicleId = "all", yearMonth = getCurrentYearMonth(), curYear = String(new Date().getFullYear()) } = {}) => {
+export const computeVehicleCostSummary = (records = [], fuelLogs = [], { vehicleId = "all", yearMonth = getCurrentYearMonth(), curYear = getKstTodayStr().slice(0, 4) } = {}) => {
   const prevYm = shiftYearMonth(yearMonth, -1);
   const filterVeh = (x) => x && !x.deletedAtMs && (vehicleId === "all" || x.vehicleId === vehicleId);
   const activeRecs = (Array.isArray(records) ? records : []).filter(filterVeh);
@@ -10808,7 +11192,7 @@ export const getAllowedSlotLabelsForDay = (isDayOff, routineSlotDefs = DEFAULT_R
   return [...filtered, "상시"];
 };
 
-export const isRoutineScheduledOnDate = (rt, dateStr, { krHolidays = {}, routineSlotDefs = DEFAULT_ROUTINE_SLOT_DEFS } = {}) => {
+export const isRoutineScheduledOnDate = (rt, dateStr, { krHolidays = {}, routineSlotDefs = DEFAULT_ROUTINE_SLOT_DEFS, routineLogs = null } = {}) => {
   if (!rt) return false;
   const parsed = parseKstDateStr(dateStr);
   if (!parsed) return false;
@@ -10850,14 +11234,41 @@ export const isRoutineScheduledOnDate = (rt, dateStr, { krHolidays = {}, routine
       parsed.year,
       parsed.month,
       Number(rule.nthWeek) || 1,
-      Number(rule.weekDay ?? 6)
+      Number(rule.weekDay ?? 6),
+      { fallbackToLast: Boolean(rule.nthFallbackToLast) }
     );
-    return targetStr === dStr;
+    return Boolean(targetStr && targetStr === dStr);
   }
 
   if (cycle === "interval") {
     const intervalDays = Math.max(2, Number(rule.intervalDays) || 2);
-    const anchorStr = String(rule.startDate || rule.intervalAnchorDate || (rt.lastDoneKey && /^\d{4}-\d{2}-\d{2}$/.test(rt.lastDoneKey) ? rt.lastDoneKey : "") || "").slice(0, 10);
+    const mode = rule.intervalMode === "from_last_done" ? "from_last_done" : "fixed";
+    // from_last_done 모드: routineLogs(또는 lastDoneKey)의 실제 최근 완료일 + intervalDays 기준
+    if (mode === "from_last_done") {
+      let lastDoneDate = "";
+      if (routineLogs && typeof routineLogs === "object") {
+        const prefix = `${rt.id}__`;
+        for (const [k, v] of Object.entries(routineLogs)) {
+          if (!k.startsWith(prefix) || !v || v.done !== true) continue;
+          const ld = String(v.date || "").slice(0, 10);
+          if (ld && ld < dStr && ld > lastDoneDate) lastDoneDate = ld;
+        }
+      }
+      if (!lastDoneDate && rt.lastDoneKey && /^\d{4}-\d{2}-\d{2}$/.test(String(rt.lastDoneKey))) {
+        const ld = String(rt.lastDoneKey).slice(0, 10);
+        if (ld < dStr) lastDoneDate = ld;
+      }
+      if (!lastDoneDate) {
+        const startP = parseKstDateStr(rule.startDate || rule.intervalAnchorDate);
+        return !startP || parsed.utcMs >= startP.utcMs;
+      }
+      const lastP = parseKstDateStr(lastDoneDate);
+      if (!lastP) return true;
+      const elapsed = Math.round((parsed.utcMs - lastP.utcMs) / 86400000);
+      return elapsed >= intervalDays;
+    }
+    // fixed 모드: 시작일(intervalAnchorDate/startDate) 기준 고정 간격
+    const anchorStr = String(rule.intervalAnchorDate || rule.startDate || (rt.lastDoneKey && /^\d{4}-\d{2}-\d{2}$/.test(rt.lastDoneKey) ? rt.lastDoneKey : "") || "").slice(0, 10);
     const anchorParsed = parseKstDateStr(anchorStr);
     if (!anchorParsed) return true;
     const diffDays = Math.round((parsed.utcMs - anchorParsed.utcMs) / 86400000);
@@ -10866,6 +11277,48 @@ export const isRoutineScheduledOnDate = (rt, dateStr, { krHolidays = {}, routine
   }
 
   return true;
+};
+
+// 공통 루틴 판정 엔진: 예정 루틴(scheduled)과 전날 미완료 이월 루틴(carryover)을 명확히 분리 반환
+export const evaluateRoutineDueState = (
+  rt,
+  dateStr,
+  routineLogs = {},
+  { krHolidays = {}, routineSlotDefs = DEFAULT_ROUTINE_SLOT_DEFS, includeCarryOver = true } = {}
+) => {
+  if (!rt || !rt.id) return { dueCategory: "none", scheduledToday: false, isCarryOver: false, isSkipped: false, isDone: false };
+  const dStr = String(dateStr || getKstTodayStr()).slice(0, 10);
+  const logKey = makeRoutineLogKey(rt.id, dStr, 1);
+  const logEntry = routineLogs && typeof routineLogs === "object" ? routineLogs[logKey] : null;
+  const isSkipped = Boolean(logEntry?.skipped || rt.skippedKey === dStr);
+  const isDone = Boolean(logEntry?.done === true || (rt.lastDoneKey === dStr));
+  if (isSkipped) {
+    return { dueCategory: "none", scheduledToday: false, isCarryOver: false, isSkipped: true, isDone };
+  }
+  const scheduledToday = isRoutineScheduledOnDate(rt, dStr, { krHolidays, routineSlotDefs, routineLogs });
+  if (scheduledToday) {
+    return { dueCategory: "scheduled", scheduledToday: true, isCarryOver: false, isSkipped: false, isDone };
+  }
+  if (includeCarryOver) {
+    const yesterdayStr = shiftKstDateStr(dStr, -1);
+    const wasScheduledYesterday = isRoutineScheduledOnDate(rt, yesterdayStr, { krHolidays, routineSlotDefs, routineLogs });
+    if (wasScheduledYesterday) {
+      const yLog = routineLogs && typeof routineLogs === "object" ? routineLogs[makeRoutineLogKey(rt.id, yesterdayStr, 1)] : null;
+      const yDone = Boolean(yLog?.done === true || rt.lastDoneKey === yesterdayStr);
+      const ySkipped = Boolean(yLog?.skipped || rt.skippedKey === yesterdayStr);
+      if (!yDone && !ySkipped) {
+        return {
+          dueCategory: "carryover",
+          scheduledToday: false,
+          isCarryOver: true,
+          carryOverFromDate: yesterdayStr,
+          isSkipped: false,
+          isDone
+        };
+      }
+    }
+  }
+  return { dueCategory: "none", scheduledToday: false, isCarryOver: false, isSkipped: false, isDone };
 };
 
 export const migrateLegacyRoutineLogs = (

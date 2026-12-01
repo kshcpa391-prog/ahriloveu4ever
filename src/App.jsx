@@ -123,6 +123,7 @@ import {
   makeRoutineLogKey,
   getRoutineRuleForDate,
   isRoutineScheduledOnDate,
+  evaluateRoutineDueState,
   migrateLegacyRoutineLogs,
   computeRoutineDaySummary,
   computeRoutinePeriodSummary,
@@ -1086,7 +1087,7 @@ const SharedNoteRichEditor = React.memo(({
             initialHtml = sanitizeSharedNoteHtml(parsed.html);
             updateSaveStatus("error");
           } else {
-            localStorage.removeItem(getDraftStorageKey(page.id));
+            try { localStorage.removeItem(getDraftStorageKey(page.id)); } catch (e) {}
           }
         }
       } catch (e) {}
@@ -5713,11 +5714,11 @@ function MainApp() {
     try {
       const prevVer = localStorage.getItem("kim_last_seen_version_v1");
       if (!prevVer) {
-        localStorage.setItem("kim_last_seen_version_v1", APP_CODE_VERSION);
+        try { localStorage.setItem("kim_last_seen_version_v1", APP_CODE_VERSION); } catch (e) {}
         return;
       }
       if (prevVer !== APP_CODE_VERSION) {
-        localStorage.setItem("kim_last_seen_version_v1", APP_CODE_VERSION);
+        try { localStorage.setItem("kim_last_seen_version_v1", APP_CODE_VERSION); } catch (e) {}
         const latestNote = Array.isArray(INITIAL_PATCH_NOTES) ? INITIAL_PATCH_NOTES[0] : null;
         const patchTitle = latestNote?.title ? String(latestNote.title).trim() : "새로운 기능이 반영되었습니다.";
         const timer = setTimeout(() => {
@@ -5822,7 +5823,13 @@ function MainApp() {
     } catch (e) {}
     return "zoom";
   });
-  const [growthChartPercentiles, setGrowthChartPercentiles] = useState([3, 50, 97]);
+  const [growthChartPercentiles, setGrowthChartPercentiles] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem("kim_growth_percentiles_v1") || "null");
+      if (Array.isArray(saved) && saved.length > 0) return saved.map(Number).filter((n) => [3, 5, 10, 25, 50, 75, 90, 95, 97].includes(n));
+    } catch (e) {}
+    return [3, 50, 97];
+  });
   const [isGrowthPctPickerOpen, setIsGrowthPctPickerOpen] = useState(false);
   const [selectedGrowthPointId, setSelectedGrowthPointId] = useState(null);
   useEffect(() => {
@@ -5963,7 +5970,7 @@ function MainApp() {
     try { return localStorage.getItem("kim_family_backup_email") || ""; } catch (e) { return ""; }
   });
   const [backupBannerDismissedMonth, setBackupBannerDismissedMonth] = useState(() => {
-    return localStorage.getItem("kim_backup_done_month") || "";
+    try { return localStorage.getItem("kim_backup_done_month") || ""; } catch (e) { return ""; }
   });
   const [isRestoringJson, setIsRestoringJson] = useState(false);
   const [failedRestoreTasks, setFailedRestoreTasks] = useState([]);
@@ -6167,7 +6174,9 @@ function MainApp() {
     } catch { return []; }
   });
   const [isAddVaccineOpen, setIsAddVaccineOpen] = useState(false);
+  const [editingCustomVaccineId, setEditingCustomVaccineId] = useState("");
   const [newVaccineForm, setNewVaccineForm] = useState({ type: "선택접종", title: "", addMonths: "12", addDays: "0", note: "" });
+  const [categoryManageSearch, setCategoryManageSearch] = useState("");
   const [isManualExpenseOpen, setIsManualExpenseOpen] = useState(false);
   const [manualExpenseForm, setManualExpenseForm] = useState(() => ({
     date: getTodayStr(),
@@ -6231,7 +6240,13 @@ function MainApp() {
   const [condolenceYearFilter, setCondolenceYearFilter] = useState("전체");
   const [condolenceDateFrom, setCondolenceDateFrom] = useState("");
   const [condolenceDateTo, setCondolenceDateTo] = useState("");
-  const [condolenceSort, setCondolenceSort] = useState("date_desc"); // date_desc | date_asc | amount_desc | person_asc
+  const [condolenceSort, setCondolenceSort] = useState(() => {
+    try {
+      const v = localStorage.getItem("kim_condolence_sort_v1");
+      if (["date_desc", "date_asc", "amount_desc", "person_asc"].includes(v)) return v;
+    } catch (e) {}
+    return "date_desc";
+  }); // date_desc | date_asc | amount_desc | person_asc
   const [condolenceSubtotalTab, setCondolenceSubtotalTab] = useState(() => {
     try {
       const v = localStorage.getItem("kim_condolence_subtotal_tab_v1");
@@ -6426,7 +6441,9 @@ function MainApp() {
       deletedVehicleIds: Array.isArray(base.deletedVehicleIds) ? base.deletedVehicleIds : [],
       deletedParkingHistoryIds: Array.isArray(base.deletedParkingHistoryIds) ? base.deletedParkingHistoryIds : [],
       deletedFuelLogIds: Array.isArray(base.deletedFuelLogIds) ? base.deletedFuelLogIds : [],
-      deletedRecordTypeIds: Array.isArray(base.deletedRecordTypeIds) ? base.deletedRecordTypeIds : []
+      deletedRecordTypeIds: Array.isArray(base.deletedRecordTypeIds) ? base.deletedRecordTypeIds : [],
+      deletedDocumentIds: Array.isArray(base.deletedDocumentIds) ? base.deletedDocumentIds : [],
+      deletedOdometerIds: Array.isArray(base.deletedOdometerIds) ? base.deletedOdometerIds : []
     };
   };
 
@@ -6441,6 +6458,7 @@ function MainApp() {
   const [carParkingDirty, setCarParkingDirty] = useState(false);
   const [isCarParkingFormOpen, setIsCarParkingFormOpen] = useState(false);
   const [isSavingCar, setIsSavingCar] = useState(false);
+  const isSavingCarRef = useRef(false);
   const [carSaveError, setCarSaveError] = useState("");
   const [carSubError, setCarSubError] = useState("");
   const carPendingStorageKey = `kim_car_pending_retry_v1_${user?.uid || "guest"}`;
@@ -6473,7 +6491,13 @@ function MainApp() {
   const [newCarFloorInput, setNewCarFloorInput] = useState("");
   const [carRecordSearch, setCarRecordSearch] = useState("");
   const [carRecordTypeFilter, setCarRecordTypeFilter] = useState("전체");
-  const [carRecordSort, setCarRecordSort] = useState("date_desc"); // date_desc | next_asc
+  const [carRecordSort, setCarRecordSort] = useState(() => {
+    try {
+      const v = localStorage.getItem("kim_car_record_sort_v1");
+      if (["date_desc", "next_asc"].includes(v)) return v;
+    } catch (e) {}
+    return "date_desc";
+  }); // date_desc | next_asc
   const [carRecordPeriod, setCarRecordPeriod] = useState("all"); // all | year | 6m
   const [showDeletedCarRecords, setShowDeletedCarRecords] = useState(false);
   const [isCarTypeManagerOpen, setIsCarTypeManagerOpen] = useState(false);
@@ -6518,21 +6542,25 @@ function MainApp() {
         }
         return await getDownloadURL(sRef);
       })();
-      const timeoutPromise = new Promise((_, rej) =>
-        setTimeout(() => {
+      let timeoutId = null;
+      const timeoutPromise = new Promise((_, rej) => {
+        timeoutId = setTimeout(() => {
           timedOut = true;
           rej(new Error("사진 업로드 시간이 초과되었습니다. 네트워크 상태를 확인 후 다시 시도해 주세요."));
-        }, 8000)
-      );
+        }, 8000);
+      });
       try {
         const url = await Promise.race([uploadPromise, timeoutPromise]);
         if (url) return { photoUrl: url, photoStoragePath: path, isStorage: true };
       } catch (stErr) {
-        // 대용량 이미지를 Firestore에 조용히 넣지 않고 120KB 이하 초경량만 허용하거나 명확히 실패 반환
-        if (dataUrl.length <= 120000) {
+        // 대용량 이미지를 Firestore에 조용히 넣지 않고 전체 문서 크기(850KB) 및 120KB 이하 초경량만 허용
+        const curDocSize = (() => { try { return JSON.stringify(carNotebook || {}).length; } catch { return 0; } })();
+        if (dataUrl.length <= 120000 && curDocSize + dataUrl.length <= 850000) {
           return { photoUrl: dataUrl, photoStoragePath: "", isStorage: false, fallbackReason: stErr?.message || "Storage 폴백" };
         }
-        throw new Error(stErr?.message || "Storage 사진 업로드에 실패했습니다. 다시 시도해 주세요.");
+        throw new Error(stErr?.message || "Storage 사진 업로드에 실패했습니다. 기존 사진은 유지되며, 다시 시도해 주세요.");
+      } finally {
+        if (timeoutId) clearTimeout(timeoutId);
       }
     }
     if (dataUrl.length > 120000) {
@@ -6541,11 +6569,12 @@ function MainApp() {
     return { photoUrl: dataUrl, photoStoragePath: "", isStorage: false };
   };
 
-  const saveCarNotebookToCloud = async (nextCarOrUpdater, toastMsg = "", { tombstones = {} } = {}) => {
-    if (isSavingCar) return false;
+  const saveCarNotebookToCloud = async (nextCarOrUpdater, toastMsg = "", { tombstones = {}, operationId = "" } = {}) => {
+    if (isSavingCarRef.current) return false;
+    isSavingCarRef.current = true;
     setIsSavingCar(true);
     setCarSaveError("");
-    const prevSnapshot = carNotebook;
+    const opId = operationId || createStableOperationId("carop", [user?.uid || "guest", Date.now(), Math.random().toString(36).slice(2, 6)]);
     const candidate = normalizeCarNotebook(
       typeof nextCarOrUpdater === "function" ? nextCarOrUpdater(carNotebook) : nextCarOrUpdater
     );
@@ -6559,13 +6588,16 @@ function MainApp() {
         let committed = candidate;
         await runTransaction(db, async (tx) => {
           const snap = await tx.get(docRef);
-          if (snap.exists()) {
-            const serverNorm = normalizeCarNotebook(snap.data());
-            committed = normalizeCarNotebook(mergeCarNotebookSnapshots(serverNorm, candidate, tombstones));
-          } else {
-            committed = normalizeCarNotebook(mergeCarNotebookSnapshots({}, candidate, tombstones));
+          const serverNorm = snap.exists() ? normalizeCarNotebook(snap.data()) : {};
+          const prevQueue = Array.isArray(carPendingRetryOp?.queue) ? carPendingRetryOp.queue : (carPendingRetryOp?.candidate ? [carPendingRetryOp] : []);
+          let mergedBase = serverNorm;
+          for (const qItem of prevQueue) {
+            if (qItem?.candidate) {
+              mergedBase = normalizeCarNotebook(mergeCarNotebookSnapshots(mergedBase, qItem.candidate, qItem.tombstones || {}));
+            }
           }
-          tx.set(docRef, { ...committed, updatedAtMs: Date.now() }, { merge: true });
+          committed = normalizeCarNotebook(mergeCarNotebookSnapshots(mergedBase, candidate, tombstones));
+          tx.set(docRef, { ...committed, lastOperationId: opId, updatedAtMs: Date.now() }, { merge: true });
         });
         setCarNotebook(committed);
         setCarPendingRetryOp(null);
@@ -6575,29 +6607,38 @@ function MainApp() {
         if (toastMsg) showToast(toastMsg);
         return true;
       } catch (e) {
-        setCarNotebook(prevSnapshot);
-        try { localStorage.setItem("kim_car_notebook_v1", JSON.stringify(prevSnapshot)); } catch (err) {}
         const msg = e?.message || "우리차수첩 동기화 오류";
         setSyncErrorMsg(msg);
         setCarSaveError(msg);
-        // 실패한 실제 변경 연산을 계정별 로컬 대기열에 영속 보존하여 새로고침 후에도 재시도 가능
+        // 전체 스냅샷 무조건 롤백 대신, 개별 변경사항을 고유 operationId 기반 영속 대기열에 누적 보존
+        const prevQueue = Array.isArray(carPendingRetryOp?.queue)
+          ? carPendingRetryOp.queue
+          : (carPendingRetryOp?.candidate ? [carPendingRetryOp] : []);
+        const nextQueue = [
+          ...prevQueue.filter((x) => x && x.operationId !== opId),
+          { operationId: opId, ownerUid: user?.uid || "guest", savedAtMs: Date.now(), errorMsg: msg, candidate, tombstones, toastMsg }
+        ].slice(-20);
         const pendingEntry = {
+          operationId: opId,
           ownerUid: user?.uid || "guest",
           savedAtMs: Date.now(),
           errorMsg: msg,
           candidate,
           tombstones,
-          toastMsg
+          toastMsg,
+          queue: nextQueue
         };
         setCarPendingRetryOp(pendingEntry);
         try { localStorage.setItem(carPendingStorageKey, JSON.stringify(pendingEntry)); } catch (err) {}
-        showToast("⚠️ 우리차수첩 저장에 실패했습니다. [재시도]로 방금 변경사항을 다시 저장할 수 있습니다.");
+        showToast(`⚠️ 우리차수첩 서버 저장 대기 중(${nextQueue.length}건). [재시도]로 서버 최신본에 안전하게 병합할 수 있습니다.`);
         return false;
       } finally {
         endWrite();
+        isSavingCarRef.current = false;
         setIsSavingCar(false);
       }
     }
+    isSavingCarRef.current = false;
     setIsSavingCar(false);
     setCarPendingRetryOp(null);
     try { localStorage.removeItem(carPendingStorageKey); } catch (e) {}
@@ -7046,7 +7087,7 @@ function MainApp() {
   const [todoStatusFilter, setTodoStatusFilter] = useState("all");
   const [todoSearchQuery, setTodoSearchQuery] = useState("");
   const [todoIncludeOtherCats, setTodoIncludeOtherCats] = useState(() => {
-    try { return localStorage.getItem("kim_todo_include_other_v1") === "true"; } catch (e) { return false; }
+    try { const v = localStorage.getItem("kim_todo_include_other_v1"); return v === "true" || v === "1"; } catch (e) { return false; }
   });
   const [quickTodoTitle, setQuickTodoTitle] = useState("");
   const [quickTodoDate, setQuickTodoDate] = useState(() => getTodayStr());
@@ -7071,7 +7112,7 @@ function MainApp() {
   const [newRoutineNthWeek, setNewRoutineNthWeek] = useState(1);
   const [routineTimeFilter, setRoutineTimeFilter] = useState("전체");
   const [routineShowFuture, setRoutineShowFuture] = useState(() => {
-    try { return localStorage.getItem("kim_routine_show_future_v1") === "true"; } catch (e) { return false; }
+    try { const v = localStorage.getItem("kim_routine_show_future_v1"); return v === "true" || v === "1"; } catch (e) { return false; }
   });
   const [routineTargetFilter, setRoutineTargetFilter] = useState("전체");
   const [homeRoutineTargetFilter, setHomeRoutineTargetFilter] = useState(() => {
@@ -7128,6 +7169,9 @@ function MainApp() {
       localStorage.setItem("kim_recipe_sort_v1", recipeSort);
       localStorage.setItem("kim_routine_show_future_v1", String(routineShowFuture));
       localStorage.setItem("kim_todo_include_other_v1", String(todoIncludeOtherCats));
+      localStorage.setItem("kim_growth_percentiles_v1", JSON.stringify(growthChartPercentiles));
+      localStorage.setItem("kim_condolence_sort_v1", condolenceSort);
+      localStorage.setItem("kim_car_record_sort_v1", carRecordSort);
     } catch (e) {}
     if (!uiExtraPrefsInitRef.current) {
       uiExtraPrefsInitRef.current = true;
@@ -7138,12 +7182,12 @@ function MainApp() {
     const tid = setTimeout(() => {
       setDoc(
         getDocRef("family_meta_v4", "home_layout"),
-        { bucketViewMode, monthlyCalViewMode, hideEmptyMealSlots, fridgeSort, recipeSort, routineShowFuture, todoIncludeOtherCats, updatedAtMs: Date.now() },
+        { bucketViewMode, monthlyCalViewMode, hideEmptyMealSlots, fridgeSort, recipeSort, routineShowFuture, todoIncludeOtherCats, growthChartPercentiles, condolenceSort, carRecordSort, updatedAtMs: Date.now() },
         { merge: true }
       ).catch(() => {});
     }, 450);
     return () => clearTimeout(tid);
-  }, [bucketViewMode, monthlyCalViewMode, hideEmptyMealSlots, fridgeSort, recipeSort, routineShowFuture, todoIncludeOtherCats, user]);
+  }, [bucketViewMode, monthlyCalViewMode, hideEmptyMealSlots, fridgeSort, recipeSort, routineShowFuture, todoIncludeOtherCats, growthChartPercentiles, condolenceSort, carRecordSort, user]);
   const [currentDayKey, setCurrentDayKey] = useState(() => getTodayStr());
   useEffect(() => {
     const syncDayKey = () => {
@@ -7363,6 +7407,22 @@ function MainApp() {
             },
             { merge: true }
           );
+          // 장기 문서 1MB 한도 방지: 월별 샤딩 문서(routine_logs_m_YYYY-MM)에도 동시 기록
+          if (patchEntry && patchEntry.key && patchEntry.entry && patchEntry.entry.date) {
+            const ym = String(patchEntry.entry.date).slice(0, 7);
+            if (/^\d{4}-\d{2}$/.test(ym)) {
+              const monthRef = getDocRef("family_meta_v4", `routine_logs_m_${ym}`);
+              tx.set(
+                monthRef,
+                {
+                  yearMonth: ym,
+                  logs: { [patchEntry.key]: patchEntry.entry },
+                  updatedAt: new Date().toISOString()
+                },
+                { merge: true }
+              );
+            }
+          }
         });
         ok = true;
       } catch (e) {
@@ -7493,48 +7553,19 @@ function MainApp() {
   const isRoutineDueTodayOrPast = (rt, dayStr = currentDayKey) => {
     if (!rt) return false;
     const dStr = String(dayStr || "").slice(0, 10);
-    if (rt.startDate && String(rt.startDate).slice(0, 10) > dStr) return false;
     const resetKey = rt.cycle === "interval" ? dStr : getRoutineResetKey(rt, dStr);
     if (rt.skippedKey === resetKey || rt.skippedKey === dStr) return false;
-    const carryInfo = getRoutineCarryOverInfo(rt, dStr);
-    if (carryInfo?.isCarryOver) return true;
-    const allowedSlots = getSlotLabelsForDayType(isHolidayOrWeekend(dStr));
-    if (!allowedSlots.includes(rt.timeSlot || "상시")) return false;
-    if (!rt.cycle || rt.cycle === "daily") return true;
-    if (rt.cycle === "weekdays") return !isHolidayOrWeekend(dStr);
-    if (rt.cycle === "weekend_holiday") return isHolidayOrWeekend(dStr);
-    if (rt.cycle === "interval") {
-      const info = getIntervalRoutineInfo(rt, dStr);
-      if (info?.done && rt.lastDoneKey !== dStr) return false;
-      return true;
-    }
-    const base = new Date(dStr + "T00:00:00");
-    if (Number.isNaN(base.getTime())) return true;
-    if (rt.cycle === "weekly" && rt.weekDay !== undefined && rt.weekDay !== null) {
-      return Number(rt.weekDay) === base.getDay();
-    }
-    if (rt.cycle === "monthly") {
-      const y = base.getFullYear();
-      const m = base.getMonth() + 1;
-      const lastDay = new Date(y, m, 0).getDate();
-      const tgtDay = Math.min(Math.max(1, Number(rt.monthDay) || 1), lastDay);
-      return tgtDay === base.getDate();
-    }
-    if (rt.cycle === "monthly_weekday") {
-      const targetStr = getNthWeekdayDateStr(
-        base.getFullYear(),
-        base.getMonth() + 1,
-        Number(rt.nthWeek) || 1,
-        Number(rt.weekDay ?? 6)
-      );
-      return targetStr === dStr;
-    }
-    return true;
+    const due = evaluateRoutineDueState(rt, dStr, routineLogs, {
+      krHolidays,
+      routineSlotDefs,
+      includeCarryOver: homeShowCarryOver !== false
+    });
+    return due.dueCategory === "scheduled" || due.dueCategory === "carryover";
   };
 
 
   const isRoutineDueOnExactDay = (rt, dayStr) => {
-    return isRoutineScheduledOnDate(rt, dayStr, { krHolidays, routineSlotDefs });
+    return isRoutineScheduledOnDate(rt, dayStr, { krHolidays, routineSlotDefs, routineLogs });
   };
 
 
@@ -10208,8 +10239,8 @@ function MainApp() {
       localStorage.setItem("family_arina_code_v1", nextArina);
       localStorage.setItem("family_helper_code_v1", nextHelper);
       localStorage.setItem("family_guest_tabs_v1", JSON.stringify(nextGuest));
-      localStorage.setItem("family_helper_tabs_v1", JSON.stringify(nextView));
-      localStorage.setItem("family_helper_edit_tabs_v1", JSON.stringify(nextEdit));
+      try { localStorage.setItem("family_helper_tabs_v1", JSON.stringify(nextView)); } catch (e) {}
+      try { localStorage.setItem("family_helper_edit_tabs_v1", JSON.stringify(nextEdit)); } catch (e) {}
     } catch (e) {}
     if (user && db && isAdminUnlocked) {
       beginWrite();
@@ -10792,7 +10823,7 @@ function MainApp() {
           <button
             type="button"
             onClick={onAction}
-            className="mt-1 px-3.5 py-1.5 rounded-xl bg-stone-900 text-white text-[12.5px] font-extrabold whitespace-nowrap"
+            className="mt-1 px-3.5 py-1.5 rounded-xl bg-[#3F624D] hover:bg-[#324F3E] text-white text-[12.5px] font-extrabold whitespace-nowrap"
           >
             {actionLabel}
           </button>
@@ -11075,9 +11106,9 @@ function MainApp() {
       });
 
 
-      const now = new Date();
-      const todayKey = formatDate(now);
-      const curHour = now.getHours();
+      const kstNow = getKstNowParts();
+      const todayKey = kstNow.dateStr;
+      const curHour = kstNow.hour;
       const hTimes = wData?.hourly?.time || [];
       const todayHourly = [];
       hTimes.forEach((ts, idx) => {
@@ -11123,9 +11154,7 @@ function MainApp() {
 
 
       weatherLastFetchedMsRef.current = Date.now();
-      const updatedTime = `${String(now.getHours()).padStart(2, "0")}:${String(
-        now.getMinutes()
-      ).padStart(2, "0")}`;
+      const updatedTime = getKstNowParts().hhmm;
 
 
       setWeatherInfo({
@@ -11156,10 +11185,7 @@ function MainApp() {
         const curTemp = Math.round(Number(cur?.temp_C ?? 12));
         const maxT = Math.round(Number(todayW?.maxtempC ?? curTemp + 3));
         const minT = Math.round(Number(todayW?.mintempC ?? curTemp - 3));
-        const now = new Date();
-        const updatedTime = `${String(now.getHours()).padStart(2, "0")}:${String(
-          now.getMinutes()
-        ).padStart(2, "0")}`;
+        const updatedTime = getKstNowParts().hhmm;
         setWeatherInfo({
           location: "서울 중구",
           temp: curTemp,
@@ -11689,10 +11715,6 @@ function MainApp() {
       (snap) => {
         if (snap.exists()) {
           const d = snap.data() || {};
-          if (Array.isArray(d.baby_custom_vaccines)) {
-            setCustomBabyVaccines(d.baby_custom_vaccines);
-            scheduleLocalCacheWrite("kim_custom_baby_vaccines_v1", d.baby_custom_vaccines);
-          }
           const cfg = {
             serviceId: String(d.serviceId || "").trim(),
             templateId: String(d.templateId || "").trim(),
@@ -11808,19 +11830,27 @@ function MainApp() {
               }
             }
             if (d.id === "api_config") {
-              if (d.data().geminiKey) {
-                const sharedKey = String(d.data().geminiKey).trim();
-                if (sharedKey.startsWith("AIzaSy") || sharedKey.startsWith("AQ.")) {
+              const cfgData = d.data() || {};
+              if (Object.prototype.hasOwnProperty.call(cfgData, "geminiKey")) {
+                const sharedKey = String(cfgData.geminiKey || "").trim();
+                if (!sharedKey) {
+                  setGeminiApiKey("");
+                  setTempKeyInput("");
+                  try { localStorage.removeItem("kim_family_gemini_key"); } catch (e) {}
+                } else if (sharedKey.startsWith("AIzaSy") || sharedKey.startsWith("AQ.")) {
                   setGeminiApiKey(sharedKey);
                   setTempKeyInput(sharedKey);
                   try { localStorage.setItem("kim_family_gemini_key", sharedKey); } catch (e) {}
                 }
               }
-              if (d.data().openaiKey) {
-                const sharedOpenai = String(d.data().openaiKey).trim();
+              if (Object.prototype.hasOwnProperty.call(cfgData, "openaiKey")) {
+                const sharedOpenai = String(cfgData.openaiKey || "").trim();
                 setOpenaiApiKey(sharedOpenai);
                 setTempOpenaiKeyInput(sharedOpenai);
-                try { localStorage.setItem("kim_family_openai_key", sharedOpenai); } catch (e) {}
+                try {
+                  if (sharedOpenai) localStorage.setItem("kim_family_openai_key", sharedOpenai);
+                  else localStorage.removeItem("kim_family_openai_key");
+                } catch (e) {}
               }
               if (d.data().aiProvider) {
                 setAiProvider(d.data().aiProvider);
@@ -12282,6 +12312,21 @@ function MainApp() {
             setGrowthChartZoom(d.growthChartZoom);
             try { localStorage.setItem("kim_growth_zoom_v1", d.growthChartZoom); } catch (e) {}
           }
+          if (Array.isArray(d?.growthChartPercentiles) && d.growthChartPercentiles.length > 0) {
+            const validPcts = d.growthChartPercentiles.map(Number).filter((n) => [3, 5, 10, 25, 50, 75, 90, 95, 97].includes(n));
+            if (validPcts.length > 0) {
+              setGrowthChartPercentiles(validPcts);
+              try { localStorage.setItem("kim_growth_percentiles_v1", JSON.stringify(validPcts)); } catch (e) {}
+            }
+          }
+          if (["date_desc", "date_asc", "amount_desc", "person_asc"].includes(d?.condolenceSort)) {
+            setCondolenceSort(d.condolenceSort);
+            try { localStorage.setItem("kim_condolence_sort_v1", d.condolenceSort); } catch (e) {}
+          }
+          if (["date_desc", "next_asc"].includes(d?.carRecordSort)) {
+            setCarRecordSort(d.carRecordSort);
+            try { localStorage.setItem("kim_car_record_sort_v1", d.carRecordSort); } catch (e) {}
+          }
           if (["none", "category", "group", "person", "year"].includes(d?.condolenceSubtotalTab)) {
             setCondolenceSubtotalTab(d.condolenceSubtotalTab);
             try { localStorage.setItem("kim_condolence_subtotal_tab_v1", d.condolenceSubtotalTab); } catch (e) {}
@@ -12520,6 +12565,10 @@ function MainApp() {
             };
             setCustomCategories(nextCats);
             try { localStorage.setItem("kim_custom_categories_v1", JSON.stringify(nextCats)); } catch (e) {}
+            if (Array.isArray(d.baby_custom_vaccines)) {
+              setCustomBabyVaccines(d.baby_custom_vaccines);
+              scheduleLocalCacheWrite("kim_custom_baby_vaccines_v1", d.baby_custom_vaccines);
+            }
           }
         },
         () => {}
@@ -12562,7 +12611,7 @@ function MainApp() {
                   const lMs = typeof lv === "number" ? lv : Number(lv?.lastSentMs || 0);
                   if (cMs >= lMs) merged[k] = cv;
                 });
-                localStorage.setItem("kim_smart_notif_sent_v1", JSON.stringify(merged));
+                try { localStorage.setItem("kim_smart_notif_sent_v1", JSON.stringify(merged)); } catch (e) {}
               } catch (e) {}
             }
           }
@@ -13353,14 +13402,18 @@ function MainApp() {
     const cleanedOpenai = String(openaiKeyVal || "").trim();
 
 
-    if (cleanedGemini) {
-      setGeminiApiKey(cleanedGemini);
-      setTempKeyInput(cleanedGemini);
-      try { localStorage.setItem("kim_family_gemini_key", cleanedGemini); } catch (e) {}
-    }
+    setGeminiApiKey(cleanedGemini);
+    setTempKeyInput(cleanedGemini);
+    try {
+      if (cleanedGemini) localStorage.setItem("kim_family_gemini_key", cleanedGemini);
+      else localStorage.removeItem("kim_family_gemini_key");
+    } catch (e) {}
     setOpenaiApiKey(cleanedOpenai);
     setTempOpenaiKeyInput(cleanedOpenai);
-    try { localStorage.setItem("kim_family_openai_key", cleanedOpenai); } catch (e) {}
+    try {
+      if (cleanedOpenai) localStorage.setItem("kim_family_openai_key", cleanedOpenai);
+      else localStorage.removeItem("kim_family_openai_key");
+    } catch (e) {}
 
 
     setAiProvider(providerVal);
@@ -13388,7 +13441,7 @@ function MainApp() {
       await setDoc(
         getDocRef("family_meta_v4", "api_config"),
         {
-          ...(cleanedGemini ? { geminiKey: cleanedGemini } : {}),
+          geminiKey: cleanedGemini,
           openaiKey: cleanedOpenai,
           aiProvider: providerVal,
           openaiModel: cleanOaiModel,
@@ -13487,6 +13540,9 @@ function MainApp() {
         fridgeSectionMode,
         showDepletedCooked,
         fridgeDuplicatePolicy,
+        growthChartPercentiles,
+        condolenceSort,
+        carRecordSort,
         smartNotifPrefs,
         notifSilentMode,
         customAlarms,
@@ -13900,12 +13956,12 @@ function MainApp() {
       }
       if (typeof payload.routineShowFuture === "boolean") {
         setRoutineShowFuture(payload.routineShowFuture);
-        try { localStorage.setItem("kim_routine_show_future_v1", payload.routineShowFuture ? "1" : "0"); } catch (e) {}
+        try { localStorage.setItem("kim_routine_show_future_v1", String(payload.routineShowFuture)); } catch (e) {}
         restoredHomeLayoutPatch.routineShowFuture = payload.routineShowFuture;
       }
       if (typeof payload.todoIncludeOtherCats === "boolean") {
         setTodoIncludeOtherCats(payload.todoIncludeOtherCats);
-        try { localStorage.setItem("kim_todo_include_other_v1", payload.todoIncludeOtherCats ? "1" : "0"); } catch (e) {}
+        try { localStorage.setItem("kim_todo_include_other_v1", String(payload.todoIncludeOtherCats)); } catch (e) {}
         restoredHomeLayoutPatch.todoIncludeOtherCats = payload.todoIncludeOtherCats;
       }
       if (payload.fridgeSectionMode === "all" || payload.fridgeSectionMode === "raw" || payload.fridgeSectionMode === "ingredients" || payload.fridgeSectionMode === "cooked") {
@@ -13916,8 +13972,26 @@ function MainApp() {
       }
       if (typeof payload.showDepletedCooked === "boolean") {
         setShowDepletedCooked(payload.showDepletedCooked);
-        try { localStorage.setItem("kim_show_depleted_cooked_v1", payload.showDepletedCooked ? "1" : "0"); } catch (e) {}
+        try { localStorage.setItem("kim_show_depleted_cooked_v1", String(payload.showDepletedCooked)); } catch (e) {}
         restoredHomeLayoutPatch.showDepletedCooked = payload.showDepletedCooked;
+      }
+      if (Array.isArray(payload.growthChartPercentiles) && payload.growthChartPercentiles.length > 0) {
+        const validPcts = payload.growthChartPercentiles.map(Number).filter((n) => [3, 5, 10, 25, 50, 75, 90, 95, 97].includes(n));
+        if (validPcts.length > 0) {
+          setGrowthChartPercentiles(validPcts);
+          try { localStorage.setItem("kim_growth_percentiles_v1", JSON.stringify(validPcts)); } catch (e) {}
+          restoredHomeLayoutPatch.growthChartPercentiles = validPcts;
+        }
+      }
+      if (["date_desc", "date_asc", "amount_desc", "person_asc"].includes(payload.condolenceSort)) {
+        setCondolenceSort(payload.condolenceSort);
+        try { localStorage.setItem("kim_condolence_sort_v1", payload.condolenceSort); } catch (e) {}
+        restoredHomeLayoutPatch.condolenceSort = payload.condolenceSort;
+      }
+      if (["date_desc", "next_asc"].includes(payload.carRecordSort)) {
+        setCarRecordSort(payload.carRecordSort);
+        try { localStorage.setItem("kim_car_record_sort_v1", payload.carRecordSort); } catch (e) {}
+        restoredHomeLayoutPatch.carRecordSort = payload.carRecordSort;
       }
       if (payload.fridgeDuplicatePolicy === "ask" || payload.fridgeDuplicatePolicy === "auto_merge" || payload.fridgeDuplicatePolicy === "warn_only") {
         setFridgeDuplicatePolicy(payload.fridgeDuplicatePolicy);
@@ -14332,8 +14406,7 @@ function MainApp() {
 
 
   const isFirstDayOfMonthBackupNeeded = useMemo(() => {
-    const now = new Date();
-    const isDayOne = now.getDate() === 1;
+    const isDayOne = getKstNowParts().day === 1;
     const curYm = getCurrentYearMonth();
     return isDayOne && backupBannerDismissedMonth !== curYm;
   }, [backupBannerDismissedMonth]);
@@ -14488,8 +14561,8 @@ function MainApp() {
         selectedChildId
       } = smartCheckDataRef.current;
       if (Number(smartNotifPrefs?.snoozeUntilMs || 0) > Date.now()) return;
-      const now = new Date();
-      const nowMin = now.getHours() * 60 + now.getMinutes();
+      const kstNow = getKstNowParts();
+      const nowMin = kstNow.hour * 60 + kstNow.minute;
       if (isQuietNow(nowMin)) return;
       const todayStr = getTodayStr();
       const sentMap = readSentMap();
@@ -27960,12 +28033,13 @@ ${item.memo}` : `${item.title} 다녀옴!`,
     const checkAlarms = () => {
       const now = new Date();
       const nowMs = now.getTime();
-      const todayStr = getTodayStr();
-      const hhmm = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+      const kstNow = getKstNowParts(now);
+      const todayStr = kstNow.dateStr;
+      const hhmm = kstNow.hhmm;
       const isWknd = isHolidayOrWeekend(todayStr);
       let changed = false;
 
-      const curDow = now.getDay();
+      const curDow = getKstDayOfWeek(todayStr);
       const updated = customAlarms.map((al) => {
         if (!al || !al.enabled) return al;
         const shouldVib = al.vibrate !== false && timerVibrateEnabled;
@@ -28667,7 +28741,7 @@ ${item.memo}` : `${item.title} 다녀옴!`,
               <button
                 type="button"
                 onClick={() => handleSendBackupToGmailOrDrive(false)}
-                className="px-2.5 py-1 rounded-xl bg-stone-900 text-white text-[12.5px] font-black whitespace-nowrap"
+                className="px-2.5 py-1 rounded-xl bg-[#3F624D] hover:bg-[#324F3E] text-white text-[12.5px] font-black whitespace-nowrap"
               >
                 1초 백업
               </button>
@@ -32446,7 +32520,7 @@ time: "", location: "",
                                 });
                                 setIsMealModalOpen(true);
                               }}
-                              className="px-2.5 py-1 rounded-xl bg-stone-900 text-white text-[11.5px] font-extrabold whitespace-nowrap"
+                              className="px-2.5 py-1 rounded-xl bg-[#3F624D] hover:bg-[#324F3E] text-white text-[11.5px] font-extrabold whitespace-nowrap"
                             >
                               + 추가
                             </button>
@@ -39998,7 +40072,7 @@ time: "", location: "",
                         setQuickLogDate(selectedDate);
                         setQuickLogSlot("저녁");
                       }}
-                      className="col-span-2 py-2.5 rounded-xl bg-stone-900 text-white text-[13px] font-extrabold flex items-center justify-center gap-1 whitespace-nowrap"
+                      className="col-span-2 py-2.5 rounded-xl bg-[#3F624D] hover:bg-[#324F3E] text-white text-[13px] font-extrabold flex items-center justify-center gap-1 whitespace-nowrap"
                     >
                       <span>🍽️ 식단표에 등록</span>
                       <ArrowRight className="w-3.5 h-3.5" />
@@ -40289,7 +40363,7 @@ time: "", location: "",
                         value={m16VisitDraft.reviewMemo}
                         onChange={(e) => setM16VisitDraft((p) => ({ ...p, reviewMemo: e.target.value }))}
                         placeholder="한줄 방문 후기 (선택)"
-                        className="h-7 px-2 rounded-lg border border-stone-200 bg-white font-semibold flex-1 min-w-[120px]"
+                        className="h-7 px-2 rounded-lg border border-stone-200 bg-white font-semibold flex-1 min-w-0"
                       />
                     </div>
                     <div className="space-y-1.5 max-h-56 overflow-y-auto">
@@ -40982,7 +41056,7 @@ time: "", location: "",
                       <select
                         value={m17LoanDraft.itemId}
                         onChange={(e) => setM17LoanDraft((p) => ({ ...p, itemId: e.target.value }))}
-                        className="h-8 px-2 rounded-lg border border-stone-200 text-[11.5px] font-bold flex-1 min-w-[120px]"
+                        className="h-8 px-2 rounded-lg border border-stone-200 text-[11.5px] font-bold flex-1 min-w-0"
                       >
                         <option value="">물건 선택...</option>
                         {houseItems.slice(0, 30).map((h) => (
@@ -41070,7 +41144,7 @@ time: "", location: "",
                         value={m17ConsumableDraft.consumableName}
                         onChange={(e) => setM17ConsumableDraft((p) => ({ ...p, consumableName: e.target.value }))}
                         placeholder="교체 소모품명 (예: 공기청정기 필터)"
-                        className="h-8 px-2.5 rounded-lg border border-stone-200 text-[11.5px] font-semibold flex-1 min-w-[140px]"
+                        className="h-8 px-2.5 rounded-lg border border-stone-200 text-[11.5px] font-semibold flex-1 min-w-0"
                       />
                       <button
                         type="button"
@@ -42423,7 +42497,7 @@ time: "", location: "",
                           value={carRecordSearch}
                           onChange={(e) => setCarRecordSearch(e.target.value)}
                           placeholder="🔍 정비명·메모 검색..."
-                          className="flex-1 min-w-[130px] px-2.5 py-1.5 rounded-xl border border-stone-200 bg-[#FAF8F3] text-[12px] font-semibold"
+                          className="flex-1 min-w-0 px-2.5 py-1.5 rounded-xl border border-stone-200 bg-[#FAF8F3] text-[12px] font-semibold"
                         />
                         <select
                           value={carRecordPeriod}
@@ -43559,7 +43633,7 @@ time: "", location: "",
               {workflowPanelOpen.m19 && (
                 <div className="p-3 space-y-2.5 border-t border-stone-100">
                   <div className="flex flex-wrap gap-1.5">
-                    <input type="text" value={m19ProjectDraft.title} onChange={(e) => setM19ProjectDraft((p) => ({ ...p, title: e.target.value }))} placeholder="개인 프로젝트명" className="h-8 px-2.5 rounded-lg border border-stone-200 text-[11.5px] font-bold flex-1 min-w-[120px]" />
+                    <input type="text" value={m19ProjectDraft.title} onChange={(e) => setM19ProjectDraft((p) => ({ ...p, title: e.target.value }))} placeholder="개인 프로젝트명" className="h-8 px-2.5 rounded-lg border border-stone-200 text-[11.5px] font-bold flex-1 min-w-0" />
                     <input type="date" value={m19ProjectDraft.reviewDate} onChange={(e) => setM19ProjectDraft((p) => ({ ...p, reviewDate: e.target.value }))} className="h-8 px-2 rounded-lg border border-stone-200 text-[11.5px]" />
                     <button
                       type="button"
@@ -44485,7 +44559,7 @@ time: "", location: "",
                               value={workoutVideoForm.title}
                               onChange={(e) => setWorkoutVideoForm((p) => ({ ...p, title: e.target.value }))}
                               placeholder="운동 제목 (예: 아침 10분 전신 스트레칭)"
-                              className="flex-1 min-w-[120px] px-2.5 py-1.5 rounded-xl border border-stone-200 bg-white text-[12px] font-bold"
+                              className="flex-1 min-w-0 px-2.5 py-1.5 rounded-xl border border-stone-200 bg-white text-[12px] font-bold"
                             />
                             <input
                               type="number"
@@ -46077,7 +46151,7 @@ time: "", location: "",
                         value={m21NewTimerDraft.label}
                         onChange={(e) => setM21NewTimerDraft((p) => ({ ...p, label: e.target.value }))}
                         placeholder={isSwDraft ? "항목명 (예: 아기 낮잠)" : "작업명 (예: 국 15분)"}
-                        className="h-8 px-2.5 rounded-lg border border-stone-200 bg-white text-[12px] font-bold flex-1 min-w-[120px]"
+                        className="h-8 px-2.5 rounded-lg border border-stone-200 bg-white text-[12px] font-bold flex-1 min-w-0"
                       />
                     </div>
                     <div className="flex items-center gap-1.5 flex-wrap">
@@ -46259,7 +46333,7 @@ time: "", location: "",
                   <div className="text-[11px] font-extrabold text-stone-400">
                     {nextAlarmObj ? `다음 알람 · ${formatAlarm12h(nextAlarmObj.time).ampm} ${formatAlarm12h(nextAlarmObj.time).timeText} (${nextAlarmObj.label || "모닝콜"})` : "알람 대기 중"}
                   </div>
-                  <h2 className="text-[15px] font-black text-stone-900 tracking-tight mt-0.5 leading-snug">
+                  <h2 className="text-[14px] font-black text-stone-900 tracking-tight mt-0.5 leading-snug">
                     {nextCountdownText}
                   </h2>
                 </div>
@@ -47442,7 +47516,7 @@ time: "", location: "",
                       <select
                         value={activeKey}
                         onChange={(e) => setM23SelectedPersonKey(e.target.value)}
-                        className="h-8 px-2 rounded-lg border border-stone-200 font-bold flex-1 min-w-[140px]"
+                        className="h-8 px-2 rounded-lg border border-stone-200 font-bold flex-1 min-w-0"
                       >
                         {personKeys.map((pk) => <option key={pk} value={pk}>{pk.replace(/^person::/, "")}</option>)}
                       </select>
@@ -49839,7 +49913,7 @@ time: "", location: "",
               <button
                 type="button"
                 onClick={() => openNewRecipeModal()}
-                className="px-3 py-2 rounded-xl bg-stone-900 text-white text-[13.5px] font-extrabold shrink-0 whitespace-nowrap"
+                className="px-3 py-2 rounded-xl bg-[#3F624D] hover:bg-[#324F3E] text-white text-[13.5px] font-extrabold shrink-0 whitespace-nowrap"
               >
                 + 레시피 등록
               </button>
@@ -50548,7 +50622,7 @@ time: "", location: "",
                       value={m12QuestionInput}
                       onChange={(e) => setM12QuestionInput(e.target.value)}
                       placeholder="소아과 질문 메모 (예: 밤수 간격 괜찮은지)"
-                      className="h-8 px-2.5 rounded-lg border border-stone-200 text-[11.5px] font-semibold flex-1 min-w-[140px]"
+                      className="h-8 px-2.5 rounded-lg border border-stone-200 text-[11.5px] font-semibold flex-1 min-w-0"
                     />
                     <button
                       type="button"
@@ -51490,9 +51564,62 @@ time: "", location: "",
                       </div>
                     </div>
 
-                    {isAddVaccineOpen && canEditTab("baby") && (
+                    {isAddVaccineOpen && canEditTab("baby") && (() => {
+                      const handleSaveCustomVaccine = async () => {
+                        if (!requireEditorAccess("baby")) return;
+                        const title = String(newVaccineForm.title || "").trim();
+                        if (!title) { showToast("접종·검진 이름을 입력해 주세요."); return; }
+                        const prevList = Array.isArray(customBabyVaccines) ? customBabyVaccines : [];
+                        const nextItem = {
+                          id: editingCustomVaccineId || `cvac-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+                          type: newVaccineForm.type || "선택접종",
+                          title,
+                          addMonths: Math.max(0, Number(newVaccineForm.addMonths) || 0),
+                          addDays: Math.max(0, Number(newVaccineForm.addDays) || 0),
+                          note: String(newVaccineForm.note || "").trim() || "사용자 추가 접종·검진",
+                          isCustom: true
+                        };
+                        const nextList = editingCustomVaccineId
+                          ? prevList.map((v) => (v.id === editingCustomVaccineId ? nextItem : v))
+                          : [...prevList, nextItem];
+                        setCustomBabyVaccines(nextList);
+                        scheduleLocalCacheWrite("kim_custom_baby_vaccines_v1", nextList);
+                        if (user && db) {
+                          try {
+                            await setDoc(getDocRef("family_meta_v4", "custom_categories_v1"), { baby_custom_vaccines: nextList, updatedAtMs: Date.now() }, { merge: true });
+                          } catch (err) {
+                            setCustomBabyVaccines(prevList);
+                            scheduleLocalCacheWrite("kim_custom_baby_vaccines_v1", prevList);
+                            showToast("⚠️ 클라우드 저장 실패: 네트워크를 확인해 주세요.");
+                            return;
+                          }
+                        }
+                        const wasEdit = Boolean(editingCustomVaccineId);
+                        setEditingCustomVaccineId("");
+                        setNewVaccineForm({ type: "선택접종", title: "", addMonths: "12", addDays: "0", note: "" });
+                        setIsAddVaccineOpen(false);
+                        showToast(wasEdit ? `✏️ '${title}' 항목을 수정했습니다!` : `💉 '${title}' 항목이 추가되었습니다!`);
+                      };
+                      return (
                       <div className="p-2.5 rounded-xl bg-[#FAF8F3] border border-stone-200 space-y-2">
-                        <div className="text-[11.5px] font-extrabold text-stone-700">💉 맞춤 접종·검진 항목 추가</div>
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="text-[11.5px] font-extrabold text-stone-700">
+                            {editingCustomVaccineId ? "✏️ 맞춤 접종·검진 항목 수정" : "💉 맞춤 접종·검진 항목 추가"}
+                          </div>
+                          {editingCustomVaccineId && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingCustomVaccineId("");
+                                setNewVaccineForm({ type: "선택접종", title: "", addMonths: "12", addDays: "0", note: "" });
+                                setIsAddVaccineOpen(false);
+                              }}
+                              className="text-[10.5px] font-extrabold text-stone-500 hover:text-stone-800 whitespace-nowrap"
+                            >
+                              수정 취소
+                            </button>
+                          )}
+                        </div>
                         <div className="grid grid-cols-3 gap-1.5">
                           <select
                             value={newVaccineForm.type}
@@ -51524,50 +51651,33 @@ time: "", location: "",
                             className="min-w-0 px-2 py-1.5 rounded-lg border border-stone-200 bg-white text-[11.5px] font-bold"
                           />
                         </div>
+                        <input
+                          type="text"
+                          value={newVaccineForm.note}
+                          onChange={(e) => setNewVaccineForm((p) => ({ ...p, note: e.target.value }))}
+                          placeholder="메모 (선택 · 예: 소아과 예약 필요)"
+                          className="w-full min-w-0 px-2.5 py-1.5 rounded-lg border border-stone-200 bg-white text-[11.5px] font-semibold"
+                        />
                         <div className="flex items-center gap-1.5">
                           <input
                             type="text"
                             value={newVaccineForm.title}
                             onChange={(e) => setNewVaccineForm((p) => ({ ...p, title: e.target.value }))}
+                            onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); handleSaveCustomVaccine(); } }}
                             placeholder="예: 독감(인플루엔자) 매년 접종"
                             className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-stone-200 bg-white text-[12px] font-bold"
                           />
                           <button
                             type="button"
-                            onClick={async () => {
-                              if (!requireEditorAccess("baby")) return;
-                              const title = String(newVaccineForm.title || "").trim();
-                              if (!title) { showToast("접종·검진 이름을 입력해 주세요."); return; }
-                              const nextItem = {
-                                id: `cvac-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-                                type: newVaccineForm.type || "선택접종",
-                                title,
-                                addMonths: Math.max(0, Number(newVaccineForm.addMonths) || 0),
-                                addDays: Math.max(0, Number(newVaccineForm.addDays) || 0),
-                                note: String(newVaccineForm.note || "").trim() || "사용자 추가 접종·검진",
-                                isCustom: true
-                              };
-                              const nextList = [...(Array.isArray(customBabyVaccines) ? customBabyVaccines : []), nextItem];
-                              setCustomBabyVaccines(nextList);
-                              scheduleLocalCacheWrite("kim_custom_baby_vaccines_v1", nextList);
-                              if (user && db) {
-                                try {
-                                  await setDoc(getDocRef("family_meta_v4", "custom_categories_v1"), { baby_custom_vaccines: nextList, updatedAtMs: Date.now() }, { merge: true });
-                                } catch (err) {
-                                  showToast("⚠️ 클라우드 저장 실패: 네트워크를 확인해 주세요.");
-                                }
-                              }
-                              setNewVaccineForm({ type: "선택접종", title: "", addMonths: "12", addDays: "0", note: "" });
-                              setIsAddVaccineOpen(false);
-                              showToast(`💉 '${title}' 항목이 추가되었습니다!`);
-                            }}
+                            onClick={handleSaveCustomVaccine}
                             className="px-3 py-1.5 rounded-lg bg-[#3F624D] hover:bg-[#324F3E] text-white text-[11.5px] font-extrabold whitespace-nowrap shrink-0"
                           >
-                            저장
+                            {editingCustomVaccineId ? "수정" : "저장"}
                           </button>
                         </div>
                       </div>
-                    )}
+                      );
+                    })()}
 
 
                     <div className="h-1.5 rounded-full bg-stone-100 overflow-hidden">
@@ -51711,25 +51821,67 @@ time: "", location: "",
                               >
                                 {item.isScheduled ? "📅 등록됨" : "+ 일정"}
                               </button>
-                              {item.isCustom && canEditTab("baby") && (
+                              {canViewTab("alarm") && (
                                 <button
                                   type="button"
-                                  onClick={async () => {
-                                    const ok = await askConfirm(`직접 추가한 '${item.title}' 항목을 삭제할까요?`);
-                                    if (!ok) return;
-                                    const nextList = (Array.isArray(customBabyVaccines) ? customBabyVaccines : []).filter((v) => v.id !== item.id);
-                                    setCustomBabyVaccines(nextList);
-                                    scheduleLocalCacheWrite("kim_custom_baby_vaccines_v1", nextList);
-                                    if (user && db) {
-                                      setDoc(getDocRef("family_meta_v4", "custom_categories_v1"), { baby_custom_vaccines: nextList, updatedAtMs: Date.now() }, { merge: true }).catch(() => {});
-                                    }
-                                    showToast("🗑️ 추가 접종·검진 항목을 삭제했습니다.");
-                                  }}
-                                  className="px-1.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-extrabold whitespace-nowrap"
-                                  title="추가 항목 삭제"
+                                  onClick={() => openQuickAlarmModal({ presetMin: 60, memo: `[${activeChild.name}] ${item.title} 확인` })}
+                                  className="shrink-0 px-1.5 py-1.5 rounded-xl bg-[#EEF3EE] hover:bg-[#E2ECE4] text-[#35503C] border border-[#C9D8CC] text-[11px] font-extrabold whitespace-nowrap"
+                                  title="모닝콜·알람으로 알림 예약"
                                 >
-                                  삭제
+                                  ⏰
                                 </button>
+                              )}
+                              {item.isCustom && canEditTab("baby") && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setEditingCustomVaccineId(item.id);
+                                      setNewVaccineForm({
+                                        type: item.type || "선택접종",
+                                        title: item.title || "",
+                                        addMonths: String(item.addMonths ?? 0),
+                                        addDays: String(item.addDays ?? 0),
+                                        note: item.note || ""
+                                      });
+                                      setIsAddVaccineOpen(true);
+                                    }}
+                                    className="shrink-0 px-1.5 py-1.5 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-700 text-[11px] font-extrabold whitespace-nowrap"
+                                    title="추가 항목 수정"
+                                  >
+                                    ✏️
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      const ok = await askConfirm(`직접 추가한 '${item.title}' 항목을 삭제할까요?`);
+                                      if (!ok) return;
+                                      const prevList = Array.isArray(customBabyVaccines) ? customBabyVaccines : [];
+                                      const nextList = prevList.filter((v) => v.id !== item.id);
+                                      setCustomBabyVaccines(nextList);
+                                      scheduleLocalCacheWrite("kim_custom_baby_vaccines_v1", nextList);
+                                      if (user && db) {
+                                        try {
+                                          await setDoc(getDocRef("family_meta_v4", "custom_categories_v1"), { baby_custom_vaccines: nextList, updatedAtMs: Date.now() }, { merge: true });
+                                        } catch (err) {
+                                          setCustomBabyVaccines(prevList);
+                                          scheduleLocalCacheWrite("kim_custom_baby_vaccines_v1", prevList);
+                                          showToast("⚠️ 클라우드 삭제 실패: 네트워크를 확인해 주세요.");
+                                          return;
+                                        }
+                                      }
+                                      if (editingCustomVaccineId === item.id) {
+                                        setEditingCustomVaccineId("");
+                                        setIsAddVaccineOpen(false);
+                                      }
+                                      showToast("🗑️ 추가 접종·검진 항목을 삭제했습니다.");
+                                    }}
+                                    className="shrink-0 px-1.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-extrabold whitespace-nowrap"
+                                    title="추가 항목 삭제"
+                                  >
+                                    삭제
+                                  </button>
+                                </>
                               )}
                             </div>
                           ) : (
@@ -59418,7 +59570,7 @@ time: "", location: "",
                 <button
                   type="button"
                   onClick={handleSaveMeal}
-                  className="px-3 py-1.5 rounded-xl bg-stone-900 text-white text-[13.5px] font-extrabold whitespace-nowrap"
+                  className="px-3 py-1.5 rounded-xl bg-[#3F624D] hover:bg-[#324F3E] text-white text-[13.5px] font-extrabold whitespace-nowrap"
                 >
                   💾 저장
                 </button>
@@ -59446,9 +59598,7 @@ time: "", location: "",
                   { label: "오늘", delta: 0 },
                   { label: "내일", delta: 1 }
                 ].map((dBtn) => {
-                  const dt = new Date();
-                  dt.setDate(dt.getDate() + dBtn.delta);
-                  const targetStr = formatDate(dt);
+                  const targetStr = getOffsetDateStr(getTodayStr(), dBtn.delta);
                   return (
                     <button
                       key={dBtn.label}
@@ -59639,7 +59789,7 @@ time: "", location: "",
                     appendMenuChipToForm(mealChipInput);
                     setMealChipInput("");
                   }}
-                  className="px-3 py-2 rounded-xl bg-stone-900 text-white text-[13.5px] font-extrabold shrink-0 whitespace-nowrap"
+                  className="px-3 py-2 rounded-xl bg-[#3F624D] hover:bg-[#324F3E] text-white text-[13.5px] font-extrabold shrink-0 whitespace-nowrap"
                 >
                   + 추가
                 </button>
@@ -61313,6 +61463,28 @@ time: "", location: "",
                 </div>
               </div>
 
+              {/* 통합 카테고리 빠른 검색 */}
+              <div className="relative shrink-0">
+                <input
+                  type="text"
+                  value={categoryManageSearch}
+                  onChange={(e) => setCategoryManageSearch(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); setCategoryManageSearch(""); } }}
+                  placeholder="🔍 분류 탭 찾기 (예: 냉장고, 일정, 육아, 타이머)"
+                  className="w-full h-7 pl-2.5 pr-7 rounded-lg border border-stone-200 bg-[#FAF8F3] text-[11px] font-bold text-stone-800 placeholder:text-stone-400"
+                />
+                {categoryManageSearch && (
+                  <button
+                    type="button"
+                    onClick={() => setCategoryManageSearch("")}
+                    className="absolute right-1.5 top-1/2 -translate-y-1/2 text-[11px] font-black text-stone-400 hover:text-stone-700 px-1"
+                    aria-label="검색 지우기"
+                  >
+                    ×
+                  </button>
+                )}
+              </div>
+
               {/* 통합 카테고리 빠른 전환 탭 (모바일 넘침/잘림 방지 스크롤 제한) */}
               <div className="flex flex-wrap gap-1 bg-stone-100 p-1.5 rounded-xl max-h-28 overflow-y-auto shrink-0">
                 {[
@@ -61361,7 +61533,11 @@ time: "", location: "",
                     { id: "condolence_pay", label: "💳 결제수단", cnt: condolencePayMethods.length },
                     { id: "condolence_amounts", label: "💰 경조금액", cnt: condolenceAmounts.length }
                   ] : [])
-                ].map((t) => (
+                ].filter((t) => {
+                  const q = String(categoryManageSearch || "").trim().toLowerCase();
+                  if (!q) return true;
+                  return t.label.toLowerCase().includes(q) || t.id.toLowerCase().includes(q) || categoryManageKind === t.id;
+                }).map((t) => (
                   <button
                     key={t.id}
                     type="button"
@@ -61543,7 +61719,7 @@ time: "", location: "",
               <button
                 type="button"
                 onClick={handleConfirmQuickLog}
-                className="flex-1 py-2.5 rounded-xl bg-stone-900 text-white font-extrabold text-[13.5px] whitespace-nowrap"
+                className="flex-1 py-2.5 rounded-xl bg-[#3F624D] hover:bg-[#324F3E] text-white font-extrabold text-[13.5px] whitespace-nowrap"
               >
                 식단표에 추가하기
               </button>
@@ -65494,7 +65670,7 @@ time: "", location: "",
                         }
                       } catch (e) {}
                     }}
-                    className="px-3 py-1.5 rounded-xl bg-stone-900 text-white text-[13.5px] font-extrabold whitespace-nowrap"
+                    className="px-3 py-1.5 rounded-xl bg-[#3F624D] hover:bg-[#324F3E] text-white text-[13.5px] font-extrabold whitespace-nowrap"
                   >
                     📤 공유
                   </button>
@@ -67094,7 +67270,7 @@ time: "", location: "",
                   onClick={async () => {
                     await copyTextSafe(exportText, "📋 전체 재고 텍스트가 복사되었습니다!");
                   }}
-                  className="py-2.5 rounded-xl bg-stone-900 text-white text-[13.5px] font-extrabold whitespace-nowrap"
+                  className="py-2.5 rounded-xl bg-[#3F624D] hover:bg-[#324F3E] text-white text-[13.5px] font-extrabold whitespace-nowrap"
                 >
                   📋 복사하기
                 </button>
@@ -67281,7 +67457,7 @@ time: "", location: "",
                     appendRecipeIngredientChip(recipeIngredientInput);
                     setRecipeIngredientInput("");
                   }}
-                  className="px-3 py-2 rounded-xl bg-stone-900 text-white text-[13.5px] font-extrabold shrink-0 whitespace-nowrap"
+                  className="px-3 py-2 rounded-xl bg-[#3F624D] hover:bg-[#324F3E] text-white text-[13.5px] font-extrabold shrink-0 whitespace-nowrap"
                 >
                   + 추가
                 </button>
@@ -67902,7 +68078,7 @@ time: "", location: "",
               </button>
               <button
                 type="submit"
-                className="py-2.5 rounded-xl bg-stone-900 text-white text-[13.5px] font-extrabold"
+                className="py-2.5 rounded-xl bg-[#3F624D] hover:bg-[#324F3E] text-white text-[13.5px] font-extrabold whitespace-nowrap"
               >
                 {editingPageMeta ? "수정 저장" : "만들기"}
               </button>
@@ -70392,7 +70568,7 @@ time: "", location: "",
                   <button
                     type="button"
                     onClick={() => setIsHomeDdayPickerOpen(false)}
-                    className="px-4 py-2 rounded-xl bg-stone-900 text-white text-[12px] font-black whitespace-nowrap"
+                    className="px-4 py-2 rounded-xl bg-[#3F624D] hover:bg-[#324F3E] text-white text-[12px] font-black whitespace-nowrap"
                   >
                     완료
                   </button>
@@ -70534,7 +70710,7 @@ time: "", location: "",
                           setHouseForm((p) => ({ ...p, room: v }));
                           setNewHouseRoomInput("");
                         }}
-                        className="px-2.5 py-1.5 rounded-xl bg-stone-900 text-white text-[11.5px] font-extrabold whitespace-nowrap shrink-0"
+                        className="px-2.5 py-1.5 rounded-xl bg-[#3F624D] hover:bg-[#324F3E] text-white text-[11.5px] font-extrabold whitespace-nowrap shrink-0"
                       >
                         + 추가
                       </button>
