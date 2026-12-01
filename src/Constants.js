@@ -615,42 +615,52 @@ export async function callOpenAiEngine({ openaiKey, promptText, imagePart = null
   }
 
 
+  const candidates = imagePart
+    ? ["gpt-6.2-sol", "gpt-6.1-terra", "gpt-4o"]
+    : ["gpt-6.1-terra", "gpt-6-luna", "gpt-4o-mini"];
+
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), Math.max(10000, Number(timeoutMs) || 30000));
   try {
-    const modelName = imagePart ? "gpt-4o" : "gpt-4o-mini";
-    const res = await fetch("https://api.openai.com/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${cleanKey}`
-      },
-      signal: controller.signal,
-      body: JSON.stringify({
-        model: modelName,
-        temperature,
-        messages: [
-          {
-            role: "system",
-            content: expectObject
-              ? "You are an expert Korean OCR & culinary AI. Output ONLY a valid JSON object. No markdown fences."
-              : "You are an expert Korean culinary & OCR AI. Output ONLY a valid JSON array. No markdown fences."
-          },
-          {
-            role: "user",
-            content: imagePart ? userContent : promptText
-          }
-        ]
-      })
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      throw new Error(`[GPT ${res.status}] ${data?.error?.message || "OpenAI 호출 오류"}`);
+    let lastErr = null;
+    for (const modelName of candidates) {
+      const res = await fetch("https://api.openai.com/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${cleanKey}`
+        },
+        signal: controller.signal,
+        body: JSON.stringify({
+          model: modelName,
+          temperature,
+          messages: [
+            {
+              role: "system",
+              content: expectObject
+                ? "You are an expert Korean OCR & culinary AI. Output ONLY a valid JSON object. No markdown fences."
+                : "You are an expert Korean culinary & OCR AI. Output ONLY a valid JSON array. No markdown fences."
+            },
+            {
+              role: "user",
+              content: imagePart ? userContent : promptText
+            }
+          ]
+        })
+      });
+      const data = await res.json();
+      if (res.ok) {
+        const text = data?.choices?.[0]?.message?.content || "";
+        const parsed = expectObject ? extractJsonObject(text) : extractJsonArray(text);
+        if (!parsed) throw new Error(`[${modelName}] 응답을 JSON으로 변환하지 못했습니다.`);
+        return { data: parsed, modelUsed: modelName };
+      }
+      const errMsg = data?.error?.message || "OpenAI 호출 오류";
+      lastErr = new Error(`[${modelName} ${res.status}] ${errMsg}`);
+      const isModelUnavailable = res.status === 404 || /model_not_found|does not exist|not have access/i.test(errMsg);
+      if (!isModelUnavailable) throw lastErr;
     }
-    const text = data?.choices?.[0]?.message?.content || "";
-    const parsed = expectObject ? extractJsonObject(text) : extractJsonArray(text);
-    if (!parsed) throw new Error("[GPT] 응답을 JSON으로 변환하지 못했습니다.");
-    return parsed;
+    throw lastErr || new Error("OpenAI 호출 오류");
   } finally {
     clearTimeout(timer);
   }
@@ -773,46 +783,55 @@ export async function callReliableAiEngine({
     };
 
 
-    const primaryRes = await trySingleModel("gemini-3.8-flash");
-    if (primaryRes.ok) return primaryRes.data;
+    const preferredModels = imagePart
+      ? ["gemini-4-neon", "gemini-4-hydrogen", "gemini-3.8-flash"]
+      : ["gemini-4-hydrogen", "gemini-4-argon", "gemini-3.8-flash"];
 
-
-    const rawPrimary = primaryRes.rawMsg || "";
-    if (
-      !rawPrimary.includes("blocked") &&
-      !rawPrimary.includes("API_KEY_SERVICE_BLOCKED") &&
-      !rawPrimary.includes("API key not valid") &&
-      !rawPrimary.includes("expired")
-    ) {
-      try {
-        const listRes = await fetch("https://generativelanguage.googleapis.com/v1beta/models", {
-          headers: { "x-goog-api-key": effectiveGeminiKey }
-        });
-        if (listRes.ok) {
-          const listData = await listRes.json();
-          const availableFlash = (listData?.models || [])
-            .filter(
-              (m) =>
-                Array.isArray(m.supportedGenerationMethods) &&
-                m.supportedGenerationMethods.includes("generateContent") &&
-                m.name &&
-                m.name.includes("flash") &&
-                !m.name.includes("3.8-flash") &&
-                !m.name.includes("thinking") &&
-                !m.name.includes("image")
-            )
-            .map((m) => m.name)
-            .slice(0, 2);
-
-
-          for (const candidate of availableFlash) {
-            const retryRes = await trySingleModel(candidate);
-            if (retryRes.ok) return retryRes.data;
-          }
-        }
-      } catch {}
+    let lastRes = null;
+    for (const modelId of preferredModels) {
+      const res = await trySingleModel(modelId);
+      if (res.ok) return { data: res.data, modelUsed: modelId };
+      lastRes = res;
+      const raw = res.rawMsg || "";
+      if (
+        raw.includes("blocked") ||
+        raw.includes("API_KEY_SERVICE_BLOCKED") ||
+        raw.includes("API key not valid") ||
+        raw.includes("expired")
+      ) {
+        throw new Error(res.error || "Gemini API 키 오류");
+      }
     }
-    throw new Error(primaryRes.error || "Gemini 호출 실패");
+
+    try {
+      const listRes = await fetch("https://generativelanguage.googleapis.com/v1beta/models", {
+        headers: { "x-goog-api-key": effectiveGeminiKey }
+      });
+      if (listRes.ok) {
+        const listData = await listRes.json();
+        const available = (listData?.models || [])
+          .filter(
+            (m) =>
+              Array.isArray(m.supportedGenerationMethods) &&
+              m.supportedGenerationMethods.includes("generateContent") &&
+              m.name &&
+              (m.name.includes("gemini-4") || m.name.includes("flash")) &&
+              !preferredModels.some((pm) => m.name.includes(pm)) &&
+              !m.name.includes("thinking") &&
+              !m.name.includes("image") &&
+              !m.name.includes("tts") &&
+              !m.name.includes("live")
+          )
+          .map((m) => m.name)
+          .slice(0, 2);
+
+        for (const candidate of available) {
+          const retryRes = await trySingleModel(candidate);
+          if (retryRes.ok) return { data: retryRes.data, modelUsed: String(candidate).replace(/^models\//, "") };
+        }
+      }
+    } catch {}
+    throw new Error(lastRes?.error || "Gemini 호출 실패");
   };
 
 
@@ -830,31 +849,31 @@ export async function callReliableAiEngine({
   // 엔진 선택 정책에 따른 실행 및 자동 페일오버
   if (aiProvider === "openai") {
     const res = await runOpenAi();
-    if (onProviderUsed) onProviderUsed("OpenAI GPT-4o");
-    return res;
+    if (onProviderUsed) onProviderUsed(res.modelUsed || "OpenAI GPT-6");
+    return res.data;
   }
   if (aiProvider === "gemini") {
     const res = await runGemini();
-    if (onProviderUsed) onProviderUsed("Gemini 3.8");
-    return res;
+    if (onProviderUsed) onProviderUsed(res.modelUsed || "Gemini 4");
+    return res.data;
   }
 
 
-  // auto 모드: 이미지 OCR은 한국어 판독이 강한 Gemini 우선 -> 실패 시 GPT-4o / 일반 텍스트는 기존 순서
+  // auto 모드: 이미지 OCR은 한국어 판독이 강한 Gemini 4 우선 -> 실패 시 GPT-6 / 일반 텍스트는 기존 순서
   const errors = [];
   if (imagePart && effectiveGeminiKey) {
     try {
       const res = await runGemini();
-      if (onProviderUsed) onProviderUsed("Gemini 3.8");
-      return res;
+      if (onProviderUsed) onProviderUsed(res.modelUsed || "Gemini 4");
+      return res.data;
     } catch (e) {
       errors.push(e.message);
     }
     if (effectiveOpenaiKey) {
       try {
         const res = await runOpenAi();
-        if (onProviderUsed) onProviderUsed("OpenAI GPT-4o");
-        return res;
+        if (onProviderUsed) onProviderUsed(res.modelUsed || "OpenAI GPT-6");
+        return res.data;
       } catch (e) {
         errors.push(e.message);
       }
@@ -866,8 +885,8 @@ export async function callReliableAiEngine({
   if (effectiveOpenaiKey) {
     try {
       const res = await runOpenAi();
-      if (onProviderUsed) onProviderUsed("OpenAI GPT");
-      return res;
+      if (onProviderUsed) onProviderUsed(res.modelUsed || "OpenAI GPT-6");
+      return res.data;
     } catch (e) {
       errors.push(e.message);
     }
@@ -875,8 +894,8 @@ export async function callReliableAiEngine({
   if (effectiveGeminiKey) {
     try {
       const res = await runGemini();
-      if (onProviderUsed) onProviderUsed("Gemini");
-      return res;
+      if (onProviderUsed) onProviderUsed(res.modelUsed || "Gemini 4");
+      return res.data;
     } catch (e) {
       errors.push(e.message);
     }

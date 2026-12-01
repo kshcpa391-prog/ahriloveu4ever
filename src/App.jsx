@@ -11168,14 +11168,13 @@ function MainApp() {
             Authorization: `Bearer ${testOpenaiKey}`
           },
           body: JSON.stringify({
-            model: "gpt-4o-mini",
-            max_tokens: 10,
+            model: "gpt-6-luna",
             messages: [{ role: "user", content: "Hi" }]
           })
         });
         const data = await res.json();
         if (res.ok) {
-          reportLines.push("✅ [OpenAI GPT] 연결 성공! (gpt-4o-mini 정상 작동)");
+          reportLines.push("✅ [OpenAI GPT] 연결 성공! (gpt-6-luna 정상 작동)");
           pushAiLog("OpenAI GPT", "자가진단", true, "정상 연결");
         } else {
           const msg = data?.error?.message || `HTTP ${res.status}`;
@@ -11193,7 +11192,7 @@ function MainApp() {
     if (testGeminiKey) {
       try {
         const res = await fetch(
-          "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent",
+          "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent",
           {
             method: "POST",
             headers: {
@@ -11207,8 +11206,8 @@ function MainApp() {
         );
         const data = await res.json();
         if (res.ok && data?.candidates) {
-          reportLines.push("✅ [Gemini] 연결 성공! (gemini-3.8-flash 정상 작동)");
-          pushAiLog("Gemini", "자가진단", true, "gemini-3.8-flash 정상 연결");
+          reportLines.push("✅ [Gemini] 연결 성공! (gemini-4-hydrogen 정상 작동)");
+          pushAiLog("Gemini", "자가진단", true, "gemini-4-hydrogen 정상 연결");
         } else {
           const msg = data?.error?.message || `HTTP ${res.status}`;
           reportLines.push(`❌ [Gemini] 거절: ${msg}`);
@@ -16288,7 +16287,7 @@ const priceStr = exportIncludePrice && safeItPrice > 0 ? `${safeItPrice.toLocale
             },
             signal: oaiCtrl.signal,
             body: JSON.stringify({
-              model: "gpt-image-1-mini",
+              model: "gpt-image-2.6-flare",
               prompt: visualPrompt,
               n: 1,
               size: "1024x1024",
@@ -16303,7 +16302,7 @@ const priceStr = exportIncludePrice && safeItPrice > 0 ? `${safeItPrice.toLocale
               : imgObj.url;
             if (url) {
               setPlatingExampleImageUrl(url);
-              pushAiLog("OpenAI Image", "플레이팅 예시 이미지", true, "gpt-image-1-mini(low)");
+              pushAiLog("OpenAI Image", "플레이팅 예시 이미지", true, "gpt-image-2.6-flare(low)");
               showToast("플레이팅 예시 이미지가 생성되었습니다!");
               return;
             }
@@ -16327,7 +16326,7 @@ const priceStr = exportIncludePrice && safeItPrice > 0 ? `${safeItPrice.toLocale
         const gTimer = setTimeout(() => gCtrl.abort(), 25000);
         try {
           const gRes = await fetch(
-            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent",
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-nano-banana-2.1:generateContent",
             {
               method: "POST",
               headers: {
@@ -16349,7 +16348,7 @@ const priceStr = exportIncludePrice && safeItPrice > 0 ? `${safeItPrice.toLocale
           setPlatingExampleImageUrl(
             `data:${imgPart.inlineData.mimeType || "image/png"};base64,${imgPart.inlineData.data}`
           );
-          pushAiLog("Gemini Image", "플레이팅 예시 이미지", true, "gemini-2.5-flash-image");
+          pushAiLog("Gemini Image", "플레이팅 예시 이미지", true, "gemini-nano-banana-2.1");
           showToast("플레이팅 예시 이미지가 생성되었습니다!");
         } catch (gErr) {
           throw new Error(gErr.name === "AbortError" ? "이미지 생성 시간 초과(25초)" : gErr.message);
