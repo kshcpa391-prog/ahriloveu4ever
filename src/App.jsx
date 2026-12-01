@@ -2964,11 +2964,11 @@ const ScheduleFormModal = React.memo(({
           />
         </div>
 
-        {!isPrivateMode && (
+        {(
         <div className="p-2.5 rounded-2xl bg-stone-50 border border-stone-200 space-y-2">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[12px] font-extrabold text-stone-700 whitespace-nowrap">
-              📎 파일 첨부 ({(draft.attachments || []).length}/5)
+              {isPrivateMode ? "🔒 개인 파일 첨부" : "📎 파일 첨부"} ({(draft.attachments || []).length}/5)
             </span>
             <label className="px-2.5 py-1 rounded-lg bg-white hover:bg-stone-100 border border-stone-200 text-[11.5px] font-extrabold text-stone-700 cursor-pointer whitespace-nowrap shrink-0">
               + 파일 추가
@@ -2978,10 +2978,12 @@ const ScheduleFormModal = React.memo(({
                 className="hidden"
                 onChange={async (e) => {
                   const rawFiles = e.target.files;
-                  const res = await onReadAttachments(rawFiles, draft.attachments || []);
+                  const res = await onReadAttachments(rawFiles, draft.attachments || [], 520000, {
+                    scope: isPrivateMode ? "private_secret" : "schedule"
+                  });
                   e.target.value = "";
                   if (res.skippedLarge > 0) {
-                    showToast("⚠️ 500KB 초과 파일은 제외되었습니다.");
+                    showToast("⚠️ 용량 초과 파일은 제외되었습니다.");
                   }
                   if (res.addedCount > 0) {
                     setDraft((prev) => ({ ...prev, attachments: res.nextList }));
@@ -2995,10 +2997,12 @@ const ScheduleFormModal = React.memo(({
             <div className="space-y-1.5">
               {(draft.attachments || []).map((att) => {
                 const mediaUrl = att.url || att.dataUrl || "";
-                const isImg =
+                const isHeic = /image\/hei[cf]/i.test(String(att.mimeType || "")) || /\.hei[cf](\?|$)/i.test(String(att.name || mediaUrl));
+                const isImg = !isHeic && (
                   String(att.mimeType || "").startsWith("image/") ||
                   /^data:image\//.test(mediaUrl) ||
-                  /\.(png|jpe?g|gif|webp|bmp|heic)(\?|$)/i.test(String(att.name || mediaUrl));
+                  /\.(png|jpe?g|gif|webp|bmp)(\?|$)/i.test(String(att.name || mediaUrl))
+                );
                 return (
                   <div key={att.id} className="flex items-center justify-between gap-2 bg-white px-2.5 py-1.5 rounded-xl border border-stone-200 text-[12px]">
                     <div className="flex items-center gap-2 min-w-0 flex-1">
@@ -3068,17 +3072,20 @@ const ScheduleFormModal = React.memo(({
 // 입력 렉 완전 제거용 독립 메모이즈드 가족공지 모달
 // 공통 클라우드 파일·사진 첨부 편집기 및 카드 미리보기 칩 (v14.72)
 const CloudAttachmentChips = React.memo(({ attachments = [], onPreviewImage = null, compact = false }) => {
+  const [failedImgIds, setFailedImgIds] = useState({});
   const list = Array.isArray(attachments) ? attachments.filter((a) => a && (a.url || a.dataUrl)) : [];
   if (list.length === 0) return null;
   return (
     <div className={`flex items-center gap-1.5 flex-wrap ${compact ? "mt-1" : "mt-1.5"}`} onClick={(e) => e.stopPropagation()}>
       {list.map((att, idx) => {
         const href = att.url || att.dataUrl || "";
-        const isImg = Boolean(String(att.mimeType || "").startsWith("image/") || /^data:image\//i.test(href));
+        const imgKey = att.id || `att-img-${idx}`;
+        const isHeic = Boolean(/image\/hei[cf]/i.test(String(att.mimeType || "")) || /\.hei[cf](\?|$)/i.test(String(att.name || href || "")));
+        const isImg = !isHeic && !failedImgIds[imgKey] && Boolean(String(att.mimeType || "").startsWith("image/") || /^data:image\//i.test(href));
         if (isImg) {
           return (
             <button
-              key={att.id || `att-img-${idx}`}
+              key={imgKey}
               type="button"
               onClick={() => onPreviewImage && onPreviewImage({ title: att.name || "첨부 사진", url: href })}
               className="relative group rounded-lg overflow-hidden border border-stone-200 bg-stone-50 shrink-0"
@@ -3088,6 +3095,7 @@ const CloudAttachmentChips = React.memo(({ attachments = [], onPreviewImage = nu
                 src={href}
                 alt={att.name || "첨부 사진"}
                 loading="lazy"
+                onError={() => setFailedImgIds((prev) => ({ ...prev, [imgKey]: true }))}
                 className={compact ? "w-11 h-11 object-cover" : "w-14 h-14 object-cover"}
               />
               {att.isCloud && (
@@ -3127,6 +3135,7 @@ const CloudAttachmentEditor = React.memo(({
   label = "파일·사진 클라우드 첨부"
 }) => {
   const [isUploading, setIsUploading] = useState(false);
+  const [failedImgIds, setFailedImgIds] = useState({});
   const photoRef = useRef(null);
   const fileRef = useRef(null);
   const list = Array.isArray(attachments) ? attachments : [];
@@ -3184,16 +3193,22 @@ const CloudAttachmentEditor = React.memo(({
         <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
           {list.map((att, idx) => {
             const href = att.url || att.dataUrl || "";
-            const isImg = Boolean(String(att.mimeType || "").startsWith("image/") || /^data:image\//i.test(href));
+            const isHeic = Boolean(/image\/hei[cf]/i.test(String(att.mimeType || "")) || /\.hei[cf](\?|$)/i.test(String(att.name || href || "")));
+        const isImg = !isHeic && Boolean(String(att.mimeType || "").startsWith("image/") || /^data:image\//i.test(href));
             return (
               <div key={att.id || `ed-att-${idx}`} className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-white border border-stone-200 max-w-full">
-                {isImg && href ? (
+                {isImg && href && !failedImgIds[att.id || idx] ? (
                   <button
                     type="button"
                     onClick={() => onPreviewImage && onPreviewImage({ title: att.name || "첨부 사진", url: href })}
                     className="shrink-0 rounded overflow-hidden border border-stone-100"
                   >
-                    <img src={href} alt={att.name || "사진"} className="w-7 h-7 object-cover" />
+                    <img
+                      src={href}
+                      alt={att.name || "사진"}
+                      onError={() => setFailedImgIds((prev) => ({ ...prev, [att.id || idx]: true }))}
+                      className="w-7 h-7 object-cover"
+                    />
                   </button>
                 ) : (
                   <span className="text-[11px] shrink-0">{att.isCloud ? "☁️" : "📎"}</span>
@@ -21789,7 +21804,7 @@ const priceStr = exportIncludePrice && safeItPrice > 0 ? `${safeItPrice.toLocale
         showDday: false,
         hasOriginYear: false,
         memo: editItem.memo || "",
-        attachments: [],
+        attachments: Array.isArray(editItem.attachments) ? editItem.attachments : [],
         owner: editItem.owner === "아리나" ? "아리나" : "수혁"
       });
     } else {
@@ -21878,6 +21893,7 @@ const priceStr = exportIncludePrice && safeItPrice > 0 ? `${safeItPrice.toLocale
       isAnnual: Boolean(srcForm.isAnnual),
       notifEnabled: srcForm.notifEnabled !== false,
       memo: String(srcForm.memo || "").trim(),
+      attachments: Array.isArray(srcForm.attachments) ? srcForm.attachments : (Array.isArray(existing?.attachments) ? existing.attachments : []),
       done: Boolean(existing?.done),
       ...(srcForm.sourceType || existing?.sourceType ? {
         sourceType: srcForm.sourceType || existing?.sourceType || "",
@@ -21958,7 +21974,7 @@ const priceStr = exportIncludePrice && safeItPrice > 0 ? `${safeItPrice.toLocale
         hasOriginYear: false,
         done: Boolean(existing?.done),
         memo: memoRaw,
-        attachments: [],
+        attachments: Array.isArray(draftForm?.attachments) ? draftForm.attachments : (Array.isArray(existing?.attachments) ? existing.attachments : []),
         convertedFromPrivateId: sourcePrivId
       };
 
@@ -22200,6 +22216,11 @@ const priceStr = exportIncludePrice && safeItPrice > 0 ? `${safeItPrice.toLocale
   const handleDeletePrivateSchedule = async (id) => {
     if (!isAdminUnlocked) return;
     const target = privateSchedules.find((x) => x.id === id);
+    if (Array.isArray(target?.attachments)) {
+      target.attachments.forEach((att) => {
+        if (att?.storagePath) deleteAttachmentFromStorageSafe(att.storagePath);
+      });
+    }
     const nextAll = privateSchedules.filter((x) => x.id !== id);
     setPrivateSchedules(nextAll);
     try { localStorage.setItem("kim_private_schedules_cache_v1", JSON.stringify(nextAll)); } catch (e) {}
@@ -34678,6 +34699,11 @@ time: "", location: "",
                                       {ev.memo && (
                                         <div className="text-[11.5px] text-stone-500 mt-0.5 whitespace-pre-line break-keep">{ev.memo}</div>
                                       )}
+                                      {Array.isArray(ev.attachments) && ev.attachments.length > 0 && (
+                                        <div className="mt-1.5">
+                                          <CloudAttachmentChips attachments={ev.attachments} onPreviewImage={setZoomedRecipePhoto} compact />
+                                        </div>
+                                      )}
                                     </div>
                                   </div>
                                   <div className="flex items-center gap-0.5 shrink-0">
@@ -46592,7 +46618,7 @@ time: "", location: "",
                           <button
                             type="button"
                             onClick={() => setAlarmMenuOpenId(isMenuOpen ? null : al.id)}
-                            className="w-8 h-8 rounded-xl hover:bg-stone-100 text-stone-500 flex items-center justify-center text-[17px] font-black"
+                            className="w-8 h-8 rounded-xl hover:bg-stone-100 text-stone-500 flex items-center justify-center text-[16px] font-black"
                             aria-label="알람 더보기"
                           >
                             ⋮
@@ -48483,7 +48509,7 @@ time: "", location: "",
                       onClick={() => openFamilyPage(pg.id)}
                       className="flex items-center gap-2 min-w-0 flex-1 text-left py-0.5"
                     >
-                      <span className="text-[17px] leading-none shrink-0">{pg.icon || "📄"}</span>
+                      <span className="text-[16px] leading-none shrink-0">{pg.icon || "📄"}</span>
                       <span className="text-[14px] font-bold text-stone-800 truncate">{pg.title}</span>
                       {String(pg.noteBody || "").trim() && (
                         <span className="px-1.5 py-0.5 rounded-full bg-[#EEF3EE] text-[#35503C] text-[10px] font-extrabold whitespace-nowrap shrink-0">
@@ -50107,7 +50133,7 @@ time: "", location: "",
                           title="클릭하여 사진 크게 보기"
                         />
                       ) : (
-                        <div className="w-11 h-11 rounded-xl bg-rose-50 border border-rose-100 flex items-center justify-center text-[17px] shrink-0">
+                        <div className="w-11 h-11 rounded-xl bg-rose-50 border border-rose-100 flex items-center justify-center text-[16px] shrink-0">
                           🍽️
                         </div>
                       )}
@@ -56357,7 +56383,7 @@ time: "", location: "",
                           </span>
                         )}
 
-                        <span className="text-[17px]">{m.id === "kitchen_timer" || m.id === "baby_dream" || canViewTab(m.id) ? m.icon : "🔒"}</span>
+                        <span className="text-[16px]">{m.id === "kitchen_timer" || m.id === "baby_dream" || canViewTab(m.id) ? m.icon : "🔒"}</span>
                         <span className="truncate w-full text-center">{m.label}</span>
                       </button>
                       );
@@ -56886,16 +56912,18 @@ time: "", location: "",
                         {activeDetail.memo || "등록된 메모가 없습니다."}
                       </div>
                     </div>
-                    {activeDetail._isFamily && Array.isArray(activeDetail.attachments) && activeDetail.attachments.length > 0 && (
+                    {Array.isArray(activeDetail.attachments) && activeDetail.attachments.length > 0 && (
                       <div>
                         <div className="text-[11.5px] font-extrabold text-stone-400 mb-1">첨부파일</div>
                         <div className="flex flex-wrap gap-1.5">
                           {activeDetail.attachments.map((att) => {
                             const mediaUrl = att.url || att.dataUrl || "";
-                            const isImg =
+                            const isHeic = /image\/hei[cf]/i.test(String(att.mimeType || "")) || /\.hei[cf](\?|$)/i.test(String(att.name || mediaUrl));
+                            const isImg = !isHeic && (
                               String(att.mimeType || "").startsWith("image/") ||
                               /^data:image\//.test(mediaUrl) ||
-                              /\.(png|jpe?g|gif|webp|bmp|heic)(\?|$)/i.test(String(att.name || mediaUrl));
+                              /\.(png|jpe?g|gif|webp|bmp)(\?|$)/i.test(String(att.name || mediaUrl))
+                            );
                             return (
                               <a
                                 key={att.id}
@@ -61762,7 +61790,7 @@ time: "", location: "",
                         copy[idx].deductQty = Math.max(0, copy[idx].deductQty - 1);
                         setCookingConfirmModal({ ...cookingConfirmModal, items: copy });
                       }}
-                      className="w-11 h-11 rounded-xl bg-white border border-stone-200 text-[17px] font-black flex items-center justify-center"
+                      className="w-11 h-11 rounded-xl bg-white border border-stone-200 text-[16px] font-black flex items-center justify-center"
                     >
                       -
                     </button>
@@ -61779,7 +61807,7 @@ time: "", location: "",
                         );
                         setCookingConfirmModal({ ...cookingConfirmModal, items: copy });
                       }}
-                      className="w-11 h-11 rounded-xl bg-white border border-stone-200 text-[17px] font-black flex items-center justify-center"
+                      className="w-11 h-11 rounded-xl bg-white border border-stone-200 text-[16px] font-black flex items-center justify-center"
                     >
                       +
                     </button>
@@ -64794,7 +64822,7 @@ time: "", location: "",
                         }`}
                       >
                         <div className="text-[11.5px] font-black text-stone-500">{h.hour}시</div>
-                        <div className="text-[17px] leading-none">{h.emoji}</div>
+                        <div className="text-[16px] leading-none">{h.emoji}</div>
                         <div className="text-[13.5px] font-black text-stone-900">{h.temp}°</div>
                         <div className={`text-[11.5px] font-extrabold ${h.rainProb >= 40 ? "text-sky-700" : "text-stone-400"}`}>
                           ☔ {h.rainProb}%
@@ -64820,7 +64848,7 @@ time: "", location: "",
                   {weatherInfo.weekly.map((w) => (
                     <div key={w.date} className={`px-3 py-1.5 flex items-center justify-between text-[13.5px] ${w.rainProb >= 40 ? "bg-sky-50/50" : ""}`}>
                       <span className="font-extrabold text-stone-800 w-16">{w.dayName}</span>
-                      <span className="text-[17px]">{w.emoji}</span>
+                      <span className="text-[16px]">{w.emoji}</span>
                       <span className={`text-[12.5px] font-extrabold ${w.rainProb >= 40 ? "text-sky-700" : "text-stone-400"}`}>
                         ☔ {w.rainProb}%
                       </span>
@@ -68023,7 +68051,7 @@ time: "", location: "",
                     key={em}
                     type="button"
                     onClick={() => setPageMetaForm((p) => ({ ...p, icon: em }))}
-                    className={`w-8 h-8 rounded-xl text-[17px] flex items-center justify-center transition ${
+                    className={`w-8 h-8 rounded-xl text-[16px] flex items-center justify-center transition ${
                       pageMetaForm.icon === em ? "bg-stone-900 scale-105" : "bg-white hover:bg-stone-200"
                     }`}
                   >

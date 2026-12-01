@@ -1712,7 +1712,7 @@ export const compressDataUrlForFirestore = (dataUrl, maxSide = 720, quality = 0.
   });
 
 
-export const APP_CODE_VERSION = "v14.89";
+export const APP_CODE_VERSION = "v14.90";
 
 
 export const formatRoutineTimeLabel = (hhmm) => {
@@ -1729,7 +1729,7 @@ export const isRoutineTimeOverdue = (hhmm) => {
   const cur = getKstNowParts().hhmm;
   return cur > String(hhmm).trim();
 };
-export const APP_BUILD_DATE = "2026-12-01 15:00";
+export const APP_BUILD_DATE = "2026-12-01 21:00";
 export const UI_TOKENS = {
   ivoryBg: "bg-[#FAF8F3]",
   beigeSurface: "bg-[#F3EEE4]",
@@ -1799,6 +1799,18 @@ export const formatTime12Ko = (ms) => {
 
 
 export const INITIAL_PATCH_NOTES = [
+  {
+    id: "patch-v14.90",
+    version: "v14.90",
+    date: "2026-12-01",
+    title: "개인일정 파일 첨부 · HEIC 썸네일 안정화 · AI 최신 모델 복원 및 컴포넌트 전수 점검",
+    items: [
+      "📎 [개인일정 파일 첨부] 관리자 개인일정(수혁·아리나) 등록·수정·상세 팝업·목록 카드 전반에 최대 5개 클라우드 파일·사진 첨부 연동(본인 격리 경로 private_attachments/{uid} 저장, 삭제 시 Storage 동시 정리, 가족 일정 전환 시 첨부 유지)",
+      "🖼️ [HEIC·이미지 로드 오류 방어] CloudAttachmentChips·CloudAttachmentEditor·ScheduleFormModal·일정 상세 팝업에서 .heic/.heif 파일과 디코딩 실패 이미지를 깨진 아이콘 대신 클라우드 파일 칩으로 자동 폴백 처리",
+      "🤖 [AI 최신 공식 모델 복원] OpenAI(gpt-6.2-sol·gpt-6.1-terra·gpt-6-luna·gpt-6.2-astra) 및 Gemini(gemini-4-neon·gemini-4-hydrogen·gemini-4-argon·gemini-3.8-flash) 최신 공식 모델 목록 및 폴백 체인 복원",
+      "🐛🎨 [버그 수정 · UI 정리] 개인일정 카드 첨부 컴포넌트명(CloudAttachmentChips) 참조 오류 수정, 차량 관리 이력 입력창 모바일 잘림 문구 단축, 잔여 비정규 폰트(text-[17px])를 text-[16px]로 통일"
+    ]
+  },
   {
     id: "patch-v14.89",
     version: "v14.89",
