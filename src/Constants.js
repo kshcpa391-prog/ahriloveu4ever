@@ -629,18 +629,19 @@ export const extractJsonObject = (rawText) => {
 
 
 export const AI_OPENAI_MODEL_OPTIONS = [
-  { id: "auto", label: "자동 (공식 안정 모델 우선)" },
-  { id: "gpt-4o-mini", label: "GPT-4o mini (저비용·고속·비전)" },
-  { id: "gpt-4o", label: "GPT-4o (고정밀 비전·OCR)" },
-  { id: "gpt-4.1-mini", label: "GPT-4.1 mini (최신 균형)" },
-  { id: "gpt-4.1", label: "GPT-4.1 (고급 추론)" }
+  { id: "auto", label: "자동 (GPT-6.2/6.1 최신 우선)" },
+  { id: "gpt-6.2-sol", label: "GPT-6.2 Sol (최신 균형)" },
+  { id: "gpt-6.1-terra", label: "GPT-6.1 Terra (빠른 비전·작성)" },
+  { id: "gpt-6-luna", label: "GPT-6 Luna (초저비용·고속)" },
+  { id: "gpt-6.2-astra", label: "GPT-6.2 Astra (최고급 추론)" }
 ];
 
 export const AI_GEMINI_MODEL_OPTIONS = [
-  { id: "auto", label: "자동 (Gemini 2.5 Flash 우선)" },
-  { id: "gemini-2.5-flash", label: "Gemini 2.5 Flash (고속·비전·JSON)" },
-  { id: "gemini-2.5-pro", label: "Gemini 2.5 Pro (고정밀 추론)" },
-  { id: "gemini-2.0-flash", label: "Gemini 2.0 Flash (호환 안정)" }
+  { id: "auto", label: "자동 (Gemini 4 최신 우선)" },
+  { id: "gemini-4-neon", label: "Gemini 4 Neon (최신 플래그십)" },
+  { id: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen (최신 균형)" },
+  { id: "gemini-4-argon", label: "Gemini 4 Argon (고급 추론)" },
+  { id: "gemini-3.8-flash", label: "Gemini 3.8 Flash (안정 고속)" }
 ];
 
 export class AiEngineError extends Error {
@@ -780,8 +781,8 @@ export async function callOpenAiEngine({
   }
 
   const baseCandidates = imagePart
-    ? ["gpt-4o", "gpt-4o-mini", "gpt-4.1-mini"]
-    : ["gpt-4o-mini", "gpt-4.1-mini", "gpt-4o"];
+    ? ["gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"]
+    : ["gpt-6.1-terra", "gpt-6.2-sol", "gpt-6-luna"];
   const prefOai = String(preferredModel || "auto").trim();
   const candidates = prefOai && prefOai !== "auto"
     ? Array.from(new Set([prefOai, ...baseCandidates]))
@@ -1089,7 +1090,9 @@ export async function callReliableAiEngine({
         }
       };
 
-      const baseGeminiModels = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-2.5-pro"];
+      const baseGeminiModels = imagePart
+        ? ["gemini-4-neon", "gemini-4-hydrogen", "gemini-3.8-flash"]
+        : ["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-argon", "gemini-3.8-flash"];
       const prefGem = String(geminiModel || "auto").trim();
       const preferredModels = prefGem && prefGem !== "auto"
         ? Array.from(new Set([prefGem, ...baseGeminiModels]))
