@@ -2463,6 +2463,8 @@ const ScheduleFormModal = React.memo(({
   onSubmitForm,
   onSubmitPrivate,
   onConvertToFamily,
+  onConvertToPrivate,
+  onOpenAlarm,
   onReadAttachments,
   onPreviewImage,
   showToast,
@@ -2534,14 +2536,20 @@ const ScheduleFormModal = React.memo(({
             </button>
             <button
               type="button"
-              onClick={() => setDraft((p) => ({ ...p, scheduleScope: "private" }))}
+              onClick={() => {
+                if (isEditing && !isPrivateMode && onConvertToPrivate) {
+                  onConvertToPrivate(draft);
+                } else {
+                  setDraft((p) => ({ ...p, scheduleScope: "private" }));
+                }
+              }}
               className={`flex-1 py-1.5 px-2 rounded-lg text-[11.5px] font-extrabold whitespace-nowrap transition ${
                 isPrivateMode
-                  ? "bg-stone-900 text-white shadow-sm"
+                  ? "bg-[#3F624D] text-white shadow-sm"
                   : "text-stone-500 hover:text-stone-800"
               }`}
             >
-              🔒 내 개인일정 ({currentAdminOwner})
+              {isEditing && !isPrivateMode ? "🔒 개인일정으로 이동" : `🔒 내 개인일정 (${currentAdminOwner})`}
             </button>
           </div>
         )}
@@ -2605,7 +2613,7 @@ const ScheduleFormModal = React.memo(({
                 onClick={() => setDraft((p) => ({ ...p, date: tDate, endDate: p.endDate && p.endDate < tDate ? "" : p.endDate }))}
                 className={`py-1 rounded-xl text-[11px] font-extrabold border whitespace-nowrap transition ${
                   isSel
-                    ? "bg-stone-900 text-white border-stone-900"
+                    ? "bg-[#3F624D] text-white border-[#3F624D]"
                     : "bg-stone-50 hover:bg-stone-100 text-stone-600 border-stone-200"
                 }`}
               >
@@ -2702,7 +2710,7 @@ const ScheduleFormModal = React.memo(({
               key={tm}
               type="button"
               onClick={() => setDraft((p) => ({ ...p, time: p.time === tm ? "" : tm }))}
-              className={`px-2 py-0.5 rounded-lg text-[10.5px] font-extrabold border whitespace-nowrap transition ${
+              className={`px-1.5 py-0.5 rounded-lg text-[10px] font-extrabold border whitespace-nowrap transition ${
                 draft.time === tm
                   ? "bg-[#3F624D] text-white border-[#3F624D]"
                   : "bg-stone-50 hover:bg-stone-100 text-stone-600 border-stone-200"
@@ -2744,8 +2752,9 @@ const ScheduleFormModal = React.memo(({
                 type="button"
                 onClick={onManagePlaces}
                 className="px-1.5 py-0.5 rounded-lg bg-[#EEF3EE] hover:bg-[#dce8de] border border-[#C9D8CC] text-[10px] font-extrabold text-[#35503C] whitespace-nowrap"
+                title="자주 가는 장소 자유 추가·편집"
               >
-                ⚙️ 편집
+                ⚙️
               </button>
             )}
           </div>
@@ -2809,7 +2818,7 @@ const ScheduleFormModal = React.memo(({
                   }}
                   className={`py-1.5 rounded-xl text-[13.5px] font-extrabold border whitespace-nowrap flex items-center justify-center ${
                     sel
-                      ? "bg-stone-900 text-white border-stone-900"
+                      ? "bg-[#3F624D] text-white border-[#3F624D]"
                       : "bg-stone-50 text-stone-500 border-stone-200"
                   }`}
                 >
@@ -2843,7 +2852,7 @@ const ScheduleFormModal = React.memo(({
               type="button"
               onClick={() => setDraft((p) => ({ ...p, isAnnual: !p.isAnnual }))}
               className={`px-2 py-1 rounded-lg text-[11px] font-extrabold border whitespace-nowrap transition ${
-                draft.isAnnual ? "bg-stone-900 text-white border-stone-900" : "bg-white text-stone-600 border-stone-200"
+                draft.isAnnual ? "bg-[#3F624D] text-white border-[#3F624D]" : "bg-white text-stone-600 border-stone-200"
               }`}
             >
               🔄 매년 반복
@@ -2926,7 +2935,7 @@ const ScheduleFormModal = React.memo(({
                     onClick={() => setDraft((p) => ({ ...p, color: cMeta.id }))}
                     className={`px-2.5 py-1 rounded-xl text-[11px] font-extrabold border flex items-center gap-1.5 whitespace-nowrap transition ${
                       isSel
-                        ? "bg-stone-900 text-white border-stone-900 ring-2 ring-stone-300"
+                        ? "bg-[#3F624D] text-white border-[#3F624D] ring-2 ring-[#C9D8CC]"
                         : `bg-white hover:bg-stone-50 ${cMeta.textCls} border-stone-200`
                     }`}
                   >
@@ -3048,21 +3057,33 @@ const ScheduleFormModal = React.memo(({
         </div>
         )}
 
-        <button
-          type="button"
-          onClick={() => {
-            if (isPrivateMode && onSubmitPrivate) {
-              onSubmitPrivate(draft);
-            } else {
-              onSubmitForm(draft);
-            }
-          }}
-          className="w-full py-3 rounded-xl bg-[#3F624D] hover:bg-[#324F3E] text-white font-extrabold text-[14px] whitespace-nowrap"
-        >
-          {isPrivateMode
-            ? (isEditing ? "🔒 개인일정 수정 저장" : "🔒 개인일정 저장")
-            : (isEditing ? "🏠 가족일정 수정 저장" : "🏠 가족일정 저장")}
-        </button>
+        <div className="flex items-center gap-1.5">
+          {onOpenAlarm && (
+            <button
+              type="button"
+              onClick={() => onOpenAlarm(draft)}
+              className="px-3 py-3 rounded-xl bg-[#EEF3EE] hover:bg-[#dce8de] border border-[#C9D8CC] text-[#35503C] font-extrabold text-[12px] whitespace-nowrap shrink-0 transition"
+              title="이 일정으로 모닝콜·알람 예약"
+            >
+              ⏰ 알람
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              if (isPrivateMode && onSubmitPrivate) {
+                onSubmitPrivate(draft);
+              } else {
+                onSubmitForm(draft);
+              }
+            }}
+            className="flex-1 py-3 rounded-xl bg-[#3F624D] hover:bg-[#324F3E] text-white font-extrabold text-[14px] whitespace-nowrap"
+          >
+            {isPrivateMode
+              ? (isEditing ? "🔒 개인일정 수정 저장" : "🔒 개인일정 저장")
+              : (isEditing ? "🏠 가족일정 수정 저장" : "🏠 가족일정 저장")}
+          </button>
+        </div>
       </div>
     </div>
   );
@@ -5109,6 +5130,17 @@ function MainApp() {
   const [toastUndo, setToastUndo] = useState(null);
   const toastTimerRef = useRef(null);
   const inFlightOpsRef = useRef(new Set());
+  const runWithInFlightLock = async (lockKey, fn) => {
+    const k = String(lockKey || "");
+    if (!k) return await fn();
+    if (inFlightOpsRef.current.has(k)) return;
+    inFlightOpsRef.current.add(k);
+    try {
+      return await fn();
+    } finally {
+      inFlightOpsRef.current.delete(k);
+    }
+  };
   const moreNavBtnRef = useRef(null);
   const moreSheetCloseRef = useRef(null);
   const [adminCode, setAdminCode] = useState(() => {
@@ -5795,7 +5827,14 @@ function MainApp() {
   const [babyActivities, setBabyActivities] = useState([]);
   const [activityEditModal, setActivityEditModal] = useState(null);
   const [activityDateFilter, setActivityDateFilter] = useState("all");
-  const [activityTypeFilter, setActivityTypeFilter] = useState("all");
+  const [activityTypeFilter, setActivityTypeFilter] = useState(() => {
+    try {
+      const s = localStorage.getItem("kim_activity_type_filter_v1");
+      return ["all", "feed", "diaper", "sleep"].includes(s) ? s : "all";
+    } catch (e) {
+      return "all";
+    }
+  });
   const [activityShowAllDays, setActivityShowAllDays] = useState(false);
   const [showScrollTop, setShowScrollTop] = useState(false);
   const [activityTimerTick, setActivityTimerTick] = useState(Date.now());
@@ -6079,6 +6118,7 @@ function MainApp() {
           export_meal_goals: Array.isArray(saved.export_meal_goals) && saved.export_meal_goals.length > 0 ? saved.export_meal_goals.map((s) => String(s || "").trim()).filter(Boolean) : [...EXPORT_MEAL_GOALS],
           budget_presets: Array.isArray(saved.budget_presets) && saved.budget_presets.length > 0 ? saved.budget_presets.map((s) => String(s || "").trim()).filter(Boolean) : [...DEFAULT_BUDGET_PRESETS],
           expense_categories: Array.isArray(saved.expense_categories) && saved.expense_categories.length > 0 ? saved.expense_categories.map((s) => String(s || "").trim()).filter(Boolean) : [...DEFAULT_EXPENSE_CATEGORIES],
+          page_emojis: Array.isArray(saved.page_emojis) && saved.page_emojis.length > 0 ? saved.page_emojis.map((s) => String(s || "").trim()).filter(Boolean) : [...PAGE_EMOJI_PRESETS],
           condolence_amounts: Array.isArray(saved.condolence_amounts) && saved.condolence_amounts.length > 0 ? saved.condolence_amounts.map((s) => String(s || "").trim()).filter(Boolean) : [...DEFAULT_CONDOLENCE_AMOUNTS],
           baby_feed_amounts: Array.isArray(saved.baby_feed_amounts) && saved.baby_feed_amounts.length > 0 ? saved.baby_feed_amounts.map((s) => String(s || "").trim()).filter(Boolean) : [...DEFAULT_BABY_FEED_AMOUNTS],
           baby_diaper_types: Array.isArray(saved.baby_diaper_types) && saved.baby_diaper_types.length > 0 ? saved.baby_diaper_types.map((s) => String(s || "").trim()).filter(Boolean) : [...DEFAULT_BABY_DIAPER_TYPES],
@@ -6125,6 +6165,7 @@ function MainApp() {
       export_meal_goals: [...EXPORT_MEAL_GOALS],
       budget_presets: [...DEFAULT_BUDGET_PRESETS],
       expense_categories: [...DEFAULT_EXPENSE_CATEGORIES],
+      page_emojis: [...PAGE_EMOJI_PRESETS],
       condolence_amounts: [...DEFAULT_CONDOLENCE_AMOUNTS],
       baby_feed_amounts: [...DEFAULT_BABY_FEED_AMOUNTS],
       baby_diaper_types: [...DEFAULT_BABY_DIAPER_TYPES],
@@ -6169,6 +6210,7 @@ function MainApp() {
   const exportMealGoals = customCategories.export_meal_goals || EXPORT_MEAL_GOALS;
   const budgetPresets = customCategories.budget_presets || DEFAULT_BUDGET_PRESETS;
   const expenseCategories = customCategories.expense_categories || DEFAULT_EXPENSE_CATEGORIES;
+  const pageEmojiPresets = customCategories.page_emojis || PAGE_EMOJI_PRESETS;
   const condolenceAmounts = customCategories.condolence_amounts || DEFAULT_CONDOLENCE_AMOUNTS;
   const babyFeedAmounts = customCategories.baby_feed_amounts || DEFAULT_BABY_FEED_AMOUNTS;
   const babyDiaperTypes = customCategories.baby_diaper_types || DEFAULT_BABY_DIAPER_TYPES;
@@ -6980,7 +7022,14 @@ function MainApp() {
       return [];
     }
   });
-  const [scheduleCalScope, setScheduleCalScope] = useState("all"); // "all" | "family" | "private"
+  const [scheduleCalScope, setScheduleCalScope] = useState(() => {
+    try {
+      const s = localStorage.getItem("kim_schedule_cal_scope_v1");
+      return ["all", "family", "private"].includes(s) ? s : "all";
+    } catch (e) {
+      return "all";
+    }
+  }); // "all" | "family" | "private"
   const [privateCalSearchOpen, setPrivateCalSearchOpen] = useState(false);
   const [privateCalSearchQuery, setPrivateCalSearchQuery] = useState("");
   const [calDayPopupDate, setCalDayPopupDate] = useState(null);
@@ -7187,6 +7236,8 @@ function MainApp() {
       localStorage.setItem("kim_growth_percentiles_v1", JSON.stringify(growthChartPercentiles));
       localStorage.setItem("kim_condolence_sort_v1", condolenceSort);
       localStorage.setItem("kim_car_record_sort_v1", carRecordSort);
+      localStorage.setItem("kim_schedule_cal_scope_v1", scheduleCalScope);
+      localStorage.setItem("kim_activity_type_filter_v1", activityTypeFilter);
     } catch (e) {}
     if (!uiExtraPrefsInitRef.current) {
       uiExtraPrefsInitRef.current = true;
@@ -7197,12 +7248,12 @@ function MainApp() {
     const tid = setTimeout(() => {
       setDoc(
         getDocRef("family_meta_v4", "home_layout"),
-        { bucketViewMode, monthlyCalViewMode, hideEmptyMealSlots, fridgeSort, recipeSort, routineShowFuture, todoIncludeOtherCats, growthChartPercentiles, condolenceSort, carRecordSort, updatedAtMs: Date.now() },
+        { bucketViewMode, monthlyCalViewMode, hideEmptyMealSlots, fridgeSort, recipeSort, routineShowFuture, todoIncludeOtherCats, growthChartPercentiles, condolenceSort, carRecordSort, scheduleCalScope, activityTypeFilter, updatedAtMs: Date.now() },
         { merge: true }
       ).catch(() => {});
     }, 450);
     return () => clearTimeout(tid);
-  }, [bucketViewMode, monthlyCalViewMode, hideEmptyMealSlots, fridgeSort, recipeSort, routineShowFuture, todoIncludeOtherCats, growthChartPercentiles, condolenceSort, carRecordSort, user]);
+  }, [bucketViewMode, monthlyCalViewMode, hideEmptyMealSlots, fridgeSort, recipeSort, routineShowFuture, todoIncludeOtherCats, growthChartPercentiles, condolenceSort, carRecordSort, scheduleCalScope, activityTypeFilter, user]);
   const [currentDayKey, setCurrentDayKey] = useState(() => getTodayStr());
   useEffect(() => {
     const syncDayKey = () => {
@@ -9532,11 +9583,10 @@ function MainApp() {
         ownerUid: existing.ownerUid || ""
       } : null);
     } else {
-      const now = new Date();
-      const next = new Date(now.getTime() + 60000);
+      const nextKst = getKstNowParts(new Date(Date.now() + 60000));
       const [pH, pM] = prefill?.time ? String(prefill.time).split(":").map(Number) : [NaN, NaN];
-      const h = Number.isFinite(pH) ? pH : next.getHours();
-      const m = Number.isFinite(pM) ? pM : next.getMinutes();
+      const h = Number.isFinite(pH) ? pH : nextKst.hour;
+      const m = Number.isFinite(pM) ? pM : nextKst.minute;
       setEditingAlarmId(null);
       setAlarmAmPmDraft(h < 12 ? "AM" : "PM");
       setAlarmHourDraft(h % 12 === 0 ? 12 : h % 12);
@@ -12342,6 +12392,14 @@ function MainApp() {
             setCarRecordSort(d.carRecordSort);
             try { localStorage.setItem("kim_car_record_sort_v1", d.carRecordSort); } catch (e) {}
           }
+          if (["all", "family", "private"].includes(d?.scheduleCalScope)) {
+            setScheduleCalScope(d.scheduleCalScope);
+            try { localStorage.setItem("kim_schedule_cal_scope_v1", d.scheduleCalScope); } catch (e) {}
+          }
+          if (["all", "feed", "diaper", "sleep"].includes(d?.activityTypeFilter)) {
+            setActivityTypeFilter(d.activityTypeFilter);
+            try { localStorage.setItem("kim_activity_type_filter_v1", d.activityTypeFilter); } catch (e) {}
+          }
           if (["none", "category", "group", "person", "year"].includes(d?.condolenceSubtotalTab)) {
             setCondolenceSubtotalTab(d.condolenceSubtotalTab);
             try { localStorage.setItem("kim_condolence_subtotal_tab_v1", d.condolenceSubtotalTab); } catch (e) {}
@@ -12564,6 +12622,7 @@ function MainApp() {
               export_meal_goals: Array.isArray(d.export_meal_goals) && d.export_meal_goals.length > 0 ? d.export_meal_goals.map((s) => String(s || "").trim()).filter(Boolean) : [...EXPORT_MEAL_GOALS],
               budget_presets: Array.isArray(d.budget_presets) && d.budget_presets.length > 0 ? d.budget_presets.map((s) => String(s || "").trim()).filter(Boolean) : [...DEFAULT_BUDGET_PRESETS],
               expense_categories: Array.isArray(d.expense_categories) && d.expense_categories.length > 0 ? d.expense_categories.map((s) => String(s || "").trim()).filter(Boolean) : [...DEFAULT_EXPENSE_CATEGORIES],
+          page_emojis: Array.isArray(d.page_emojis) && d.page_emojis.length > 0 ? d.page_emojis.map((s) => String(s || "").trim()).filter(Boolean) : [...PAGE_EMOJI_PRESETS],
               condolence_amounts: Array.isArray(d.condolence_amounts) && d.condolence_amounts.length > 0 ? d.condolence_amounts.map((s) => String(s || "").trim()).filter(Boolean) : [...DEFAULT_CONDOLENCE_AMOUNTS],
               baby_feed_amounts: Array.isArray(d.baby_feed_amounts) && d.baby_feed_amounts.length > 0 ? d.baby_feed_amounts.map((s) => String(s || "").trim()).filter(Boolean) : [...DEFAULT_BABY_FEED_AMOUNTS],
               baby_diaper_types: Array.isArray(d.baby_diaper_types) && d.baby_diaper_types.length > 0 ? d.baby_diaper_types.map((s) => String(s || "").trim()).filter(Boolean) : [...DEFAULT_BABY_DIAPER_TYPES],
@@ -13558,6 +13617,8 @@ function MainApp() {
         growthChartPercentiles,
         condolenceSort,
         carRecordSort,
+      scheduleCalScope,
+      activityTypeFilter,
         smartNotifPrefs,
         notifSilentMode,
         customAlarms,
@@ -13878,6 +13939,7 @@ function MainApp() {
           export_meal_goals: Array.isArray(payload.customCategories.export_meal_goals) && payload.customCategories.export_meal_goals.length > 0 ? payload.customCategories.export_meal_goals.map((s) => String(s || "").trim()).filter(Boolean) : [...EXPORT_MEAL_GOALS],
           budget_presets: Array.isArray(payload.customCategories.budget_presets) && payload.customCategories.budget_presets.length > 0 ? payload.customCategories.budget_presets.map((s) => String(s || "").trim()).filter(Boolean) : [...DEFAULT_BUDGET_PRESETS],
           expense_categories: Array.isArray(payload.customCategories.expense_categories) && payload.customCategories.expense_categories.length > 0 ? payload.customCategories.expense_categories.map((s) => String(s || "").trim()).filter(Boolean) : [...DEFAULT_EXPENSE_CATEGORIES],
+          page_emojis: Array.isArray(payload.customCategories.page_emojis) && payload.customCategories.page_emojis.length > 0 ? payload.customCategories.page_emojis.map((s) => String(s || "").trim()).filter(Boolean) : [...PAGE_EMOJI_PRESETS],
           condolence_amounts: Array.isArray(payload.customCategories.condolence_amounts) && payload.customCategories.condolence_amounts.length > 0 ? payload.customCategories.condolence_amounts.map((s) => String(s || "").trim()).filter(Boolean) : [...DEFAULT_CONDOLENCE_AMOUNTS],
           baby_feed_amounts: Array.isArray(payload.customCategories.baby_feed_amounts) && payload.customCategories.baby_feed_amounts.length > 0 ? payload.customCategories.baby_feed_amounts.map((s) => String(s || "").trim()).filter(Boolean) : [...DEFAULT_BABY_FEED_AMOUNTS],
           baby_diaper_types: Array.isArray(payload.customCategories.baby_diaper_types) && payload.customCategories.baby_diaper_types.length > 0 ? payload.customCategories.baby_diaper_types.map((s) => String(s || "").trim()).filter(Boolean) : [...DEFAULT_BABY_DIAPER_TYPES],
@@ -14007,6 +14069,16 @@ function MainApp() {
         setCarRecordSort(payload.carRecordSort);
         try { localStorage.setItem("kim_car_record_sort_v1", payload.carRecordSort); } catch (e) {}
         restoredHomeLayoutPatch.carRecordSort = payload.carRecordSort;
+      }
+      if (["all", "family", "private"].includes(payload.scheduleCalScope)) {
+        setScheduleCalScope(payload.scheduleCalScope);
+        try { localStorage.setItem("kim_schedule_cal_scope_v1", payload.scheduleCalScope); } catch (e) {}
+        restoredHomeLayoutPatch.scheduleCalScope = payload.scheduleCalScope;
+      }
+      if (["all", "feed", "diaper", "sleep"].includes(payload.activityTypeFilter)) {
+        setActivityTypeFilter(payload.activityTypeFilter);
+        try { localStorage.setItem("kim_activity_type_filter_v1", payload.activityTypeFilter); } catch (e) {}
+        restoredHomeLayoutPatch.activityTypeFilter = payload.activityTypeFilter;
       }
       if (payload.fridgeDuplicatePolicy === "ask" || payload.fridgeDuplicatePolicy === "auto_merge" || payload.fridgeDuplicatePolicy === "warn_only") {
         setFridgeDuplicatePolicy(payload.fridgeDuplicatePolicy);
@@ -14275,6 +14347,7 @@ function MainApp() {
                 export_meal_goals: Array.isArray(payload.customCategories.export_meal_goals) && payload.customCategories.export_meal_goals.length > 0 ? payload.customCategories.export_meal_goals : [...EXPORT_MEAL_GOALS],
                 budget_presets: Array.isArray(payload.customCategories.budget_presets) && payload.customCategories.budget_presets.length > 0 ? payload.customCategories.budget_presets : [...DEFAULT_BUDGET_PRESETS],
                 expense_categories: Array.isArray(payload.customCategories.expense_categories) && payload.customCategories.expense_categories.length > 0 ? payload.customCategories.expense_categories : [...DEFAULT_EXPENSE_CATEGORIES],
+                page_emojis: Array.isArray(payload.customCategories.page_emojis) && payload.customCategories.page_emojis.length > 0 ? payload.customCategories.page_emojis : [...PAGE_EMOJI_PRESETS],
                 condolence_amounts: Array.isArray(payload.customCategories.condolence_amounts) && payload.customCategories.condolence_amounts.length > 0 ? payload.customCategories.condolence_amounts : [...DEFAULT_CONDOLENCE_AMOUNTS],
                 baby_feed_amounts: Array.isArray(payload.customCategories.baby_feed_amounts) && payload.customCategories.baby_feed_amounts.length > 0 ? payload.customCategories.baby_feed_amounts : [...DEFAULT_BABY_FEED_AMOUNTS],
                 baby_diaper_types: Array.isArray(payload.customCategories.baby_diaper_types) && payload.customCategories.baby_diaper_types.length > 0 ? payload.customCategories.baby_diaper_types : [...DEFAULT_BABY_DIAPER_TYPES],
@@ -21857,6 +21930,42 @@ const priceStr = exportIncludePrice && safeItPrice > 0 ? `${safeItPrice.toLocale
     }
   };
 
+  const savePrivateSchedulesToCloud = async (nextAll, owner = currentAdminOwner) => {
+    const safeNext = Array.isArray(nextAll) ? nextAll : [];
+    if (user && db) {
+      const prevOwnerItems = privateSchedules.filter((x) => (x?.owner || "수혁") === owner);
+      const nextOwnerItems = safeNext.filter((x) => (x?.owner || "수혁") === owner);
+      const prevById = new Map(prevOwnerItems.map((x) => [x.id, x]));
+      const nextById = new Map(nextOwnerItems.map((x) => [x.id, x]));
+
+      const affectedBuckets = new Set();
+      prevOwnerItems.forEach((x) => { if (x._bucketDocId) affectedBuckets.add(x._bucketDocId); });
+      nextOwnerItems.forEach((x) => { if (x._bucketDocId) affectedBuckets.add(x._bucketDocId); });
+      for (const bId of affectedBuckets) {
+        await syncPrivateBucketInCloud(bId, safeNext);
+      }
+
+      const toWrite = nextOwnerItems.filter((x) => !x._bucketDocId && (!prevById.has(x.id) || prevById.get(x.id) !== x));
+      const toDelete = prevOwnerItems.filter((x) => !x._bucketDocId && !nextById.has(x.id));
+
+      for (let i = 0; i < toWrite.length; i += 200) {
+        const batch = writeBatch(db);
+        toWrite.slice(i, i + 200).forEach((item) => {
+          batch.set(getDocRef("admin_private_schedules_v1", item.id), stripPrivateMeta(item), { merge: true });
+        });
+        await batch.commit();
+      }
+      for (let i = 0; i < toDelete.length; i += 200) {
+        const batch = writeBatch(db);
+        toDelete.slice(i, i + 200).forEach((item) => {
+          batch.delete(getDocRef("admin_private_schedules_v1", item.id));
+        });
+        await batch.commit();
+      }
+    }
+    try { localStorage.setItem("kim_private_schedules_cache_v1", JSON.stringify(safeNext)); } catch (e) {}
+  };
+
   const handleSavePrivateSchedule = async (draftOrEvent) => {
     if (draftOrEvent?.preventDefault) draftOrEvent.preventDefault();
     const srcForm = draftOrEvent && typeof draftOrEvent === "object" && !draftOrEvent.preventDefault ? draftOrEvent : {};
@@ -21967,11 +22076,13 @@ const priceStr = exportIncludePrice && safeItPrice > 0 ? `${safeItPrice.toLocale
         endDate: cleanEndDate,
         time: cleanTime,
         location: String(draftForm?.location || existing?.location || "").trim(),
-        category: String(draftForm?.category || existing?.category || (scheduleCategories.includes("할일(To-Do)") ? "할일(To-Do)" : "할일(To-Do)")).trim(),
+        category: String(draftForm?.category || existing?.category || (scheduleCategories.includes("할일(To-Do)") ? "할일(To-Do)" : (scheduleCategories[0] || "할일(To-Do)"))).trim(),
+        isTodo: isTodoScheduleItem({ isTodo: existing?.isTodo, category: String(draftForm?.category || existing?.category || "할일(To-Do)").trim() }),
         members: ["수혁", "아리나"],
         isAnnual: Boolean(draftForm?.isAnnual),
         showDday: false,
         hasOriginYear: false,
+        notifEnabled: draftForm?.notifEnabled !== false,
         done: Boolean(existing?.done),
         memo: memoRaw,
         attachments: Array.isArray(draftForm?.attachments) ? draftForm.attachments : (Array.isArray(existing?.attachments) ? existing.attachments : []),
@@ -21980,17 +22091,22 @@ const priceStr = exportIncludePrice && safeItPrice > 0 ? `${safeItPrice.toLocale
 
       const nextPrivAll = privateSchedules.filter((x) => x.id !== sourcePrivId);
       if (user && db) {
+        beginWrite();
+        let writeOk = false;
         try {
           await setDoc(getDocRef("family_schedules_v4", famId), famPayload);
           if (existing?._bucketDocId) {
             await syncPrivateBucketInCloud(existing._bucketDocId, nextPrivAll);
           }
           await deleteDoc(getDocRef("admin_private_schedules_v1", sourcePrivId)).catch(() => {});
+          writeOk = true;
         } catch (e) {
           const msg = e?.message || "개인→가족 일정 이동 오류";
           setSyncErrorMsg(msg);
           showToast(`⚠️ 가족 일정 이동에 실패했습니다 (기존 개인 일정 유지): ${msg}`);
           return;
+        } finally {
+          endWrite(writeOk);
         }
       }
       setSchedules((prev) =>
@@ -22012,6 +22128,79 @@ const priceStr = exportIncludePrice && safeItPrice > 0 ? `${safeItPrice.toLocale
       setScheduleMonth(dateVal.slice(0, 7));
       recordActivity("일정", "등록", title);
       showToast("🏠 개인 일정을 가족 공유 일정으로 이동했습니다!");
+    });
+  };
+
+  const handleConvertFamilyToPrivate = async (draftForm) => {
+    if (!isAdminUnlocked || !editingSchedule?.id) return;
+    const sourceFamId = editingSchedule.id;
+    const title = String(draftForm?.title || "").trim();
+    if (!title) {
+      showToast("일정 내용을 입력해 주세요.");
+      return;
+    }
+    await runWithInFlightLock(`convert-fam-${sourceFamId}`, async () => {
+      if (!await askConfirm(`이 가족 일정을 ${currentAdminOwner} 개인일정으로 이동할까요?\n(기존 가족 일정에서는 삭제되고 내 개인일정에 등록됩니다.)`)) {
+        return;
+      }
+      const dateVal = String(draftForm?.date || editingSchedule.date || getTodayStr()).slice(0, 10);
+      const endDateRaw = String(draftForm?.endDate || editingSchedule.endDate || "").slice(0, 10);
+      const cleanEndDate = endDateRaw && endDateRaw > dateVal ? endDateRaw : "";
+      const timeRaw = String(draftForm?.time || editingSchedule.time || "").trim();
+      const cleanTime = /^\d{1,2}:\d{2}$/.test(timeRaw) ? timeRaw.padStart(5, "0") : "";
+      const catVal = String(draftForm?.category || editingSchedule.category || (scheduleCategories.includes("할일(To-Do)") ? "할일(To-Do)" : (scheduleCategories[0] || "할일(To-Do)"))).trim();
+      const privId = `priv-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+      const privPayload = {
+        id: privId,
+        owner: currentAdminOwner,
+        title,
+        date: dateVal,
+        endDate: cleanEndDate,
+        time: cleanTime,
+        location: String(draftForm?.location || editingSchedule.location || "").trim(),
+        category: catVal,
+        isTodo: isTodoScheduleItem({ isTodo: editingSchedule.isTodo, category: catVal }),
+        color: draftForm?.color || "default",
+        highlight: Boolean(draftForm?.highlight),
+        isAnnual: Boolean(draftForm?.isAnnual),
+        notifEnabled: draftForm?.notifEnabled !== false,
+        done: Boolean(editingSchedule.done),
+        memo: String(draftForm?.memo || "").trim(),
+        attachments: Array.isArray(draftForm?.attachments) ? draftForm.attachments : (Array.isArray(editingSchedule.attachments) ? editingSchedule.attachments : []),
+        convertedFromFamilyId: sourceFamId,
+        updatedAtMs: Date.now()
+      };
+      const nextFamAll = schedules.filter((x) => x.id !== sourceFamId);
+      const nextPrivAll = privateSchedules.some((x) => x.id === privId) ? privateSchedules : [privPayload, ...privateSchedules];
+      if (user && db) {
+        beginWrite();
+        let writeOk = false;
+        try {
+          await setDoc(getDocRef("admin_private_schedules_v1", privId), privPayload, { merge: true });
+          await deleteDoc(getDocRef("family_schedules_v4", sourceFamId));
+          writeOk = true;
+        } catch (e) {
+          const msg = e?.message || "가족→개인 일정 이동 오류";
+          setSyncErrorMsg(msg);
+          showToast(`⚠️ 개인일정 이동에 실패했습니다 (기존 가족 일정 유지): ${msg}`);
+          return;
+        } finally {
+          endWrite(writeOk);
+        }
+      }
+      setSchedules(nextFamAll);
+      setPrivateSchedules(nextPrivAll);
+      try { localStorage.setItem("kim_private_schedules_cache_v1", JSON.stringify(nextPrivAll)); } catch (e) {}
+      if (calDayPopupItem && calDayPopupItem.id === sourceFamId) {
+        setCalDayPopupItem({ ...privPayload, _isFamily: false });
+      }
+      setIsScheduleModalOpen(false);
+      setEditingSchedule(null);
+      setEditingPrivateCalId(null);
+      setScheduleSelectedDate(dateVal);
+      setScheduleMonth(dateVal.slice(0, 7));
+      recordActivity("일정", "삭제", `${title} (개인일정 이동)`);
+      showToast(`🔒 가족 일정을 ${currentAdminOwner} 개인일정으로 이동했습니다!`);
     });
   };
 
@@ -22938,6 +23127,7 @@ ${item.memo}` : `${item.title} 다녀옴!`,
     if (kind === "routine_time_presets" || kind === "routine_assignees" || kind === "routine_interval_presets") return "routines";
     if (kind === "meal_source_types" || kind === "export_meal_goals") return "daily";
     if (kind === "budget_presets" || kind === "expense_categories") return "monthly";
+    if (kind === "page_emojis") return "pages";
     if (kind === "ai_meal_styles" || kind === "ai_meal_targets") return "ai";
     if (kind === "timer_presets" || kind === "stopwatch_presets" || kind === "quick_alarm_presets") return "alarm";
     if (kind === "baby_memo_tags" || kind === "baby_health_tags" || kind === "baby_diary_moods" || kind === "baby_temp_presets" || kind === "baby_feed_amounts" || kind === "baby_diaper_types" || kind === "baby_sleep_types") return "baby";
@@ -23555,6 +23745,8 @@ ${item.memo}` : `${item.title} 다녀옴!`,
         ? [...DEFAULT_BUDGET_PRESETS]
         : kind === "expense_categories"
         ? [...DEFAULT_EXPENSE_CATEGORIES]
+        : kind === "page_emojis"
+        ? [...PAGE_EMOJI_PRESETS]
         : kind === "condolence_amounts"
         ? [...DEFAULT_CONDOLENCE_AMOUNTS]
         : kind === "baby_feed_amounts"
@@ -25466,7 +25658,7 @@ ${item.memo}` : `${item.title} 다녀옴!`,
         endWrite(ok);
       }
     }
-    recordRecentActivity("육아", "수정", `아기꿈나라 링크 (${nextList.length}건)`);
+    recordActivity("육아", "수정", `아기꿈나라 링크 (${nextList.length}건)`);
     if (toastMsg) showToast(toastMsg);
     return true;
   };
@@ -25499,7 +25691,7 @@ ${item.memo}` : `${item.title} 다녀옴!`,
         endWrite(ok);
       }
     }
-    recordRecentActivity("홈", "수정", `빠른 링크·바로가기 (${cleanList.length}건)`);
+    recordActivity("홈", "수정", `빠른 링크·바로가기 (${cleanList.length}건)`);
     if (toastMsg) showToast(toastMsg);
     return true;
   };
@@ -25517,7 +25709,9 @@ ${item.memo}` : `${item.title} 다녀옴!`,
       return;
     }
     if (id === "handover") {
-      openHandoverModal();
+      const tStr = getTodayStr();
+      if (!handoverDate || handoverDate < tStr) setHandoverDate(tStr);
+      setIsHandoverModalOpen(true);
       return;
     }
     if (id === "personal") {
@@ -28251,7 +28445,7 @@ ${item.memo}` : `${item.title} 다녀옴!`,
                 setAuthFormNotice("");
               }}
               className={`py-1 rounded-lg text-[11.5px] font-black transition whitespace-nowrap ${
-                authMode === "login" ? "bg-stone-900 text-white" : "text-stone-500"
+                authMode === "login" ? "bg-[#3F624D] text-white" : "text-stone-500"
               }`}
             >
               로그인
@@ -28264,7 +28458,7 @@ ${item.memo}` : `${item.title} 다녀옴!`,
                 setAuthFormNotice("");
               }}
               className={`py-1 rounded-lg text-[11.5px] font-black transition whitespace-nowrap ${
-                authMode === "signup" ? "bg-stone-900 text-white" : "text-stone-500"
+                authMode === "signup" ? "bg-[#3F624D] text-white" : "text-stone-500"
               }`}
             >
               회원가입
@@ -28565,7 +28759,7 @@ ${item.memo}` : `${item.title} 다녀옴!`,
                       <button
                         type="button"
                         onClick={() => {
-                          if (att?.storagePath) deleteAttachmentFromCloud(att.storagePath);
+                          if (att?.storagePath) deleteAttachmentFromStorageSafe(att.storagePath);
                           setAdminNoteAttachments((prev) => prev.filter((x) => x.id !== att.id));
                         }}
                         className="text-stone-400 hover:text-rose-600 font-black ml-0.5"
@@ -28583,7 +28777,7 @@ ${item.memo}` : `${item.title} 다녀옴!`,
             type="button"
             disabled={adminNoteSending}
             onClick={handleSendAdminNote}
-            className="w-full py-2.5 rounded-xl bg-stone-900 hover:bg-stone-800 disabled:opacity-50 text-white text-[12.5px] font-black"
+            className="w-full py-2.5 rounded-xl bg-[#3F624D] hover:bg-[#324F3E] disabled:opacity-50 text-white text-[12.5px] font-black"
           >
             {adminNoteSending ? "전송 중..." : "쪽지 보내기"}
           </button>
@@ -28712,7 +28906,7 @@ ${item.memo}` : `${item.title} 다녀옴!`,
             <button
               type="button"
               onClick={logoutToGuest}
-              className="w-full py-2.5 rounded-xl bg-stone-900 hover:bg-stone-800 text-white text-[13px] font-extrabold"
+              className="w-full py-2.5 rounded-xl bg-[#3F624D] hover:bg-[#324F3E] text-white text-[13px] font-extrabold"
             >
               로그아웃 / 다른 계정으로 로그인
             </button>
@@ -34015,7 +34209,7 @@ time: "", location: "",
                             if (privateCalSearchOpen) setPrivateCalSearchQuery("");
                           }}
                           className={`p-1.5 rounded-xl border ${
-                            privateCalSearchOpen ? "bg-stone-900 text-white border-stone-900" : "bg-stone-50 text-stone-600 border-stone-200"
+                            privateCalSearchOpen ? "bg-[#3F624D] text-white border-[#3F624D]" : "bg-stone-50 text-stone-600 border-stone-200"
                           }`}
                           title="일정 검색"
                           aria-label="일정 검색"
@@ -34116,7 +34310,7 @@ time: "", location: "",
                               type="button"
                               onClick={() => setScheduleCalScope(sc.id)}
                               className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold whitespace-nowrap transition ${
-                                scheduleCalScope === sc.id ? "bg-stone-900 text-white shadow-sm" : "text-stone-500"
+                                scheduleCalScope === sc.id ? "bg-[#3F624D] text-white shadow-sm" : "text-stone-500"
                               }`}
                             >
                               {sc.label}
@@ -34433,7 +34627,7 @@ time: "", location: "",
                         <button
                           type="button"
                           onClick={() => openPrivateCalModal(scheduleSelectedDate, null)}
-                          className="px-2.5 py-1 rounded-xl bg-stone-900 hover:bg-stone-800 text-white text-[11.5px] font-extrabold whitespace-nowrap"
+                          className="px-2.5 py-1 rounded-xl bg-[#3F624D] hover:bg-[#324F3E] text-white text-[11.5px] font-extrabold whitespace-nowrap"
                         >
                           + 🔒 내 일정·다이어리
                         </button>
@@ -48869,7 +49063,7 @@ time: "", location: "",
                   {isPageEmojiPickerOpen && (
                     <div className="px-3 py-2 bg-stone-50 border-b border-stone-200 space-y-2">
                       <div className="flex flex-wrap gap-1.5">
-                        {PAGE_EMOJI_PRESETS.map((em) => (
+                        {pageEmojiPresets.map((em) => (
                           <button
                             key={em}
                             type="button"
@@ -48878,12 +49072,22 @@ time: "", location: "",
                               setIsPageEmojiPickerOpen(false);
                             }}
                             className={`w-7 h-7 rounded-lg text-[16px] flex items-center justify-center ${
-                              currentPage.icon === em ? "bg-stone-900" : "bg-white hover:bg-stone-200"
+                              currentPage.icon === em ? "bg-[#3F624D] ring-2 ring-[#C9D8CC]" : "bg-white hover:bg-stone-200"
                             }`}
                           >
                             {em}
                           </button>
                         ))}
+                        {canEditTab("pages") && (
+                          <button
+                            type="button"
+                            onClick={() => openCategoryManager("page_emojis")}
+                            className="w-7 h-7 rounded-lg bg-[#EEF3EE] hover:bg-[#dce8de] border border-[#C9D8CC] text-[11px] font-extrabold text-[#35503C] flex items-center justify-center"
+                            title="공유노트 아이콘 프리셋 자유 편집"
+                          >
+                            ⚙️
+                          </button>
+                        )}
                       </div>
                     </div>
                   )}
@@ -49697,7 +49901,7 @@ time: "", location: "",
                                             <button
                                               type="button"
                                               onClick={async () => {
-                                                if (att?.storagePath) deleteAttachmentFromCloud(att.storagePath);
+                                                if (att?.storagePath) deleteAttachmentFromStorageSafe(att.storagePath);
                                                 const nextAtts = pageAttachments.filter((x) => x.id !== att.id);
                                                 const safeId = String(att.id || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
                                                 const nextHtml = safeId && typeof currentPage.noteHtml === "string"
@@ -49737,7 +49941,7 @@ time: "", location: "",
                                           <button
                                             type="button"
                                             onClick={async () => {
-                                              if (att?.storagePath) deleteAttachmentFromCloud(att.storagePath);
+                                              if (att?.storagePath) deleteAttachmentFromStorageSafe(att.storagePath);
                                               const nextAtts = pageAttachments.filter((x) => x.id !== att.id);
                                               const safeId = String(att.id || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
                                               const nextHtml = safeId && typeof currentPage.noteHtml === "string"
@@ -58214,6 +58418,21 @@ time: "", location: "",
           onSubmitForm={(draft) => handleSaveSchedule(draft)}
           onSubmitPrivate={(draft) => handleSavePrivateSchedule(draft)}
           onConvertToFamily={(draft) => handleConvertPrivateToFamily(draft)}
+          onConvertToPrivate={(draft) => handleConvertFamilyToPrivate(draft)}
+          onOpenAlarm={canEditTab("alarm") ? (draft) => {
+            setIsScheduleModalOpen(false);
+            setEditingSchedule(null);
+            setEditingPrivateCalId(null);
+            setActiveTab("alarm");
+            openWakeupAlarmModal(null, {
+              label: String(draft?.title || "").trim() || "일정 알람",
+              time: /^\d{1,2}:\d{2}$/.test(String(draft?.time || "").trim()) ? String(draft.time).trim().padStart(5, "0") : "",
+              sourceType: "schedule",
+              sourceId: editingSchedule?.id || editingPrivateCalId || "",
+              scope: draft?.scheduleScope === "private" ? "private" : "family",
+              ownerUid: user?.uid || ""
+            });
+          } : undefined}
           onReadAttachments={readAttachmentsFromFiles}
           onPreviewImage={(url) => setDiaryLightboxUrl(url)}
           showToast={showToast}
@@ -61441,6 +61660,7 @@ time: "", location: "",
           export_meal_goals: { title: "🎯 AI 내보내기 목표", placeholder: "새 식단 목표 (예: 이유식 병행, 저염 건강식)" },
           budget_presets: { title: "💰 식비 예산 프리셋", placeholder: "예: 90만 또는 950000" },
           expense_categories: { title: "💳 지출 분류", placeholder: "새 지출 분류 (예: 외식/배달, 카페/간식, 육아용품)" },
+          page_emojis: { title: "🗂️ 공유노트 아이콘", placeholder: "이모지 1개 입력 (예: 📚, 🏕️, 🎯)" },
           condolence_cat: { title: "💌 경조사 카테고리", placeholder: "새 경조사 분류 (예: 칠순/팔순, 집들이, 승진)" },
           condolence_group: { title: "👥 경조사 그룹", placeholder: "새 경조사 그룹 (예: 동호회, 대학동기, 거래처)" },
           condolence_pay: { title: "💳 경조사 결제수단", placeholder: "새 결제수단 (예: 카카오페이, 토스, 상품권, 화환)" },
@@ -61555,6 +61775,7 @@ time: "", location: "",
                   { id: "export_meal_goals", label: "🎯 내보내기목표", cnt: exportMealGoals.length },
                   { id: "budget_presets", label: "💰 예산프리셋", cnt: budgetPresets.length },
                   { id: "expense_categories", label: "💳 지출분류", cnt: expenseCategories.length },
+                  { id: "page_emojis", label: "🗂️ 노트아이콘", cnt: pageEmojiPresets.length },
                   ...(isSuhyeokAdmin && isCondolenceUnlocked ? [
                     { id: "condolence_cat", label: "💌 경조분류", cnt: condolenceCategories.length },
                     { id: "condolence_group", label: "👥 경조그룹", cnt: condolenceGroups.length },
@@ -68044,15 +68265,26 @@ time: "", location: "",
             </div>
 
             <div className="space-y-1.5">
-              <label className="text-[11.5px] font-extrabold text-stone-500 block">아이콘 선택</label>
+              <div className="flex items-center justify-between">
+                <label className="text-[11.5px] font-extrabold text-stone-500">아이콘 선택</label>
+                {canEditTab("pages") && (
+                  <button
+                    type="button"
+                    onClick={() => openCategoryManager("page_emojis")}
+                    className="text-[10.5px] font-extrabold text-[#35503C] hover:underline whitespace-nowrap"
+                  >
+                    ⚙️ 아이콘 편집
+                  </button>
+                )}
+              </div>
               <div className="flex flex-wrap gap-1.5 bg-stone-50 p-2 rounded-2xl border border-stone-200">
-                {PAGE_EMOJI_PRESETS.map((em) => (
+                {pageEmojiPresets.map((em) => (
                   <button
                     key={em}
                     type="button"
                     onClick={() => setPageMetaForm((p) => ({ ...p, icon: em }))}
                     className={`w-8 h-8 rounded-xl text-[16px] flex items-center justify-center transition ${
-                      pageMetaForm.icon === em ? "bg-stone-900 scale-105" : "bg-white hover:bg-stone-200"
+                      pageMetaForm.icon === em ? "bg-[#3F624D] ring-2 ring-[#C9D8CC] scale-105" : "bg-white hover:bg-stone-200"
                     }`}
                   >
                     {em}

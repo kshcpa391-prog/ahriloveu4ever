@@ -1712,7 +1712,7 @@ export const compressDataUrlForFirestore = (dataUrl, maxSide = 720, quality = 0.
   });
 
 
-export const APP_CODE_VERSION = "v14.90";
+export const APP_CODE_VERSION = "v14.91";
 
 
 export const formatRoutineTimeLabel = (hhmm) => {
@@ -1729,7 +1729,7 @@ export const isRoutineTimeOverdue = (hhmm) => {
   const cur = getKstNowParts().hhmm;
   return cur > String(hhmm).trim();
 };
-export const APP_BUILD_DATE = "2026-12-01 21:00";
+export const APP_BUILD_DATE = "2026-12-02 03:00";
 export const UI_TOKENS = {
   ivoryBg: "bg-[#FAF8F3]",
   beigeSurface: "bg-[#F3EEE4]",
@@ -1799,6 +1799,18 @@ export const formatTime12Ko = (ms) => {
 
 
 export const INITIAL_PATCH_NOTES = [
+  {
+    id: "patch-v14.91",
+    version: "v14.91",
+    date: "2026-12-02",
+    title: "🐛 개인→가족 일정 이동 불가(runWithInFlightLock) 및 전수 미선언 크래시 5종(10곳) 수정 + 🔄 가족↔개인 양방향 이동 · ⏰ 일정 모달 알람 연계 + ⚙️ 공유노트 아이콘 자유편집 + ☁️ 달력·수유필터 Firebase 이관 & 세이지그린·줄바꿈 통일",
+    items: [
+      "🐛 [개인일정→가족일정 이동 불가 해결 & 전수 크래시 5종(10곳) 수정] ① 미선언 함수 runWithInFlightLock으로 인해 [🏠 가족일정으로 이동] 클릭 시 무반응·크래시가 나던 치명 버그를 정식 락 헬퍼 구현으로 완전 해결(할일 플래그 isTodo·알림 설정·동기화 상태 연동 보강) ② 개인일정 일괄 추가·수정·삭제의 미정의 savePrivateSchedulesToCloud 3곳 정식 구현(연도 버킷/단독 문서 200건 배치 동기화) ③ 관리자 쪽지·공유노트 첨부 삭제의 deleteAttachmentFromCloud 오타 3곳 → deleteAttachmentFromStorageSafe 교정 ④ 아기꿈나라·빠른링크 저장의 recordRecentActivity 오타 2곳 → recordActivity 교정 ⑤ 빠른링크 인수인계 실행의 openHandoverModal 미선언 및 기상 알람 모달 KST 시간대 누락 교정",
+      "🔄⏰ [양방향 일정 이동 · 메뉴 연계 고도화] ① 기존 가족 일정 수정 중 [🔒 개인일정으로 이동] 1탭 양방향 전환(handleConvertFamilyToPrivate)을 신설해 날짜·시간·장소·분류·첨부·메모를 유지한 채 안전 이동 ② 일정 등록·수정 모달(ScheduleFormModal)에 1탭 [⏰ 알람] 연계 버튼을 추가해 시간 지정 일정에서 모닝콜·알람 등록으로 즉시 연결",
+      "⚙️☁️ [시스템 자유도 확장 · Firebase 클라우드 이관] ① 공유노트 아이콘 프리셋(PAGE_EMOJI_PRESETS → page_emojis)을 통합 세부 분류 관리(custom_categories_v1)로 승격해 자유 추가·수정·삭제·순서변경·기본복원 및 아이콘 선택창 옆 ⚙️ 바로가기 지원 ② 새로고침·기기 전환 시 초기화되던 통합 달력 범위 필터(scheduleCalScope)와 육아 수유·생활 유형 필터(activityTypeFilter)를 Firestore(family_meta_v4/home_layout) 실시간 동기화 및 JSON 백업·복원으로 이관",
+      "🎨📱 [디자인·색상·줄바꿈 통일 & 가이드 통합] ① 일정 모달 내 이질적인 검정(bg-stone-900) 버튼 5종(내 개인일정·오늘/내일/주말/1주뒤·색상 기본·매년반복)과 공유노트 아이콘 선택·로그인/가입 탭·식단/달력/공지 활성 버튼을 앱 공통 세이지그린(#3F624D)으로 통일 ② 일정 모달 [빠른시간] 칩 여백을 압축해 ⚙️ 버튼이 다음 줄로 떨어지던 줄바꿈 해소 및 [빠른장소] ⚙️ 라벨 통일 ③ 사용 가이드(일정·공유노트)에 신규 기능을 중복 없이 통합 반영 (기존 패치노트 528건 100% 보존)"
+    ]
+  },
   {
     id: "patch-v14.90",
     version: "v14.90",
@@ -9435,7 +9447,7 @@ export const APP_FEATURE_GUIDES = [
     audience: "공통",
     summary: "조르테 스타일 통합 달력, To-Do 체크리스트, 자동 리셋 루틴, D-Day 보드를 한곳에서 씁니다.",
     steps: [
-      "📅 달력: 가족 일정(🏠)과 내 개인일정·다이어리(🔒, 관리자 본인 전용)를 함께 보고, 한국 공휴일·음력·기간 범위(시작~종료일)·시간·장소(네이버지도 연결)를 지원해요.",
+      "📅 달력: 가족 일정(🏠)과 내 개인일정·다이어리(🔒, 관리자 본인 전용)를 함께 보고 수정 모달에서 양방향 이동(가족↔개인) 및 1탭 ⏰ 알람 예약을 지원해요. 한국 공휴일·음력·기간 범위·장소(네이버지도)도 함께 관리해요.",
       "✅ 할 일(To-Do): 마감일별 할 일을 빠르게 추가·검색하고 [☑️ 일괄]로 특정 날짜 일정·할 일을 한 번에 추가·수정·삭제하며, 🛒 장보기·⏰ 알람으로 바로 보낼 수 있어요.",
       "🔄 루틴: [일간·주간·월간] 조회와 [카드·시간표] 표시를 분리해 날짜별 완료 기록·하루 다회차(1~4회)·메모(1탭 복사)·첨부파일을 관리해요. 제목을 쉼표(,)로 적으면 단계별 개별 체크가 돼요.",
       "⭐ D-Day: 기념일·생일 카운트다운을 모아보고, [📌 홈] 토글로 홈 상단 미니바에 고정할 수 있어요."
@@ -9541,7 +9553,7 @@ export const APP_FEATURE_GUIDES = [
       "상단 검색창으로 페이지 제목·본문·체크리스트·표 내용을 한 번에 검색해요.",
       "페이지 내부에서는 포커스만으로 바로 작성·수정(자동 저장)되며, 커서 툴바에서 제목·체크박스·굵게·글자색·배경색·크기(11~28px)·사진/파일 첨부를 넣을 수 있어요.",
       "접이식 섹션 카드, 노션 스타일 작업 표(Priority·Task·상세 메모), 마크다운 표(| 구분 | 내용 |) 붙여넣기 자동 변환을 지원해요.",
-      "우측 상단 메뉴(⋯)에서 페이지 복제, 하위 페이지 추가, [📌 가족공지 공유], [🤝 인수인계 첨부]가 가능해요."
+      "우측 상단 메뉴(⋯)에서 페이지 복제, 하위 페이지 추가, [📌 가족공지 공유], [🤝 인수인계 첨부]가 가능하며 페이지 아이콘 프리셋도 ⚙️에서 자유 편집할 수 있어요."
     ],
     tips: "모바일 키보드가 올라와도 서식 툴바가 화면에 맞게 유지되며, 체크리스트 미완료 항목만 모아 [🗓️ 할 일]이나 [🛒 장보기]로 보낼 수 있어요."
   },
