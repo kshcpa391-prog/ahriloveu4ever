@@ -8881,13 +8881,30 @@ function MainApp() {
   // 식단표 이미지 AI 스캐너 상태
   const [isDaycareModalOpen, setIsDaycareModalOpen] = useState(false);
   const [scanTargetMonth, setScanTargetMonth] = useState(() => getCurrentYearMonth());
-  const [scanTargetMember, setScanTargetMember] = useState("아리나");
-  const [scanSchoolName, setScanSchoolName] = useState("우리집·어린이집 식단");
+  const [scanTargetMember, setScanTargetMember] = useState("시목");
+  const [scanSchoolName, setScanSchoolName] = useState("신당동어린이집 식단");
+  const [scanSourceType, setScanSourceType] = useState("어린이집 급식");
+  const [scanCleanAllergy, setScanCleanAllergy] = useState(true);
+  const [scanEngineUsed, setScanEngineUsed] = useState("");
+  const [scanDetectedMeta, setScanDetectedMeta] = useState(null);
+  const [scanVerifyStep, setScanVerifyStep] = useState(false);
+  const [scanConflictPolicy, setScanConflictPolicy] = useState("overwrite");
+  const [isSavingScannedMeals, setIsSavingScannedMeals] = useState(false);
+  const [scanSelectedRowIndices, setScanSelectedRowIndices] = useState([]);
   const [scanPreviewUrl, setScanPreviewUrl] = useState("");
   const [isMenuScanning, setIsMenuScanning] = useState(false);
   const [scannedMenuDays, setScannedMenuDays] = useState([]);
   const [scanErrorMsg, setScanErrorMsg] = useState("");
   const menuFileInputRef = useRef(null);
+
+  // 식단 일괄 삭제 모달 상태
+  const [isMealBulkDeleteOpen, setIsMealBulkDeleteOpen] = useState(false);
+  const [bulkMealMonthFilter, setBulkMealMonthFilter] = useState(() => getCurrentYearMonth());
+  const [bulkMealMemberFilter, setBulkMealMemberFilter] = useState("전체");
+  const [bulkMealSourceFilter, setBulkMealSourceFilter] = useState("전체");
+  const [bulkMealSlotFilter, setBulkMealSlotFilter] = useState("전체");
+  const [bulkMealSelectedIds, setBulkMealSelectedIds] = useState([]);
+  const [isBulkDeletingMeals, setIsBulkDeletingMeals] = useState(false);
 
 
   // 마트 영수증 실제 이미지 스캐너 상태
@@ -16414,63 +16431,315 @@ const priceStr = exportIncludePrice && safeItPrice > 0 ? `${safeItPrice.toLocale
   };
 
 
+  const cleanScannedMenuText = (raw, stripAllergy = true) => {
+    let s = String(raw || "").replace(/\r?\n+/g, ", ");
+    if (stripAllergy) {
+      s = s.replace(/[①-⑳㉑-㉟㊱-㊿]/g, "");
+    }
+    return s
+      .replace(/\s*,\s*/g, ", ")
+      .replace(/(?:,\s*){2,}/g, ", ")
+      .replace(/^,\s*|,\s*$/g, "")
+      .replace(/\s{2,}/g, " ")
+      .trim();
+  };
+
+  const scanVerificationReport = useMemo(() => {
+    const rows = Array.isArray(scannedMenuDays) ? scannedMenuDays : [];
+    const targetMembers =
+      scanTargetMember === "전체"
+        ? ["수혁", "아리나", "시목", "시율"]
+        : [scanTargetMember];
+    const slotDefs = [
+      { key: "breakfast", code: "bf", label: "아침" },
+      { key: "mSnack", code: "ms", label: "오전간식" },
+      { key: "lunch", code: "lc", label: "점심" },
+      { key: "aSnack", code: "as", label: "오후간식" },
+      { key: "dinner", code: "dn", label: "저녁" }
+    ];
+    const slotCounts = { 아침: 0, 오전간식: 0, 점심: 0, 오후간식: 0, 저녁: 0 };
+    const invalidDateRows = [];
+    const weekdayMismatchRows = [];
+    const monthMismatchRows = [];
+    const emptyRows = [];
+    const conflictItems = [];
+    const existingByDateSlot = new Map();
+    for (const m of meals) {
+      if (!m || !m.date || !m.slot) continue;
+      const mMembers = toSafeArray(m.members);
+      const overlaps =
+        mMembers.length === 0 ||
+        targetMembers.some((tm) => mMembers.includes(tm));
+      if (!overlaps) continue;
+      const k = `${m.date}__${m.slot}`;
+      if (!existingByDateSlot.has(k)) existingByDateSlot.set(k, []);
+      existingByDateSlot.get(k).push(m);
+    }
+
+    let validDays = 0;
+    let totalMealsToSave = 0;
+    const rowChecks = rows.map((row, idx) => {
+      const dateStr = String(row?.date || "").slice(0, 10);
+      const parsedDate = parseKstDateStr(dateStr);
+      const isValidDate = Boolean(parsedDate);
+      const actualWeekday = isValidDate ? getDayName(dateStr) : "";
+      const scannedWk = String(row?.scannedWeekday || "").replace("요일", "").trim();
+      const weekdayMismatch = Boolean(isValidDate && scannedWk && scannedWk !== actualWeekday);
+      const monthMismatch = Boolean(isValidDate && scanTargetMonth && !dateStr.startsWith(scanTargetMonth));
+      const filledSlots = slotDefs.filter((sd) => String(row?.[sd.key] || "").trim() !== "");
+      const isEmptyRow = filledSlots.length === 0;
+
+      if (!isValidDate) invalidDateRows.push({ idx, date: dateStr });
+      if (weekdayMismatch) weekdayMismatchRows.push({ idx, date: dateStr, scannedWk, actualWeekday });
+      if (monthMismatch) monthMismatchRows.push({ idx, date: dateStr });
+      if (isEmptyRow) emptyRows.push({ idx, date: dateStr });
+      if (isValidDate && !isEmptyRow) validDays += 1;
+
+      const rowConflicts = [];
+      if (isValidDate) {
+        filledSlots.forEach((sd) => {
+          slotCounts[sd.label] += 1;
+          totalMealsToSave += 1;
+          const hits = existingByDateSlot.get(`${dateStr}__${sd.label}`) || [];
+          if (hits.length > 0) {
+            rowConflicts.push({ slot: sd.label, existing: hits });
+            conflictItems.push({
+              date: dateStr,
+              slot: sd.label,
+              newMenu: String(row[sd.key] || "").trim(),
+              existingMenus: hits.map((h) => h.menu).join(" / ")
+            });
+          }
+        });
+      }
+      return {
+        idx,
+        date: dateStr,
+        isValidDate,
+        actualWeekday,
+        scannedWk,
+        weekdayMismatch,
+        monthMismatch,
+        isEmptyRow,
+        filledCount: filledSlots.length,
+        rowConflicts
+      };
+    });
+
+    const isDaycareMenuHint = /어린이집|유치원|급식|0-2세|보육/.test(
+      `${scanSchoolName} ${scanDetectedMeta?.detectedTitle || ""}`
+    );
+    const memberWarning =
+      isDaycareMenuHint && scanTargetMember !== "시목" && scanTargetMember !== "전체"
+        ? `어린이집 식단으로 보이지만 대상이 '${scanTargetMember}'(으)로 설정되어 있습니다.`
+        : "";
+
+    return {
+      totalDays: rows.length,
+      validDays,
+      totalMealsToSave,
+      slotCounts,
+      invalidDateRows,
+      weekdayMismatchRows,
+      monthMismatchRows,
+      emptyRows,
+      conflictItems,
+      rowChecks,
+      memberWarning,
+      canProceed: validDays > 0 && totalMealsToSave > 0 && invalidDateRows.length === 0
+    };
+  }, [scannedMenuDays, meals, scanTargetMember, scanTargetMonth, scanSchoolName, scanDetectedMeta]);
+
   const handleMenuImageUpload = async (e) => {
     if (!requireEditorAccess("daily")) return;
     const file = e.target.files?.[0];
     if (!file) return;
 
-
     setScanErrorMsg("");
+    setScanVerifyStep(false);
+    setScanDetectedMeta(null);
+    setScanSelectedRowIndices([]);
+    setScanEngineUsed("");
     setIsMenuScanning(true);
 
-
     try {
-      const { base64, mimeType, previewUrl } = await fileToBase64(file, { maxSide: 2200, quality: 0.92 });
+      const { base64, mimeType, previewUrl } = await fileToBase64(file, {
+        maxSide: 2200,
+        quality: 0.92,
+        enhanceContrast: false
+      });
       setScanPreviewUrl(previewUrl);
 
+      const weekMappingHint = `월=${weekDates[0]}, 화=${weekDates[1]}, 수=${weekDates[2]}, 목=${weekDates[3]}, 금=${weekDates[4]}, 토=${weekDates[5]}, 일=${weekDates[6]}`;
+      const baseYear = String(scanTargetMonth || getCurrentYearMonth()).slice(0, 4);
 
-      const weekMappingHint = `월(MON)=${weekDates[0]}, 화(TUE)=${weekDates[1]}, 수(WED)=${weekDates[2]}, 목(THU)=${weekDates[3]}, 금(FRI)=${weekDates[4]}, 토(SAT)=${weekDates[5]}, 일(SUN)=${weekDates[6]}`;
+      const promptText = `당신은 한국 어린이집·학교·가정 식단표 이미지 정밀 OCR 전문가입니다.
+이미지의 표 구조를 한 칸도 밀리지 않게 정확히 읽어 아래 JSON 객체 형식으로만 출력하세요.
 
+[매우 중요한 표·달력 판독 규칙]
+1. 제목/상단에서 월(예: "12월 식단", "11월")을 읽고 detectedMonth를 "${baseYear}-MM" 형식으로 적으세요. 월 표기가 전혀 없을 때만 기준 연월 "${scanTargetMonth}"을 사용하세요.
+2. 달력형 격자표(행: 날짜 / 오전간식 / 점심 / 오후간식 / 열량·단백질, 열: 월·화·수·목·금·토 등)인 경우:
+   - 반드시 같은 세로 열(column)의 '날짜' 숫자와 그 아래 '오전간식'·'점심'·'오후간식' 셀을 1:1로 정확히 매칭하세요.
+   - 첫 주 월요일이 빈 칸이거나, 중간에 공휴일/행사 그림 칸(예: 25일 성탄절 그림, 휴원)이 있어도 절대 옆 열의 메뉴를 당겨서 채우지 마세요.
+   - 요일(월~일)만 적힌 주간표면 (${weekMappingHint}) 기준으로 날짜를 매칭하세요.
+3. 끼니 매핑 규칙:
+   - '아:' 또는 아침 -> "breakfast"
+   - 오전간식 -> "mSnack"
+   - '점:' 또는 점심 -> "lunch"
+   - 오후간식 -> "aSnack"
+   - '저:' 또는 저녁 -> "dinner"
+   - 없는 끼니(예: 어린이집 식단표의 아침·저녁)는 반드시 빈 문자열 ""로 두세요.
+4. 제외·분리 규칙:
+   - '열량(kcal)/단백질(g)' 행(예: 484/18, 428/13)은 메뉴가 아니므로 절대 aSnack이나 dinner에 넣지 말고 note에만 적으세요.
+   - 날짜 칸의 행사명(예: "3 김장체험")이나 휴원/공휴일은 메뉴로 넣지 말고 note에만 적으세요.
+   - 메뉴 안의 알레르기 유발식품 원문자 번호(①②③...⑱)는 ${scanCleanAllergy ? "제거하고 음식명만" : "유지하여"} 여러 줄을 쉼표(", ")로 이어 적으세요.
+   - 메뉴가 전혀 없는 빈 날/휴일(예: 25 성탄절)은 days 배열에서 제외하세요.
+5. 각 날짜마다 이미지 상의 숫자 일자("day": 1~31), 이미지 상의 열 요일("weekday": "월"~"일"), 완성 날짜("date": "YYYY-MM-DD")를 반드시 함께 적으세요.
 
-      const promptText = `식단표 이미지(칠판/화이트보드 손글씨 또는 인쇄물)의 날짜(또는 요일)와 메뉴를 읽어 순수 JSON 배열로만 출력하세요.
-- 기준 연월: "${scanTargetMonth}"
-- 숫자 날짜(예: 12일)면 "${scanTargetMonth}-12" 형식, 요일(MON~SUN, 월~일)만 적혀 있으면 이번 주 날짜(${weekMappingHint})로 매칭하세요.
-- '아:' 또는 아침 -> "breakfast"
-- 오전간식 -> "mSnack"
-- '점:' 또는 점심 -> "lunch"
-- 오후간식 -> "aSnack"
-- '저:' 또는 저녁 -> "dinner"
+마크다운 코드블록 없이 순수 JSON 객체만 출력하세요:
+{
+  "detectedTitle": "신당동어린이집 0-2세 12월 식단",
+  "detectedMonth": "${baseYear}-12",
+  "columns": ["월", "화", "수", "목", "금", "토"],
+  "days": [
+    {
+      "day": 1,
+      "weekday": "화",
+      "date": "${baseYear}-12-01",
+      "breakfast": "",
+      "mSnack": "파프리카죽",
+      "lunch": "쌀밥, 감자된장국, 가자미구이, 시금치나물, 김치, 후식 바나나",
+      "aSnack": "햄치즈샌드위치, 우유",
+      "dinner": "",
+      "note": "484kcal/단백질18g"
+    }
+  ]
+}`;
 
-
-반드시 아래 순수 JSON 배열만 출력하세요:
-[{"date":"2026-11-11","breakfast":"","mSnack":"","lunch":"","aSnack":"","dinner":"","note":""}]`;
-
-
-      const parsedArray = await callReliableAiEngine({
+      const rawResp = await callReliableAiEngine({
         apiKey: geminiApiKey,
         openaiApiKey,
         aiProvider,
         promptText,
         imagePart: { base64, mimeType },
-        temperature: 0.1
+        temperature: 0.1,
+        expectObject: true,
+        timeoutMs: 55000,
+        taskType: "menu_scan_ocr",
+        onProviderUsed: (p) => setScanEngineUsed(p)
       });
 
+      const respObj = Array.isArray(rawResp)
+        ? { detectedTitle: "", detectedMonth: scanTargetMonth, columns: [], days: rawResp }
+        : (rawResp || {});
+      const rawDays = Array.isArray(respObj.days)
+        ? respObj.days
+        : (Array.isArray(respObj.items) ? respObj.items : []);
 
-      setScannedMenuDays(
-        parsedArray.map((item, idx) => ({
-          date: String(item.date || weekDates[idx % 7] || `${scanTargetMonth}-01`).slice(0, 10),
-          breakfast: item.breakfast || "",
-          mSnack: item.mSnack || "",
-          lunch: item.lunch || "",
-          aSnack: item.aSnack || "",
-          dinner: item.dinner || "",
-          note: item.note ? `${scanSchoolName} (${item.note})` : `${scanSchoolName}`
-        }))
+      if (rawDays.length === 0) {
+        throw new Error("이미지에서 식단 데이터를 찾지 못했습니다. 사진이 흐리거나 잘렸는지 확인해 주세요.");
+      }
+
+      let effectiveMonth = scanTargetMonth;
+      const detectedMonthMatch = String(respObj.detectedMonth || "").trim().match(/^(\d{4})-(\d{1,2})$/);
+      let monthAutoAdjusted = false;
+      if (detectedMonthMatch) {
+        const normMonth = `${detectedMonthMatch[1]}-${String(Number(detectedMonthMatch[2])).padStart(2, "0")}`;
+        if (normMonth !== scanTargetMonth) {
+          effectiveMonth = normMonth;
+          setScanTargetMonth(normMonth);
+          monthAutoAdjusted = true;
+        }
+      }
+
+      const detectedTitle = String(respObj.detectedTitle || "").trim();
+      const looksLikeDaycare = /어린이집|유치원|급식|보육|0-2세/.test(detectedTitle);
+      if (detectedTitle && (scanSchoolName === "우리집·어린이집 식단" || scanSchoolName === "신당동어린이집 식단")) {
+        setScanSchoolName(detectedTitle.slice(0, 28));
+      }
+      if (looksLikeDaycare) {
+        setScanSourceType("어린이집 급식");
+      }
+
+      const dayMap = new Map();
+      let skippedEmptyCount = 0;
+
+      rawDays.forEach((item, idx) => {
+        if (!item || typeof item !== "object") return;
+        let dateStr = String(item.date || "").trim().slice(0, 10);
+        const dayNum = Number(item.day);
+        if (/^\d{4}-\d{1,2}-\d{1,2}$/.test(dateStr)) {
+          const [y, m, d] = dateStr.split("-").map(Number);
+          const ymFromDate = `${y}-${String(m).padStart(2, "0")}`;
+          const targetYm = monthAutoAdjusted && ymFromDate !== effectiveMonth ? effectiveMonth : ymFromDate;
+          dateStr = `${targetYm}-${String(d).padStart(2, "0")}`;
+        } else if (Number.isInteger(dayNum) && dayNum >= 1 && dayNum <= 31) {
+          dateStr = `${effectiveMonth}-${String(dayNum).padStart(2, "0")}`;
+        } else {
+          dateStr = String(weekDates[idx % 7] || `${effectiveMonth}-01`).slice(0, 10);
+        }
+
+        const breakfast = cleanScannedMenuText(item.breakfast, scanCleanAllergy);
+        const mSnack = cleanScannedMenuText(item.mSnack, scanCleanAllergy);
+        const lunch = cleanScannedMenuText(item.lunch, scanCleanAllergy);
+        const aSnack = cleanScannedMenuText(item.aSnack, scanCleanAllergy);
+        const dinner = cleanScannedMenuText(item.dinner, scanCleanAllergy);
+
+        if (!breakfast && !mSnack && !lunch && !aSnack && !dinner) {
+          skippedEmptyCount += 1;
+          return;
+        }
+
+        const rawNote = String(item.note || "").trim();
+        const note = rawNote ? `${detectedTitle || scanSchoolName} (${rawNote})` : (detectedTitle || scanSchoolName);
+        const scannedWeekday = String(item.weekday || "").replace("요일", "").trim();
+
+        const prev = dayMap.get(dateStr);
+        if (prev) {
+          dayMap.set(dateStr, {
+            ...prev,
+            breakfast: prev.breakfast || breakfast,
+            mSnack: prev.mSnack || mSnack,
+            lunch: prev.lunch || lunch,
+            aSnack: prev.aSnack || aSnack,
+            dinner: prev.dinner || dinner,
+            note: prev.note || note,
+            scannedWeekday: prev.scannedWeekday || scannedWeekday
+          });
+        } else {
+          dayMap.set(dateStr, {
+            date: dateStr,
+            breakfast,
+            mSnack,
+            lunch,
+            aSnack,
+            dinner,
+            note,
+            scannedWeekday
+          });
+        }
+      });
+
+      const normalizedDays = Array.from(dayMap.values()).sort((a, b) => a.date.localeCompare(b.date));
+      setScanDetectedMeta({
+        detectedTitle,
+        detectedMonth: effectiveMonth,
+        columns: Array.isArray(respObj.columns) ? respObj.columns : [],
+        skippedEmptyCount,
+        monthAutoAdjusted
+      });
+      setScannedMenuDays(normalizedDays);
+      if (normalizedDays.length === 0) {
+        throw new Error("유효한 끼니 메뉴가 추출되지 않았습니다. 사진을 다시 확인해 주세요.");
+      }
+      showToast(
+        monthAutoAdjusted
+          ? `📅 ${effectiveMonth} 식단표 ${normalizedDays.length}일 치를 인식했습니다! 반영 전 검증을 확인하세요.`
+          : `총 ${normalizedDays.length}일 치 식단을 읽어왔습니다! 반영 전 검증을 진행해 주세요.`
       );
-      showToast(`총 ${parsedArray.length}일 치 식단을 정확히 읽어왔습니다!`);
     } catch (err) {
       console.error("Menu scan error:", err);
-      setScanErrorMsg(err.message);
+      setScanErrorMsg(err.message || "식단표 AI 스캔 중 오류가 발생했습니다.");
     } finally {
       setIsMenuScanning(false);
       if (menuFileInputRef.current) menuFileInputRef.current.value = "";
@@ -16480,127 +16749,237 @@ const priceStr = exportIncludePrice && safeItPrice > 0 ? `${safeItPrice.toLocale
 
   const handleSaveScannedMenuDays = async () => {
     if (!requireEditorAccess("daily")) return;
-    if (scannedMenuDays.length === 0) return;
-
+    if (scannedMenuDays.length === 0 || isSavingScannedMeals) return;
+    if (!scanVerificationReport.canProceed) {
+      showToast("⚠️ 날짜 오류 또는 반영 가능한 끼니가 없습니다. 검증 항목을 먼저 수정해 주세요.");
+      return;
+    }
 
     const targetMembers =
       scanTargetMember === "전체"
         ? ["수혁", "아리나", "시목", "시율"]
         : [scanTargetMember];
 
+    const existingByDateSlot = new Map();
+    for (const m of meals) {
+      if (!m || !m.date || !m.slot) continue;
+      const mMembers = toSafeArray(m.members);
+      if (mMembers.length === 0 || targetMembers.some((tm) => mMembers.includes(tm))) {
+        existingByDateSlot.set(`${m.date}__${m.slot}`, m);
+      }
+    }
 
+    const scanBatchId = `scan-${Date.now()}`;
+    const nowIso = new Date().toISOString();
+    const todayStr = getTodayStr();
     const newMealsObj = {};
+    let skippedCount = 0;
+
+    const slotDefs = [
+      { key: "breakfast", code: "bf", slotName: "아침", defaultSource: scanSourceType || "집밥/온가족식" },
+      { key: "mSnack", code: "ms", slotName: "오전간식", defaultSource: scanSourceType || "어린이집 급식" },
+      { key: "lunch", code: "lc", slotName: "점심", defaultSource: scanSourceType || "어린이집 급식" },
+      { key: "aSnack", code: "as", slotName: "오후간식", defaultSource: scanSourceType || "어린이집 급식" },
+      { key: "dinner", code: "dn", slotName: "저녁", defaultSource: scanSourceType || "집밥/온가족식" }
+    ];
+
     scannedMenuDays.forEach((d) => {
-      if (!d.date) return;
+      if (!d.date || !parseKstDateStr(d.date)) return;
       const baseNote = d.note || scanSchoolName;
+      const mealStatus = d.date > todayStr ? "planned" : "recorded";
 
-
-      if (d.breakfast && d.breakfast.trim()) {
-        const id = `sc-${d.date}-${scanTargetMember}-bf`;
+      slotDefs.forEach((sd) => {
+        const menuTxt = String(d[sd.key] || "").trim();
+        if (!menuTxt) return;
+        const existingHit = existingByDateSlot.get(`${d.date}__${sd.slotName}`);
+        if (scanConflictPolicy === "skip" && existingHit) {
+          skippedCount += 1;
+          return;
+        }
+        const id =
+          scanConflictPolicy === "append" && existingHit
+            ? `sc-${d.date}-${scanTargetMember}-${sd.code}-${Date.now().toString(36).slice(-4)}-${Math.random().toString(36).slice(2, 4)}`
+            : `sc-${d.date}-${scanTargetMember}-${sd.code}`;
         newMealsObj[id] = {
           id,
           date: d.date,
-          slot: "아침",
-          menu: d.breakfast.trim(),
+          slot: sd.slotName,
+          menu: menuTxt,
           members: targetMembers,
           ingredients: [],
           note: baseNote,
-          sourceType: "집밥/온가족식",
-          cost: 0
+          sourceType: sd.defaultSource,
+          cost: 0,
+          mealStatus,
+          scanBatchId,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+          version: (Number(existingHit?.version) || 0) + 1
         };
-      }
-      if (d.mSnack && d.mSnack.trim()) {
-        const id = `sc-${d.date}-${scanTargetMember}-ms`;
-        newMealsObj[id] = {
-          id,
-          date: d.date,
-          slot: "오전간식",
-          menu: d.mSnack.trim(),
-          members: targetMembers,
-          ingredients: [],
-          note: baseNote,
-          sourceType: "어린이집 급식",
-          cost: 0
-        };
-      }
-      if (d.lunch && d.lunch.trim()) {
-        const id = `sc-${d.date}-${scanTargetMember}-lc`;
-        newMealsObj[id] = {
-          id,
-          date: d.date,
-          slot: "점심",
-          menu: d.lunch.trim(),
-          members: targetMembers,
-          ingredients: [],
-          note: baseNote,
-          sourceType: "집밥/온가족식",
-          cost: 0
-        };
-      }
-      if (d.aSnack && d.aSnack.trim()) {
-        const id = `sc-${d.date}-${scanTargetMember}-as`;
-        newMealsObj[id] = {
-          id,
-          date: d.date,
-          slot: "오후간식",
-          menu: d.aSnack.trim(),
-          members: targetMembers,
-          ingredients: [],
-          note: baseNote,
-          sourceType: "어린이집 급식",
-          cost: 0
-        };
-      }
-      if (d.dinner && d.dinner.trim()) {
-        const id = `sc-${d.date}-${scanTargetMember}-dn`;
-        newMealsObj[id] = {
-          id,
-          date: d.date,
-          slot: "저녁",
-          menu: d.dinner.trim(),
-          members: targetMembers,
-          ingredients: [],
-          note: baseNote,
-          sourceType: "집밥/온가족식",
-          cost: 0
-        };
-      }
+      });
     });
 
-
     const entries = Object.values(newMealsObj);
-    if (entries.length === 0) return;
-
-
-    setMealsMap((prev) => ({
-      ...prev,
-      local: { ...(prev.local || {}), ...newMealsObj }
-    }));
-
-
-    if (scannedMenuDays[0]?.date) {
-      setSelectedDate(scannedMenuDays[0].date);
-      setCurrentMonth(scannedMenuDays[0].date.slice(0, 7));
+    if (entries.length === 0) {
+      showToast(skippedCount > 0 ? "기존 식단 유지 정책으로 새로 반영할 끼니가 없습니다." : "반영할 식단이 없습니다.");
+      return;
     }
 
-
-    setIsDaycareModalOpen(false);
-    setScannedMenuDays([]);
-    setScanPreviewUrl("");
-
-
-    if (user && db) {
-      for (const m of entries) {
-        try {
-          await setDoc(getDocRef("family_meals_v3", m.id), m);
-          await setDoc(getDocRef("family_meals_v4", m.id), m);
-        } catch (e) {}
+    setIsSavingScannedMeals(true);
+    beginWrite();
+    try {
+      if (user && db) {
+        const CHUNK = 200; // 200 * 2 (v3 + v4) = 400 ops < 500 batch limit
+        for (let i = 0; i < entries.length; i += CHUNK) {
+          const slice = entries.slice(i, i + CHUNK);
+          const batch = writeBatch(db);
+          slice.forEach((m) => {
+            batch.set(getDocRef("family_meals_v3", m.id), m);
+            batch.set(getDocRef("family_meals_v4", m.id), m);
+          });
+          const reviveIds = slice.map((m) => m.id).filter((id) => deletedIdSet.has(id));
+          if (reviveIds.length > 0) {
+            batch.set(getDocRef("family_meta_v4", "deleted_tracker"), { ids: arrayRemove(...reviveIds) }, { merge: true });
+          }
+          await batch.commit();
+        }
       }
+
+      const savedIds = entries.map((m) => m.id);
+      setDeletedIds((prev) => {
+        const next = prev.filter((id) => !savedIds.includes(id));
+        try { localStorage.setItem("kim_family_deleted_ids", JSON.stringify(next)); } catch (e) {}
+        return next;
+      });
+      setMealsMap((prev) => ({
+        ...prev,
+        local: { ...(prev.local || {}), ...newMealsObj }
+      }));
+
+      const firstValid = scannedMenuDays.find((d) => parseKstDateStr(d.date));
+      if (firstValid?.date) {
+        setSelectedDate(firstValid.date);
+        setCurrentMonth(firstValid.date.slice(0, 7));
+      }
+
+      setIsDaycareModalOpen(false);
+      setScanVerifyStep(false);
+      setScannedMenuDays([]);
+      setScanPreviewUrl("");
+      setScanDetectedMeta(null);
+      setScanSelectedRowIndices([]);
+
+      recordActivity("식단", "AI스캔 등록", `${entries.length}끼 일괄 등록${skippedCount > 0 ? ` (중복 ${skippedCount}건 제외)` : ""}`);
+      showToast(`✅ 검증 완료! 총 ${entries.length}끼 식단이 달력에 반영되었습니다.${skippedCount > 0 ? ` (${skippedCount}건 건너뜀)` : ""}`);
+    } catch (err) {
+      console.error("Save scanned meals error:", err);
+      showToast(`⚠️ 식단 일괄 반영 실패: ${err?.message || "네트워크를 확인해 주세요."}`);
+    } finally {
+      endWrite();
+      setIsSavingScannedMeals(false);
     }
+  };
 
+  const bulkDeleteFilteredMeals = useMemo(() => {
+    if (!isMealBulkDeleteOpen) return [];
+    return meals
+      .filter((m) => {
+        if (!m || !m.id) return false;
+        if (bulkMealMonthFilter !== "all" && !String(m.date || "").startsWith(bulkMealMonthFilter)) return false;
+        if (bulkMealMemberFilter !== "전체") {
+          const mMembers = toSafeArray(m.members);
+          if (!mMembers.includes(bulkMealMemberFilter)) return false;
+        }
+        if (bulkMealSourceFilter === "_ai_scan_") {
+          if (!String(m.id || "").startsWith("sc-") && !m.scanBatchId) return false;
+        } else if (bulkMealSourceFilter !== "전체") {
+          if (m.sourceType !== bulkMealSourceFilter) return false;
+        }
+        if (bulkMealSlotFilter !== "전체" && m.slot !== bulkMealSlotFilter) return false;
+        return true;
+      })
+      .sort((a, b) => String(a.date || "").localeCompare(String(b.date || "")) || String(a.slot || "").localeCompare(String(b.slot || "")));
+  }, [isMealBulkDeleteOpen, meals, bulkMealMonthFilter, bulkMealMemberFilter, bulkMealSourceFilter, bulkMealSlotFilter]);
 
-    recordActivity("식단", "AI스캔 등록", `${entries.length}끼 일괄 등록`);
-    showToast(`총 ${entries.length}끼 식단이 달력에 일괄 입력되었습니다!`);
+  const handleOpenMealBulkDelete = (preset = {}) => {
+    if (!requireEditorAccess("daily")) return;
+    setBulkMealMonthFilter(preset.month ?? currentMonth ?? getCurrentYearMonth());
+    setBulkMealMemberFilter(preset.member ?? "전체");
+    setBulkMealSourceFilter(preset.source ?? "전체");
+    setBulkMealSlotFilter(preset.slot ?? "전체");
+    setBulkMealSelectedIds([]);
+    setIsMealBulkDeleteOpen(true);
+  };
+
+  const handleBulkDeleteMeals = async () => {
+    if (!requireEditorAccess("daily")) return;
+    if (!user || !db) {
+      showToast("⚠️ 서버 연결 후 삭제할 수 있습니다.");
+      return;
+    }
+    const idSet = new Set(bulkMealSelectedIds);
+    const targetMeals = bulkDeleteFilteredMeals.filter((m) => idSet.has(m.id));
+    if (targetMeals.length === 0) {
+      showToast("삭제할 식단을 1건 이상 선택해 주세요.");
+      return;
+    }
+    const confirmed = await askConfirm(
+      `선택한 식단 ${targetMeals.length}건을 일괄 삭제할까요?
+(삭제된 내역은 설정 → 최근 삭제 로그에서도 확인할 수 있습니다.)`,
+      `🗑️ ${targetMeals.length}건 일괄 삭제`
+    );
+    if (!confirmed) return;
+
+    setIsBulkDeletingMeals(true);
+    beginWrite();
+    try {
+      const CHUNK = 120; // 120 * 3 ops = 360 ops < 500 Firestore batch limit
+      for (let i = 0; i < targetMeals.length; i += CHUNK) {
+        const slice = targetMeals.slice(i, i + CHUNK);
+        const batch = writeBatch(db);
+        const idsToTrack = [];
+        slice.forEach((meal) => {
+          const entry = createLogEntryPayload("meal", meal.menu || "식단", meal, "delete");
+          batch.set(getDocRef("family_deleted_logs_v8", entry.logId), entry);
+          batch.delete(getDocRef("family_meals_v3", meal.id));
+          batch.delete(getDocRef("family_meals_v4", meal.id));
+          idsToTrack.push(meal.id);
+        });
+        if (idsToTrack.length > 0) {
+          batch.set(getDocRef("family_meta_v4", "deleted_tracker"), { ids: arrayUnion(...idsToTrack) }, { merge: true });
+        }
+        await batch.commit();
+      }
+
+      const deletedTargetSet = new Set(targetMeals.map((m) => m.id));
+      setDeletedIds((prev) => {
+        const next = Array.from(new Set([...prev, ...deletedTargetSet]));
+        try { localStorage.setItem("kim_family_deleted_ids", JSON.stringify(next)); } catch (e) {}
+        return next;
+      });
+      setMealsMap((prev) => {
+        const next = { ...prev };
+        ["local", "restored", "src_0", "src_1"].forEach((k) => {
+          if (next[k]) {
+            const copy = { ...next[k] };
+            deletedTargetSet.forEach((id) => { delete copy[id]; });
+            next[k] = copy;
+          }
+        });
+        return next;
+      });
+
+      setBulkMealSelectedIds([]);
+      setIsMealBulkDeleteOpen(false);
+      recordActivity("식단", "일괄 삭제", `${targetMeals.length}끼 일괄 삭제`);
+      showToast(`🗑️ 선택한 식단 ${targetMeals.length}건을 일괄 삭제했습니다.`);
+    } catch (err) {
+      console.error("Bulk delete meals error:", err);
+      showToast(`⚠️ 식단 일괄 삭제 실패: ${err?.message || "네트워크를 확인해 주세요."}`);
+    } finally {
+      endWrite();
+      setIsBulkDeletingMeals(false);
+    }
   };
 
 
@@ -24887,6 +25266,7 @@ ${item.memo}` : `${item.title} 다녀옴!`,
         setIsNoticeModalOpen(false);
         setIsRecipeModalOpen(false);
         setIsDaycareModalOpen(false);
+        setIsMealBulkDeleteOpen(false);
         setIsReceiptModalOpen(false);
         setIsShoppingPhotoModalOpen(false);
         setZoomedRecipePhoto(null);
@@ -24899,7 +25279,7 @@ ${item.memo}` : `${item.title} 다녀옴!`,
     };
     window.addEventListener("keydown", onEsc);
     return () => window.removeEventListener("keydown", onEsc);
-  }, [isMoreNavOpen, isHomeEditMode, isQuickShoppingOpen, isGrowthPctPickerOpen, isHomeRoutineFilterOpen, isRoutineRangeEditOpen, isQuickFabOpen, isRoutineModalOpen, isActivityModalOpen, isEditorUnlockModalOpen, isMealCopyModalOpen, diaryExportPreviewUrl, diaryLightboxUrl, diaryImportModal, cropModal, isWeatherModalOpen, liveActivityPopup, activityEditModal, zipImportPicker, magazineMonth, isSettingsOpen, isHeroPhotoModalOpen, isPageModalOpen, pageMenuTargetId, isPageSwitcherOpen, isPagePasteModalOpen, activeTableTaskModal, isDreamLinksModalOpen, isQuickShortcutsModalOpen, confirmDialog, isGuideModalOpen, isPatchModalOpen, isBucketModalOpen, isHouseModalOpen, isHandoverModalOpen, isHomeDdayPickerOpen, categoryManageKind, isPrivateCalCsvModalOpen, isCondolenceFormOpen, isCondolenceExcelModalOpen, isCondolencePinModalOpen, calDayPopupDate, isScheduleModalOpen, isMealModalOpen, isFridgeModalOpen, isNoticeModalOpen, isRecipeModalOpen, isDaycareModalOpen, isReceiptModalOpen, isShoppingPhotoModalOpen, zoomedRecipePhoto, isInventoryExportOpen, stockInItem, quickLogRecipe, cookingConfirmModal, quickFridgeItem, isDiaryFormatOpen, isHouseRoomManageOpen, isNotifSettingsOpen, isPageEmojiPickerOpen, showAdminInboxModal, showRolePermModal, showSendAdminNoteModal, isGlobalSearchOpen, revisionModalState.open, isCookedModalOpen, cookedActionModal.open, fridgeFilterSheetOpen, fridgeAddMenuOpen, fridgeMoreMenuOpen, fridgeUseSheet, fridgeItemMoreSheet, cookedDetailSheet, fridgeDupModalOpen, isManualExpenseOpen]);
+  }, [isMoreNavOpen, isHomeEditMode, isQuickShoppingOpen, isGrowthPctPickerOpen, isHomeRoutineFilterOpen, isRoutineRangeEditOpen, isQuickFabOpen, isRoutineModalOpen, isActivityModalOpen, isEditorUnlockModalOpen, isMealCopyModalOpen, diaryExportPreviewUrl, diaryLightboxUrl, diaryImportModal, cropModal, isWeatherModalOpen, liveActivityPopup, activityEditModal, zipImportPicker, magazineMonth, isSettingsOpen, isHeroPhotoModalOpen, isPageModalOpen, pageMenuTargetId, isPageSwitcherOpen, isPagePasteModalOpen, activeTableTaskModal, isDreamLinksModalOpen, isQuickShortcutsModalOpen, confirmDialog, isGuideModalOpen, isPatchModalOpen, isBucketModalOpen, isHouseModalOpen, isHandoverModalOpen, isHomeDdayPickerOpen, categoryManageKind, isPrivateCalCsvModalOpen, isCondolenceFormOpen, isCondolenceExcelModalOpen, isCondolencePinModalOpen, calDayPopupDate, isScheduleModalOpen, isMealModalOpen, isFridgeModalOpen, isNoticeModalOpen, isRecipeModalOpen, isDaycareModalOpen, isMealBulkDeleteOpen, isReceiptModalOpen, isShoppingPhotoModalOpen, zoomedRecipePhoto, isInventoryExportOpen, stockInItem, quickLogRecipe, cookingConfirmModal, quickFridgeItem, isDiaryFormatOpen, isHouseRoomManageOpen, isNotifSettingsOpen, isPageEmojiPickerOpen, showAdminInboxModal, showRolePermModal, showSendAdminNoteModal, isGlobalSearchOpen, revisionModalState.open, isCookedModalOpen, cookedActionModal.open, fridgeFilterSheetOpen, fridgeAddMenuOpen, fridgeMoreMenuOpen, fridgeUseSheet, fridgeItemMoreSheet, cookedDetailSheet, fridgeDupModalOpen, isManualExpenseOpen]);
 
   // ==========================================
   // 모바일·브라우저 뒤로가기 이전 화면 이동 (Chrome User-Gesture History API + URL 해시)
@@ -26307,6 +26687,7 @@ ${item.memo}` : `${item.title} 다녀옴!`,
     isNoticeModalOpen ||
     isRecipeModalOpen ||
     isDaycareModalOpen ||
+    isMealBulkDeleteOpen ||
     isReceiptModalOpen ||
     isShoppingPhotoModalOpen ||
     isInventoryExportOpen ||
@@ -26384,6 +26765,7 @@ ${item.memo}` : `${item.title} 다녀옴!`,
       setIsNoticeModalOpen(false);
       setIsRecipeModalOpen(false);
       setIsDaycareModalOpen(false);
+      setIsMealBulkDeleteOpen(false);
       setIsReceiptModalOpen(false);
       setIsShoppingPhotoModalOpen(false);
       setZoomedRecipePhoto(null);
@@ -30578,6 +30960,7 @@ time: "", location: "",
                 type="button"
                 onClick={() => {
                   setScanTargetMonth(selectedDate.slice(0, 7));
+                  setScanVerifyStep(false);
                   setIsDaycareModalOpen(true);
                 }}
                 className="py-2 px-1.5 rounded-xl bg-stone-50 hover:bg-stone-100 border border-stone-200 text-stone-800 text-[10.5px] font-extrabold flex items-center justify-center gap-1 whitespace-nowrap"
@@ -30639,6 +31022,15 @@ time: "", location: "",
               >
                 📋 식단 복사
               </button>
+              {canEditTab("daily") && (
+                <button
+                  type="button"
+                  onClick={() => handleOpenMealBulkDelete({ month: selectedDate.slice(0, 7) })}
+                  className="py-1.5 px-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[12.5px] font-extrabold whitespace-nowrap shrink-0"
+                >
+                  🗑️ 일괄삭제
+                </button>
+              )}
             </div>
 
 
@@ -56976,244 +57368,667 @@ time: "", location: "",
       {isDaycareModalOpen && (
         <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4" onClick={() => setIsDaycareModalOpen(false)}>
           <div onClick={(e) => e.stopPropagation()} className="bg-white rounded-3xl max-w-md w-full p-5 space-y-3.5 max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between">
-              <div>
-                <h3 className="text-[13.5px] font-black text-stone-900">
-                  📸 식단표 이미지 AI 고속 스캔 (손글씨·인쇄물)
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <h3 className="text-[13.5px] font-black text-stone-900 truncate">
+                  📸 식단표 이미지 AI 스캔 {scanVerifyStep ? "· 반영 전 검증" : ""}
                 </h3>
+                {scanEngineUsed && (
+                  <p className="text-[10.5px] font-bold text-[#35503C]">
+                    엔진: {scanEngineUsed} {scanDetectedMeta?.detectedTitle ? `· ${scanDetectedMeta.detectedTitle}` : ""}
+                  </p>
+                )}
               </div>
-              <button type="button" onClick={() => setIsDaycareModalOpen(false)}>
-                <X className="w-5 h-5 text-stone-400" />
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsDaycareModalOpen(false);
+                    handleOpenMealBulkDelete({ month: scanTargetMonth, source: "_ai_scan_" });
+                  }}
+                  className="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[11px] font-extrabold whitespace-nowrap"
+                >
+                  🗑️ 기존 일괄삭제
+                </button>
+                <button type="button" onClick={() => setIsDaycareModalOpen(false)}>
+                  <X className="w-5 h-5 text-stone-400" />
+                </button>
+              </div>
+            </div>
+
+            {!scanVerifyStep ? (
+              <>
+                <div className="grid grid-cols-2 gap-2 bg-stone-50 p-3 rounded-2xl border border-stone-200">
+                  <div>
+                    <label className="text-[11px] font-extrabold text-stone-500 block mb-1">
+                      적용할 연월
+                    </label>
+                    <input
+                      type="month"
+                      value={scanTargetMonth}
+                      onChange={(e) => setScanTargetMonth(e.target.value)}
+                      className="w-full px-2 py-1.5 rounded-xl border border-stone-200 text-[13px] font-black bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[11px] font-extrabold text-stone-500 block mb-1">
+                      식단 대상
+                    </label>
+                    <select
+                      value={scanTargetMember}
+                      onChange={(e) => setScanTargetMember(e.target.value)}
+                      className="w-full px-2 py-1.5 rounded-xl border border-stone-200 text-[13px] font-black bg-white"
+                    >
+                      <option value="전체">👨‍👩‍👧‍👦 온가족</option>
+                      {FAMILY_MEMBERS.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.emoji} {m.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="text-[11px] font-extrabold text-stone-500 block mb-1">
+                      식사 구분
+                    </label>
+                    <select
+                      value={scanSourceType}
+                      onChange={(e) => setScanSourceType(e.target.value)}
+                      className="w-full px-2 py-1.5 rounded-xl border border-stone-200 text-[13px] font-bold bg-white"
+                    >
+                      {(Array.isArray(mealSourceTypes) && mealSourceTypes.length > 0 ? mealSourceTypes : ["어린이집 급식", "집밥/온가족식", "유아식/이유식", "외식/배달"]).map((st) => (
+                        <option key={st} value={st}>{st}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="text-[11px] font-extrabold text-stone-500 block mb-1">
+                      기관/메모명
+                    </label>
+                    <input
+                      type="text"
+                      value={scanSchoolName}
+                      onChange={(e) => setScanSchoolName(e.target.value)}
+                      placeholder="신당동어린이집"
+                      className="w-full px-2 py-1.5 rounded-xl border border-stone-200 text-[13px] font-bold bg-white"
+                    />
+                  </div>
+                  <label className="col-span-2 flex items-center gap-2 text-[11.5px] font-bold text-stone-700 pt-0.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={scanCleanAllergy}
+                      onChange={(e) => setScanCleanAllergy(e.target.checked)}
+                      className="w-4 h-4 accent-[#3F624D]"
+                    />
+                    <span>알레르기 번호(①②⑤...) 자동 제거하고 깔끔한 메뉴명만 추출</span>
+                  </label>
+                </div>
+
+                <div>
+                  <input
+                    ref={menuFileInputRef}
+                    type="file"
+                    accept="image/*"
+                    onChange={handleMenuImageUpload}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => menuFileInputRef.current?.click()}
+                    disabled={isMenuScanning}
+                    className="w-full py-3.5 px-4 rounded-2xl bg-[#3F624D] hover:bg-[#35503C] text-white font-black text-[13.5px] flex items-center justify-center gap-2 shadow-sm transition"
+                  >
+                    {isMenuScanning ? (
+                      <>
+                        <RefreshCw className="w-4 h-4 animate-spin" />
+                        <span>AI가 표·날짜·끼니를 정밀 판독 중...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Upload className="w-4 h-4" />
+                        <span>식단표 사진 촬영 / 앨범에서 이미지 선택하기</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                {scanPreviewUrl && (
+                  <div className="relative rounded-2xl overflow-hidden border border-stone-200 max-h-36 bg-stone-100">
+                    <img
+                      loading="lazy"
+                      decoding="async"
+                      src={scanPreviewUrl}
+                      alt="식단표 미리보기"
+                      className="w-full h-36 object-cover"
+                    />
+                  </div>
+                )}
+
+                {scanDetectedMeta?.monthAutoAdjusted && (
+                  <div className="p-2.5 rounded-xl bg-[#EEF3EE] border border-[#C9D8CC] text-[11.5px] text-[#35503C] font-bold">
+                    📅 이미지 제목에서 <b>{scanDetectedMeta.detectedMonth}</b> 식단표를 감지해 적용 연월을 자동 맞췄습니다.
+                    {scanDetectedMeta.skippedEmptyCount > 0 ? ` (휴원/빈 날 ${scanDetectedMeta.skippedEmptyCount}건 제외)` : ""}
+                  </div>
+                )}
+
+                {scanErrorMsg && (
+                  <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-[12.5px] text-rose-700 font-bold">
+                    ⚠️ {scanErrorMsg}
+                  </div>
+                )}
+
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-1.5 flex-wrap">
+                    <span className="text-[13px] font-black text-stone-800">
+                      추출 내역 ({scannedMenuDays.length}일)
+                    </span>
+                    <div className="flex items-center gap-1 flex-wrap">
+                      {scannedMenuDays.length > 0 && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setScanSelectedRowIndices((prev) =>
+                                prev.length === scannedMenuDays.length ? [] : scannedMenuDays.map((_, i) => i)
+                              )
+                            }
+                            className="px-2 py-1 rounded-lg bg-stone-100 hover:bg-stone-200 text-[11px] font-extrabold whitespace-nowrap"
+                          >
+                            {scanSelectedRowIndices.length === scannedMenuDays.length ? "선택해제" : "전체선택"}
+                          </button>
+                          {scanSelectedRowIndices.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const selSet = new Set(scanSelectedRowIndices);
+                                setScannedMenuDays((prev) => prev.filter((_, i) => !selSet.has(i)));
+                                setScanSelectedRowIndices([]);
+                              }}
+                              className="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[11px] font-extrabold whitespace-nowrap"
+                            >
+                              선택삭제({scanSelectedRowIndices.length})
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setScannedMenuDays([]);
+                              setScanSelectedRowIndices([]);
+                            }}
+                            className="px-2 py-1 rounded-lg bg-stone-100 hover:bg-stone-200 text-stone-600 text-[11px] font-extrabold whitespace-nowrap"
+                          >
+                            비우기
+                          </button>
+                        </>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const nextDayNum = String(scannedMenuDays.length + 1).padStart(2, "0");
+                          setScannedMenuDays((prev) => [
+                            ...prev,
+                            {
+                              date: `${scanTargetMonth}-${nextDayNum}`,
+                              breakfast: "",
+                              mSnack: "",
+                              lunch: "",
+                              aSnack: "",
+                              dinner: "",
+                              note: `${scanSchoolName}`
+                            }
+                          ]);
+                        }}
+                        className="px-2 py-1 rounded-lg bg-[#EEF3EE] hover:bg-[#DFE9E0] text-[#35503C] text-[11px] font-extrabold whitespace-nowrap"
+                      >
+                        + 행 추가
+                      </button>
+                    </div>
+                  </div>
+
+                  {scannedMenuDays.length > 0 && (
+                    <div className="space-y-2.5 max-h-60 overflow-y-auto pr-1">
+                      {scannedMenuDays.map((row, idx) => {
+                        const rowCheck = scanVerificationReport.rowChecks[idx];
+                        const isChecked = scanSelectedRowIndices.includes(idx);
+                        return (
+                          <div
+                            key={idx}
+                            className={`p-3 rounded-xl border space-y-1.5 text-[13px] ${
+                              rowCheck?.weekdayMismatch || !rowCheck?.isValidDate
+                                ? "bg-amber-50/70 border-amber-300"
+                                : "bg-stone-50 border-stone-200"
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <input
+                                  type="checkbox"
+                                  checked={isChecked}
+                                  onChange={() =>
+                                    setScanSelectedRowIndices((prev) =>
+                                      prev.includes(idx) ? prev.filter((i) => i !== idx) : [...prev, idx]
+                                    )
+                                  }
+                                  className="w-4 h-4 accent-[#3F624D] shrink-0"
+                                />
+                                <input
+                                  type="date"
+                                  value={row.date}
+                                  onChange={(e) => {
+                                    const copy = [...scannedMenuDays];
+                                    copy[idx] = { ...copy[idx], date: e.target.value };
+                                    setScannedMenuDays(copy);
+                                  }}
+                                  className="px-2 py-1 rounded-lg border border-stone-200 font-black text-[12.5px] bg-white"
+                                />
+                                <span className="text-[11.5px] font-bold text-stone-500 whitespace-nowrap">
+                                  ({getDayName(row.date)})
+                                </span>
+                                {rowCheck?.weekdayMismatch && (
+                                  <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-extrabold whitespace-nowrap">
+                                    ⚠️ 표:{rowCheck.scannedWk}≠{rowCheck.actualWeekday}
+                                  </span>
+                                )}
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setScannedMenuDays((prev) => prev.filter((_, i) => i !== idx));
+                                  setScanSelectedRowIndices((prev) => prev.filter((i) => i !== idx).map((i) => (i > idx ? i - 1 : i)));
+                                }}
+                                className="text-stone-400 hover:text-rose-500 shrink-0"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+
+                            <input
+                              type="text"
+                              placeholder="🌅 아침 (아: ...)"
+                              value={row.breakfast || ""}
+                              onChange={(e) => {
+                                const copy = [...scannedMenuDays];
+                                copy[idx] = { ...copy[idx], breakfast: e.target.value };
+                                setScannedMenuDays(copy);
+                              }}
+                              className="w-full px-2.5 py-1 rounded-lg border border-stone-200 text-[12.5px] bg-white"
+                            />
+                            <input
+                              type="text"
+                              placeholder="🍎 오전간식"
+                              value={row.mSnack || ""}
+                              onChange={(e) => {
+                                const copy = [...scannedMenuDays];
+                                copy[idx] = { ...copy[idx], mSnack: e.target.value };
+                                setScannedMenuDays(copy);
+                              }}
+                              className="w-full px-2.5 py-1 rounded-lg border border-stone-200 text-[12.5px] bg-white"
+                            />
+                            <input
+                              type="text"
+                              placeholder="☀️ 점심 (점: ...)"
+                              value={row.lunch || ""}
+                              onChange={(e) => {
+                                const copy = [...scannedMenuDays];
+                                copy[idx] = { ...copy[idx], lunch: e.target.value };
+                                setScannedMenuDays(copy);
+                              }}
+                              className="w-full px-2.5 py-1 rounded-lg border border-stone-200 text-[12.5px] font-bold bg-white"
+                            />
+                            <input
+                              type="text"
+                              placeholder="🥨 오후간식"
+                              value={row.aSnack || ""}
+                              onChange={(e) => {
+                                const copy = [...scannedMenuDays];
+                                copy[idx] = { ...copy[idx], aSnack: e.target.value };
+                                setScannedMenuDays(copy);
+                              }}
+                              className="w-full px-2.5 py-1 rounded-lg border border-stone-200 text-[12.5px] bg-white"
+                            />
+                            <input
+                              type="text"
+                              placeholder="🌙 저녁 (저: ...)"
+                              value={row.dinner || ""}
+                              onChange={(e) => {
+                                const copy = [...scannedMenuDays];
+                                copy[idx] = { ...copy[idx], dinner: e.target.value };
+                                setScannedMenuDays(copy);
+                              }}
+                              className="w-full px-2.5 py-1 rounded-lg border border-stone-200 text-[12.5px] font-bold bg-white"
+                            />
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {scannedMenuDays.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setScanVerifyStep(true)}
+                    className="w-full py-3 rounded-2xl bg-[#3F624D] hover:bg-[#35503C] text-white text-[13.5px] font-black shadow-md"
+                  >
+                    🔍 반영 전 검증하기 ({scannedMenuDays.length}일 · {scanVerificationReport.totalMealsToSave}끼)
+                  </button>
+                )}
+              </>
+            ) : (
+              <div className="space-y-3">
+                <div className="p-3 rounded-2xl bg-[#FAF8F3] border border-stone-200 space-y-2 text-[12px]">
+                  <div className="flex items-center justify-between">
+                    <span className="font-black text-stone-900">📋 반영 대상 요약</span>
+                    <span className="px-2 py-0.5 rounded-full bg-[#EEF3EE] text-[#35503C] font-extrabold text-[11px]">
+                      {scanVerificationReport.validDays}일 · 총 {scanVerificationReport.totalMealsToSave}끼
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5 text-[11.5px] font-bold text-stone-700">
+                    <div>📅 연월: <span className="text-stone-900">{scanTargetMonth}</span></div>
+                    <div>👤 대상: <span className="text-stone-900">{scanTargetMember}</span></div>
+                    <div className="col-span-2">🏷️ 식사구분: <span className="text-stone-900">{scanSourceType}</span></div>
+                  </div>
+                  <div className="flex flex-wrap gap-1 pt-1">
+                    {Object.entries(scanVerificationReport.slotCounts)
+                      .filter(([, cnt]) => cnt > 0)
+                      .map(([slotName, cnt]) => (
+                        <span key={slotName} className="px-2 py-0.5 rounded-lg bg-white border border-stone-200 text-[11px] font-extrabold text-stone-700">
+                          {slotName} {cnt}건
+                        </span>
+                      ))}
+                  </div>
+                </div>
+
+                <div className="space-y-1.5 text-[12px]">
+                  {scanVerificationReport.memberWarning && (
+                    <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 font-bold flex items-center justify-between gap-2">
+                      <span>⚠️ {scanVerificationReport.memberWarning}</span>
+                      <button
+                        type="button"
+                        onClick={() => setScanTargetMember("시목")}
+                        className="px-2 py-1 rounded-lg bg-amber-200 hover:bg-amber-300 text-amber-950 text-[11px] font-black whitespace-nowrap shrink-0"
+                      >
+                        시목으로 변경
+                      </button>
+                    </div>
+                  )}
+
+                  {scanVerificationReport.invalidDateRows.length > 0 && (
+                    <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-300 text-rose-800 font-bold">
+                      ❌ 잘못된 날짜 {scanVerificationReport.invalidDateRows.length}건이 있어 수정이 필요합니다.
+                    </div>
+                  )}
+
+                  {scanVerificationReport.weekdayMismatchRows.length > 0 && (
+                    <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 font-bold space-y-1">
+                      <div>⚠️ 요일 불일치 {scanVerificationReport.weekdayMismatchRows.length}건 감지 (열 밀림 의심):</div>
+                      <div className="text-[11px] font-semibold space-y-0.5 max-h-24 overflow-y-auto">
+                        {scanVerificationReport.weekdayMismatchRows.map((w) => (
+                          <div key={w.idx}>• {w.date}: 이미지({w.scannedWk}) ≠ 달력({w.actualWeekday})</div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {scanVerificationReport.monthMismatchRows.length > 0 && (
+                    <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 font-bold">
+                      ⚠️ 선택한 연월({scanTargetMonth})과 다른 날짜가 {scanVerificationReport.monthMismatchRows.length}건 포함되어 있습니다.
+                    </div>
+                  )}
+
+                  {scanVerificationReport.invalidDateRows.length === 0 &&
+                    scanVerificationReport.weekdayMismatchRows.length === 0 &&
+                    scanVerificationReport.monthMismatchRows.length === 0 &&
+                    !scanVerificationReport.memberWarning && (
+                      <div className="p-2.5 rounded-xl bg-[#EEF3EE] border border-[#C9D8CC] text-[#35503C] font-bold">
+                        ✅ 날짜·요일·대상 정합성 검증을 모두 통과했습니다!
+                      </div>
+                    )}
+                </div>
+
+                {scanVerificationReport.conflictItems.length > 0 && (
+                  <div className="p-3 rounded-2xl bg-stone-50 border border-stone-200 space-y-2">
+                    <div className="text-[12px] font-black text-stone-800">
+                      🔁 기존 식단과 겹치는 항목 ({scanVerificationReport.conflictItems.length}건)
+                    </div>
+                    <div className="grid grid-cols-3 gap-1">
+                      {[
+                        { id: "overwrite", label: "🔄 덮어쓰기" },
+                        { id: "skip", label: "⏭️ 기존 유지" },
+                        { id: "append", label: "➕ 추가 등록" }
+                      ].map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setScanConflictPolicy(opt.id)}
+                          className={`py-1.5 px-1.5 rounded-xl text-[11px] font-extrabold border whitespace-nowrap ${
+                            scanConflictPolicy === opt.id
+                              ? "bg-[#3F624D] text-white border-[#3F624D]"
+                              : "bg-white text-stone-700 border-stone-200"
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="max-h-28 overflow-y-auto space-y-1 text-[11px] text-stone-600">
+                      {scanVerificationReport.conflictItems.slice(0, 12).map((c, i) => (
+                        <div key={i} className="truncate">
+                          • {c.date.slice(5)} {c.slot}: 기존({c.existingMenus}) → 신규({c.newMenu})
+                        </div>
+                      ))}
+                      {scanVerificationReport.conflictItems.length > 12 && (
+                        <div className="text-stone-400 font-bold">외 {scanVerificationReport.conflictItems.length - 12}건...</div>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex items-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setScanVerifyStep(false)}
+                    disabled={isSavingScannedMeals}
+                    className="flex-1 py-3 rounded-2xl bg-stone-100 hover:bg-stone-200 text-stone-700 text-[13px] font-black"
+                  >
+                    ← 수정하기
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSaveScannedMenuDays}
+                    disabled={!scanVerificationReport.canProceed || isSavingScannedMeals}
+                    className="flex-[2] py-3 rounded-2xl bg-[#3F624D] hover:bg-[#35503C] disabled:opacity-40 text-white text-[13px] font-black shadow-md"
+                  >
+                    {isSavingScannedMeals
+                      ? "달력에 안전 반영 중..."
+                      : `✅ 검증 완료 · 최종 반영`}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* 모달 6-B: 식단 일괄 삭제 모달 */}
+      {isMealBulkDeleteOpen && (
+        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4" onClick={() => !isBulkDeletingMeals && setIsMealBulkDeleteOpen(false)}>
+          <div onClick={(e) => e.stopPropagation()} className="bg-white rounded-3xl max-w-md w-full p-5 space-y-3 max-h-[88vh] flex flex-col">
+            <div className="flex items-center justify-between gap-2 shrink-0">
+              <div className="min-w-0">
+                <h3 className="text-[13.5px] font-black text-stone-900">🗑️ 식단 일괄 삭제</h3>
+                <p className="text-[11px] font-semibold text-stone-500">
+                  잘못 반영된 스캔 식단이나 특정 기간·대상 식단을 한 번에 정리합니다.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => !isBulkDeletingMeals && setIsMealBulkDeleteOpen(false)}
+                className="p-1 text-stone-400 hover:text-stone-700 shrink-0"
+              >
+                <X className="w-5 h-5" />
               </button>
             </div>
 
-
-            <div className="grid grid-cols-3 gap-2 bg-stone-50 p-3 rounded-2xl border border-stone-200">
+            <div className="grid grid-cols-2 gap-2 bg-stone-50 p-3 rounded-2xl border border-stone-200 shrink-0">
               <div>
-                <label className="text-[11.5px] font-extrabold text-stone-500 block mb-1">
-                  적용할 연월
-                </label>
-                <input
-                  type="month"
-                  value={scanTargetMonth}
-                  onChange={(e) => setScanTargetMonth(e.target.value)}
-                  className="w-full px-2 py-1.5 rounded-xl border border-stone-200 text-[13.5px] font-black bg-white"
-                />
+                <label className="text-[10.5px] font-extrabold text-stone-500 block mb-1">기간(월)</label>
+                <div className="flex items-center gap-1">
+                  <input
+                    type="month"
+                    value={bulkMealMonthFilter === "all" ? "" : bulkMealMonthFilter}
+                    onChange={(e) => {
+                      setBulkMealMonthFilter(e.target.value || "all");
+                      setBulkMealSelectedIds([]);
+                    }}
+                    className="flex-1 min-w-0 px-2 py-1 rounded-xl border border-stone-200 text-[12px] font-bold bg-white"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBulkMealMonthFilter((v) => (v === "all" ? (currentMonth || getCurrentYearMonth()) : "all"));
+                      setBulkMealSelectedIds([]);
+                    }}
+                    className={`px-2 py-1 rounded-xl text-[11px] font-extrabold border whitespace-nowrap ${
+                      bulkMealMonthFilter === "all" ? "bg-stone-900 text-white border-stone-900" : "bg-white text-stone-600 border-stone-200"
+                    }`}
+                  >
+                    전체
+                  </button>
+                </div>
               </div>
               <div>
-                <label className="text-[11.5px] font-extrabold text-stone-500 block mb-1">
-                  식단 대상
-                </label>
+                <label className="text-[10.5px] font-extrabold text-stone-500 block mb-1">대상 가족</label>
                 <select
-                  value={scanTargetMember}
-                  onChange={(e) => setScanTargetMember(e.target.value)}
-                  className="w-full px-2 py-1.5 rounded-xl border border-stone-200 text-[13.5px] font-black bg-white"
+                  value={bulkMealMemberFilter}
+                  onChange={(e) => {
+                    setBulkMealMemberFilter(e.target.value);
+                    setBulkMealSelectedIds([]);
+                  }}
+                  className="w-full px-2 py-1 rounded-xl border border-stone-200 text-[12px] font-bold bg-white"
                 >
-                  <option value="전체">👨‍👩‍👧‍👦 온가족</option>
+                  <option value="전체">전체</option>
                   {FAMILY_MEMBERS.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.emoji} {m.name}
-                    </option>
+                    <option key={m.id} value={m.id}>{m.emoji} {m.name}</option>
                   ))}
                 </select>
               </div>
               <div>
-                <label className="text-[11.5px] font-extrabold text-stone-500 block mb-1">
-                  구분/기관명
-                </label>
-                <input
-                  type="text"
-                  value={scanSchoolName}
-                  onChange={(e) => setScanSchoolName(e.target.value)}
-                  placeholder="주간식단표"
-                  className="w-full px-2 py-1.5 rounded-xl border border-stone-200 text-[13.5px] font-bold bg-white"
-                />
+                <label className="text-[10.5px] font-extrabold text-stone-500 block mb-1">등록 출처/구분</label>
+                <select
+                  value={bulkMealSourceFilter}
+                  onChange={(e) => {
+                    setBulkMealSourceFilter(e.target.value);
+                    setBulkMealSelectedIds([]);
+                  }}
+                  className="w-full px-2 py-1 rounded-xl border border-stone-200 text-[12px] font-bold bg-white"
+                >
+                  <option value="전체">전체</option>
+                  <option value="_ai_scan_">📸 AI 스캔 등록분만</option>
+                  {(Array.isArray(mealSourceTypes) && mealSourceTypes.length > 0 ? mealSourceTypes : ["집밥/온가족식", "유아식/이유식", "어린이집 급식", "외식/배달"]).map((st) => (
+                    <option key={st} value={st}>{st}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="text-[10.5px] font-extrabold text-stone-500 block mb-1">끼니</label>
+                <select
+                  value={bulkMealSlotFilter}
+                  onChange={(e) => {
+                    setBulkMealSlotFilter(e.target.value);
+                    setBulkMealSelectedIds([]);
+                  }}
+                  className="w-full px-2 py-1 rounded-xl border border-stone-200 text-[12px] font-bold bg-white"
+                >
+                  <option value="전체">전체</option>
+                  {MEAL_SLOTS.map((s) => (
+                    <option key={s.id} value={s.id}>{s.label}</option>
+                  ))}
+                </select>
               </div>
             </div>
 
-
-            <div>
-              <input
-                ref={menuFileInputRef}
-                type="file"
-                accept="image/*"
-                onChange={handleMenuImageUpload}
-                className="hidden"
-              />
-              <button
-                type="button"
-                onClick={() => menuFileInputRef.current?.click()}
-                disabled={isMenuScanning}
-                className="w-full py-3.5 px-4 rounded-2xl bg-amber-500 hover:bg-amber-600 text-white font-black text-[13.5px] flex items-center justify-center gap-2 shadow-sm transition"
-              >
-                {isMenuScanning ? (
-                  <>
-                    <RefreshCw className="w-4 h-4 animate-spin" />
-                    <span>Gemini Vision AI가 사진 속 글씨를 해독 중...</span>
-                  </>
-                ) : (
-                  <>
-                    <Upload className="w-4 h-4" />
-                    <span>식단표 사진 촬영 / 앨범에서 이미지 선택하기</span>
-                  </>
-                )}
-              </button>
-            </div>
-
-
-            {scanPreviewUrl && (
-              <div className="relative rounded-2xl overflow-hidden border border-stone-200 max-h-36 bg-stone-100">
-                <img loading="lazy" decoding="async"
-                  src={scanPreviewUrl}
-                  alt="식단표 미리보기"
-                  className="w-full h-36 object-cover"
-                />
-              </div>
-            )}
-
-
-            {scanErrorMsg && (
-              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-[12.5px] text-rose-700 font-bold">
-                ⚠️ {scanErrorMsg}
-              </div>
-            )}
-
-
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-[13.5px] font-black text-stone-800">
-                  추출된 식단 내역 ({scannedMenuDays.length}일 치)
-                </span>
+            <div className="flex items-center justify-between text-[12px] shrink-0">
+              <span className="font-black text-stone-700">
+                조회 {bulkDeleteFilteredMeals.length}건 · 선택 {bulkMealSelectedIds.length}건
+              </span>
+              {bulkDeleteFilteredMeals.length > 0 && (
                 <button
                   type="button"
-                  onClick={() => {
-                    const nextDayNum = String(scannedMenuDays.length + 1).padStart(2, "0");
-                    setScannedMenuDays((prev) => [
-                      ...prev,
-                      {
-                        date: `${scanTargetMonth}-${nextDayNum}`,
-                        breakfast: "",
-                        mSnack: "",
-                        lunch: "",
-                        aSnack: "",
-                        dinner: "",
-                        note: `${scanSchoolName}`
-                      }
-                    ]);
-                  }}
-                  className="px-2.5 py-1 rounded-lg bg-stone-100 hover:bg-stone-200 text-[12.5px] font-extrabold whitespace-nowrap"
+                  onClick={() =>
+                    setBulkMealSelectedIds((prev) =>
+                      prev.length === bulkDeleteFilteredMeals.length ? [] : bulkDeleteFilteredMeals.map((m) => m.id)
+                    )
+                  }
+                  className="px-2.5 py-1 rounded-lg bg-stone-100 hover:bg-stone-200 text-[11.5px] font-extrabold whitespace-nowrap"
                 >
-                  + 날짜 행 직접 추가
+                  {bulkMealSelectedIds.length === bulkDeleteFilteredMeals.length ? "전체 해제" : "조회 전체 선택"}
                 </button>
-              </div>
-
-
-              {scannedMenuDays.length > 0 && (
-                <div className="space-y-2.5 max-h-64 overflow-y-auto pr-1">
-                  {scannedMenuDays.map((row, idx) => (
-                    <div
-                      key={idx}
-                      className="p-3 rounded-xl bg-stone-50 border border-stone-200 space-y-1.5 text-[13.5px]"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5">
-                          <input
-                            type="date"
-                            value={row.date}
-                            onChange={(e) => {
-                              const copy = [...scannedMenuDays];
-                              copy[idx].date = e.target.value;
-                              setScannedMenuDays(copy);
-                            }}
-                            className="px-2 py-1 rounded-lg border border-stone-200 font-black text-[13.5px] bg-white"
-                          />
-                          <span className="text-[12.5px] font-bold text-stone-500">
-                            ({getDayName(row.date)})
-                          </span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setScannedMenuDays((prev) => prev.filter((_, i) => i !== idx))
-                          }
-                          className="text-stone-400 hover:text-rose-500"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-
-
-                      <input
-                        type="text"
-                        placeholder="🌅 아침 (아: ...)"
-                        value={row.breakfast || ""}
-                        onChange={(e) => {
-                          const copy = [...scannedMenuDays];
-                          copy[idx].breakfast = e.target.value;
-                          setScannedMenuDays(copy);
-                        }}
-                        className="w-full px-2.5 py-1.5 rounded-lg border border-stone-200 text-[13.5px] bg-white"
-                      />
-                      <input
-                        type="text"
-                        placeholder="🍎 오전간식"
-                        value={row.mSnack || ""}
-                        onChange={(e) => {
-                          const copy = [...scannedMenuDays];
-                          copy[idx].mSnack = e.target.value;
-                          setScannedMenuDays(copy);
-                        }}
-                        className="w-full px-2.5 py-1.5 rounded-lg border border-stone-200 text-[13.5px] bg-white"
-                      />
-                      <input
-                        type="text"
-                        placeholder="☀️ 점심 (점: ...)"
-                        value={row.lunch || ""}
-                        onChange={(e) => {
-                          const copy = [...scannedMenuDays];
-                          copy[idx].lunch = e.target.value;
-                          setScannedMenuDays(copy);
-                        }}
-                        className="w-full px-2.5 py-1.5 rounded-lg border border-stone-200 text-[13.5px] font-bold bg-white"
-                      />
-                      <input
-                        type="text"
-                        placeholder="🥨 오후간식"
-                        value={row.aSnack || ""}
-                        onChange={(e) => {
-                          const copy = [...scannedMenuDays];
-                          copy[idx].aSnack = e.target.value;
-                          setScannedMenuDays(copy);
-                        }}
-                        className="w-full px-2.5 py-1.5 rounded-lg border border-stone-200 text-[13.5px] bg-white"
-                      />
-                      <input
-                        type="text"
-                        placeholder="🌙 저녁 (저: ...)"
-                        value={row.dinner || ""}
-                        onChange={(e) => {
-                          const copy = [...scannedMenuDays];
-                          copy[idx].dinner = e.target.value;
-                          setScannedMenuDays(copy);
-                        }}
-                        className="w-full px-2.5 py-1.5 rounded-lg border border-stone-200 text-[13.5px] font-bold bg-white"
-                      />
-                    </div>
-                  ))}
-                </div>
               )}
             </div>
 
+            <div className="flex-1 min-h-0 overflow-y-auto space-y-1.5 pr-1">
+              {bulkDeleteFilteredMeals.length === 0 ? (
+                <div className="py-10 text-center text-[12px] font-bold text-stone-400">
+                  조건에 해당하는 식단이 없습니다.
+                </div>
+              ) : (
+                bulkDeleteFilteredMeals.map((m) => {
+                  const checked = bulkMealSelectedIds.includes(m.id);
+                  return (
+                    <label
+                      key={m.id}
+                      className={`flex items-start gap-2.5 p-2.5 rounded-xl border cursor-pointer transition ${
+                        checked ? "bg-rose-50/70 border-rose-300" : "bg-stone-50 border-stone-200"
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() =>
+                          setBulkMealSelectedIds((prev) =>
+                            prev.includes(m.id) ? prev.filter((id) => id !== m.id) : [...prev, m.id]
+                          )
+                        }
+                        className="mt-0.5 w-4 h-4 accent-rose-600 shrink-0"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-1.5">
+                          <span className="text-[11.5px] font-black text-stone-800 whitespace-nowrap">
+                            {m.date}({getDayName(m.date)}) · {m.slot}
+                          </span>
+                          <span className="text-[10.5px] font-bold text-stone-500 truncate">
+                            {toSafeArray(m.members).join(",")} · {m.sourceType || "식단"}
+                          </span>
+                        </div>
+                        <div className="text-[12px] font-semibold text-stone-700 truncate mt-0.5">
+                          {m.menu}
+                        </div>
+                      </div>
+                    </label>
+                  );
+                })
+              )}
+            </div>
 
-            {scannedMenuDays.length > 0 && (
+            <div className="flex items-center gap-2 pt-1 shrink-0">
               <button
                 type="button"
-                onClick={handleSaveScannedMenuDays}
-                className="w-full py-3 rounded-2xl bg-stone-900 text-white text-[13.5px] font-black shadow-md"
+                onClick={() => setIsMealBulkDeleteOpen(false)}
+                disabled={isBulkDeletingMeals}
+                className="flex-1 py-2.5 rounded-2xl bg-stone-100 hover:bg-stone-200 text-stone-700 text-[13px] font-black"
               >
-                ✅ 추출된 식단 ({scannedMenuDays.length}일 치) 달력에 일괄 자동 입력하기
+                닫기
               </button>
-            )}
+              <button
+                type="button"
+                onClick={handleBulkDeleteMeals}
+                disabled={bulkMealSelectedIds.length === 0 || isBulkDeletingMeals}
+                className="flex-[2] py-2.5 rounded-2xl bg-rose-600 hover:bg-rose-700 disabled:opacity-40 text-white text-[13px] font-black shadow-sm"
+              >
+                {isBulkDeletingMeals ? "일괄 삭제 중..." : `🗑️ 선택 ${bulkMealSelectedIds.length}건 일괄 삭제`}
+              </button>
+            </div>
           </div>
         </div>
       )}

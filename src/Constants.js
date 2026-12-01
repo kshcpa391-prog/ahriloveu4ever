@@ -598,7 +598,7 @@ export const extractJsonObject = (rawText) => {
 };
 
 
-export async function callOpenAiEngine({ openaiKey, promptText, imagePart = null, temperature = 0.5, expectObject = false }) {
+export async function callOpenAiEngine({ openaiKey, promptText, imagePart = null, temperature = 0.5, expectObject = false, timeoutMs = 30000 }) {
   const cleanKey = String(openaiKey || "").trim();
   if (!cleanKey) throw new Error("OpenAI API 키가 비어 있습니다.");
 
@@ -616,7 +616,7 @@ export async function callOpenAiEngine({ openaiKey, promptText, imagePart = null
 
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 30000);
+  const timer = setTimeout(() => controller.abort(), Math.max(10000, Number(timeoutMs) || 30000));
   try {
     const modelName = imagePart ? "gpt-4o" : "gpt-4o-mini";
     const res = await fetch("https://api.openai.com/v1/chat/completions", {
@@ -739,7 +739,7 @@ export async function callReliableAiEngine({
     const trySingleModel = async (modelId) => {
       const cleanModel = String(modelId).replace(/^models\//, "");
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 25000);
+      const timer = setTimeout(() => controller.abort(), Math.max(10000, Number(timeoutMs) || 25000));
       try {
         const res = await fetch(
           `https://generativelanguage.googleapis.com/v1beta/models/${cleanModel}:generateContent`,
@@ -822,7 +822,8 @@ export async function callReliableAiEngine({
       promptText,
       imagePart,
       temperature,
-      expectObject
+      expectObject,
+      timeoutMs
     });
 
 
