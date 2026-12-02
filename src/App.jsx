@@ -238,6 +238,8 @@ import {
   DEFAULT_HOUSE_WARRANTY_PRESETS,
   DEFAULT_HOUSE_MED_EXPIRY_PRESETS,
   parseExpiryPresetToken,
+  normalizePresetTokenInput,
+  formatPresetTokenDisplay,
   formatFridgeQtyUnit,
   formatFridgeStockedLabel,
   findDuplicateFridgeCandidates,
@@ -255,6 +257,7 @@ import {
   validateSafeHttpUrl,
   parseBodyCompositionCsvDetailed,
   BODY_METRIC_DEFS,
+  computeBodyGoalProgress,
   decodeBodyCsvBuffer,
   mergeBodyCompositionLogs,
   revertBodyImportBatch,
@@ -6384,6 +6387,8 @@ function MainApp() {
   const [categoryManageKind, setCategoryManageKind] = useState(""); // "" | "fridge" | "recipe" | "notice" | "bucket" | "schedule"
   const [noticeCatFilter, setNoticeCatFilter] = useState("전체");
   const [newCategoryInput, setNewCategoryInput] = useState("");
+  const [presetNumDraft, setPresetNumDraft] = useState("6");
+  const [presetUnitDraft, setPresetUnitDraft] = useState("달");
   const [editingCategoryOrig, setEditingCategoryOrig] = useState("");
   const [editingCategoryDraft, setEditingCategoryDraft] = useState("");
 
@@ -6810,6 +6815,7 @@ function MainApp() {
   const [bodyMetricId, setBodyMetricId] = useState("weight");
   const [bodyRangeDays, setBodyRangeDays] = useState("all");
   const [bodyRangeBasis, setBodyRangeBasis] = useState("latest"); // latest | today
+  const [showAllBodyMetrics, setShowAllBodyMetrics] = useState(false);
   const [bodySelectedIdx, setBodySelectedIdx] = useState(null);
   const [isBodyManualOpen, setIsBodyManualOpen] = useState(false);
   const [editingBodyRowId, setEditingBodyRowId] = useState(null);
@@ -11715,6 +11721,15 @@ function MainApp() {
           if (typeof d.personalUiPrefs.workoutVideoCatFilter === "string" && d.personalUiPrefs.workoutVideoCatFilter.trim()) {
             setWorkoutVideoCatFilter(d.personalUiPrefs.workoutVideoCatFilter.trim());
           }
+          if (typeof d.personalUiPrefs.bodyMetricId === "string" && d.personalUiPrefs.bodyMetricId.trim()) {
+            setBodyMetricId(d.personalUiPrefs.bodyMetricId.trim());
+          }
+          if (["7", "30", "90", "all"].includes(String(d.personalUiPrefs.bodyRangeDays || ""))) {
+            setBodyRangeDays(String(d.personalUiPrefs.bodyRangeDays));
+          }
+          if (typeof d.personalUiPrefs.showAllBodyMetrics === "boolean") {
+            setShowAllBodyMetrics(d.personalUiPrefs.showAllBodyMetrics);
+          }
         }
         if (d.personalSelfCare && typeof d.personalSelfCare === "object") {
           setPersonalSelfCare((prev) => ({
@@ -15159,25 +15174,9 @@ function MainApp() {
     };
 
 
-    if (user && db) {
-      try {
-        const batch = writeBatch(db);
-        batch.set(getDocRef("family_schedules_v4", id), payload);
-        buildRevisionWriteOps({
-          entityType: "schedule",
-          entityId: id,
-          entityTitle: payload.title,
-          prevData: editingSchedule || null,
-          nextData: payload,
-          action: editingSchedule ? "update" : "create"
-        }).forEach((op) => batch.set(getDocRef("family_revisions_v1", op.id), op.data));
-        await batch.commit();
-      } catch (e) {
-        setSyncErrorMsg(e?.message || "일정 서버 저장 오류");
-        showToast("⚠️ 일정 서버 저장 실패: 입력 내용은 유지되었으니 다시 시도해 주세요.");
-        return;
-      }
-    }
+    const prevEditing = editingSchedule;
+    const isEditMode = Boolean(prevEditing);
+    // ⚡ 낙관적 즉시 반영 (0ms 반응) + 백그라운드 Firestore 저장 & 실패 시 자동 롤백
     setSchedules((prev) => {
       const idx = prev.findIndex((s) => s.id === id);
       if (idx >= 0) {
@@ -15189,8 +15188,42 @@ function MainApp() {
     });
     setIsScheduleModalOpen(false);
     setEditingSchedule(null);
-    recordActivity("일정", editingSchedule ? "수정" : "등록", `${payload.title || ""}`);
-    showToast(editingSchedule ? "일정이 수정되었습니다." : "새 가족 일정이 등록되었습니다.");
+    showToast(isEditMode ? "일정이 수정되었습니다." : "새 가족 일정이 등록되었습니다.");
+
+    if (user && db) {
+      beginWrite();
+      let writeOk = false;
+      let errMsg = "";
+      try {
+        const batch = writeBatch(db);
+        batch.set(getDocRef("family_schedules_v4", id), payload);
+        buildRevisionWriteOps({
+          entityType: "schedule",
+          entityId: id,
+          entityTitle: payload.title,
+          prevData: prevEditing || null,
+          nextData: payload,
+          action: isEditMode ? "update" : "create"
+        }).forEach((op) => batch.set(getDocRef("family_revisions_v1", op.id), op.data));
+        await batch.commit();
+        writeOk = true;
+        recordActivity("일정", isEditMode ? "수정" : "등록", `${payload.title || ""}`);
+      } catch (e) {
+        errMsg = e?.message || "일정 서버 저장 오류";
+        setSchedules((prev) => {
+          if (isEditMode && prevEditing) {
+            return prev.map((s) => (s.id === id ? prevEditing : s));
+          }
+          return prev.filter((s) => s.id !== id);
+        });
+        setSyncErrorMsg(errMsg);
+        showToast("⚠️ 일정 서버 저장 실패: 이전 상태로 되돌렸습니다. 다시 시도해 주세요.");
+      } finally {
+        endWrite(writeOk, errMsg);
+      }
+    } else {
+      recordActivity("일정", isEditMode ? "수정" : "등록", `${payload.title || ""}`);
+    }
   };
 
 
@@ -15279,6 +15312,23 @@ function MainApp() {
       return;
     }
     const entry = createLogEntryPayload("schedule", item.title || "가족 일정", item, "delete");
+    const prevHomeDdays = homeMiniDdayIds;
+    // ⚡ 낙관적 즉시 삭제 (0ms 반응) + 백그라운드 Firestore 동기화 & 실패 시 자동 복구
+    setDeletedIds((prev) => {
+      const next = Array.from(new Set([...prev, item.id]));
+      scheduleLocalCacheWrite("kim_family_deleted_ids", next);
+      return next;
+    });
+    setSchedules((prev) => prev.filter((s) => s.id !== item.id));
+    if (prevHomeDdays.includes(item.id) || prevHomeDdays.includes(`elapsed:${item.id}`)) {
+      const cleanedIds = prevHomeDdays.filter((id) => id !== item.id && id !== `elapsed:${item.id}`);
+      setHomeMiniDdayIds(cleanedIds);
+      scheduleLocalCacheWrite("kim_home_mini_dday_ids_v1", cleanedIds);
+      setDoc(getDocRef("family_meta_v4", "home_mini_ddays_v1"), { ids: cleanedIds, updatedAtMs: Date.now() }, { merge: true }).catch(() => {});
+    }
+    setDeletedLogs((prev) => [entry, ...prev.filter((x) => x.logId !== entry.logId)].slice(0, 30));
+    showToast(`'${item.title || "일정"}' 삭제됨`, () => restoreDeletedLogEntry(entry));
+
     beginWrite();
     let ok = false;
     let errMsg = "";
@@ -15288,26 +15338,18 @@ function MainApp() {
       batch.set(getDocRef("family_meta_v4", "deleted_tracker"), { ids: arrayUnion(item.id) }, { merge: true });
       batch.delete(getDocRef("family_schedules_v4", item.id));
       await batch.commit();
-
-
-      setDeletedIds((prev) => {
-        const next = Array.from(new Set([...prev, item.id]));
-        try { localStorage.setItem("kim_family_deleted_ids", JSON.stringify(next)); } catch (e) {}
-        return next;
-      });
-      setSchedules((prev) => prev.filter((s) => s.id !== item.id));
-      if (homeMiniDdayIds.includes(item.id) || homeMiniDdayIds.includes(`elapsed:${item.id}`)) {
-        const cleanedIds = homeMiniDdayIds.filter((id) => id !== item.id && id !== `elapsed:${item.id}`);
-        setHomeMiniDdayIds(cleanedIds);
-        try { localStorage.setItem("kim_home_mini_dday_ids_v1", JSON.stringify(cleanedIds)); } catch (e) {}
-        setDoc(getDocRef("family_meta_v4", "home_mini_ddays_v1"), { ids: cleanedIds, updatedAtMs: Date.now() }, { merge: true }).catch(() => {});
-      }
-      setDeletedLogs((prev) => [entry, ...prev.filter((x) => x.logId !== entry.logId)].slice(0, 30));
       ok = true;
-      showToast(`'${item.title || "일정"}' 삭제됨`, () => restoreDeletedLogEntry(entry));
     } catch (e) {
       errMsg = e.message;
-      showToast("⚠️ 일정 삭제 실패: 네트워크 상태를 확인해 주세요.");
+      setSchedules((prev) => (prev.some((s) => s.id === item.id) ? prev : [item, ...prev]));
+      setDeletedIds((prev) => {
+        const next = prev.filter((x) => x !== item.id);
+        scheduleLocalCacheWrite("kim_family_deleted_ids", next);
+        return next;
+      });
+      setDeletedLogs((prev) => prev.filter((x) => x.logId !== entry.logId));
+      setHomeMiniDdayIds(prevHomeDdays);
+      showToast("⚠️ 일정 삭제 실패: 이전 상태로 복구했습니다.");
     } finally {
       endWrite(ok, errMsg);
     }
@@ -21357,13 +21399,20 @@ const priceStr = exportIncludePrice && safeItPrice > 0 ? `${safeItPrice.toLocale
 
 
   const handleQuickUpdateFridgeExpiry = async (item, nextExpiryDate, presetLabel = "") => {
-    if (!requireEditorAccess("fridge") || !item?.id || !nextExpiryDate) return;
-    const updated = { ...item, expiryDate: nextExpiryDate, updatedAt: Date.now() };
+    if (!requireEditorAccess("fridge") || !item?.id || nextExpiryDate === undefined || nextExpiryDate === null) return;
+    const cleanExp = String(nextExpiryDate || "").trim().slice(0, 10);
+    const updated = { ...item, expiryDate: cleanExp, updatedAt: Date.now() };
     setFridgeMap((prev) => {
       const nextLocal = { ...(prev.local || {}), [item.id]: updated };
       return { ...prev, local: nextLocal };
     });
     setQuickFridgeItem((prev) => (prev && prev.id === item.id ? updated : prev));
+    setFridgeItemMoreSheet((prev) => (prev && prev.id === item.id ? updated : prev));
+    showToast(
+      cleanExp
+        ? `📅 ${item.name} 소비기한을 ${presetLabel ? `${presetLabel}(${cleanExp})` : cleanExp}로 변경했습니다.`
+        : `📅 ${item.name} 소비기한을 '기한 미확인'으로 변경했습니다.`
+    );
     if (user && db) {
       beginWrite();
       let ok = false;
@@ -21382,8 +21431,7 @@ const priceStr = exportIncludePrice && safeItPrice > 0 ? `${safeItPrice.toLocale
         endWrite(ok, errMsg);
       }
     }
-    recordActivity("냉장고", "소비기한 변경", `${item.name} → ${nextExpiryDate}`);
-    showToast(`📅 ${item.name} 소비기한을 ${presetLabel ? `${presetLabel}(${nextExpiryDate})` : nextExpiryDate}로 변경했습니다.`);
+    recordActivity("냉장고", "소비기한 변경", `${item.name} → ${cleanExp || "기한 미확인"}`);
   };
 
   const handleQuickUpdateFridgePurchaseDate = async (item, nextPurchaseDate, presetLabel = "") => {
@@ -21963,7 +22011,7 @@ const priceStr = exportIncludePrice && safeItPrice > 0 ? `${safeItPrice.toLocale
         await batch.commit();
       }
     }
-    try { localStorage.setItem("kim_private_schedules_cache_v1", JSON.stringify(safeNext)); } catch (e) {}
+    scheduleLocalCacheWrite("kim_private_schedules_cache_v1", safeNext);
   };
 
   const handleSavePrivateSchedule = async (draftOrEvent) => {
@@ -22014,10 +22062,23 @@ const priceStr = exportIncludePrice && safeItPrice > 0 ? `${safeItPrice.toLocale
       updatedAtMs: Date.now()
     };
     const statePayload = nextBucketId ? { ...payload, _bucketDocId: nextBucketId } : payload;
+    const prevAll = privateSchedules;
     const nextAll = existing
-      ? privateSchedules.map((x) => (x.id === id ? statePayload : x))
-      : [statePayload, ...privateSchedules];
+      ? prevAll.map((x) => (x.id === id ? statePayload : x))
+      : [statePayload, ...prevAll];
+    // ⚡ 낙관적 즉시 반영 (0ms 반응) + 비동기 캐시 + 백그라운드 Firestore 동기화
+    setPrivateSchedules(nextAll);
+    scheduleLocalCacheWrite("kim_private_schedules_cache_v1", nextAll);
+    setScheduleSelectedDate(dateVal);
+    setScheduleMonth(dateVal.slice(0, 7));
+    setIsScheduleModalOpen(false);
+    setEditingPrivateCalId(null);
+    showToast(existing ? "✏️ 개인 일정을 수정했습니다." : `🔒 ${ownerVal} 개인 일정에 등록했습니다.`);
+
     if (user && db) {
+      beginWrite();
+      let writeOk = false;
+      let errMsg = "";
       try {
         if (prevBucketId) {
           await syncPrivateBucketInCloud(prevBucketId, nextAll);
@@ -22027,20 +22088,17 @@ const priceStr = exportIncludePrice && safeItPrice > 0 ? `${safeItPrice.toLocale
         } else {
           await setDoc(getDocRef("admin_private_schedules_v1", id), payload, { merge: true });
         }
+        writeOk = true;
       } catch (e) {
-        const msg = e?.message || "개인 일정 저장 오류";
-        setSyncErrorMsg(msg);
-        showToast(`⚠️ 개인 일정 저장에 실패했습니다 (입력 내용은 유지됩니다): ${msg}`);
-        return;
+        errMsg = e?.message || "개인 일정 저장 오류";
+        setPrivateSchedules(prevAll);
+        scheduleLocalCacheWrite("kim_private_schedules_cache_v1", prevAll);
+        setSyncErrorMsg(errMsg);
+        showToast(`⚠️ 개인 일정 저장 실패로 되돌렸습니다: ${errMsg}`);
+      } finally {
+        endWrite(writeOk, errMsg);
       }
     }
-    setPrivateSchedules(nextAll);
-    try { localStorage.setItem("kim_private_schedules_cache_v1", JSON.stringify(nextAll)); } catch (e) {}
-    setScheduleSelectedDate(dateVal);
-    setScheduleMonth(dateVal.slice(0, 7));
-    setIsScheduleModalOpen(false);
-    setEditingPrivateCalId(null);
-    showToast(existing ? "✏️ 개인 일정을 수정했습니다." : `🔒 ${ownerVal} 개인 일정에 등록했습니다.`);
   };
 
   const handleConvertPrivateToFamily = async (draftForm) => {
@@ -22115,9 +22173,7 @@ const priceStr = exportIncludePrice && safeItPrice > 0 ? `${safeItPrice.toLocale
           : [famPayload, ...prev]
       );
       setPrivateSchedules(nextPrivAll);
-      try {
-        localStorage.setItem("kim_private_schedules_cache_v1", JSON.stringify(nextPrivAll));
-      } catch (e) {}
+      scheduleLocalCacheWrite("kim_private_schedules_cache_v1", nextPrivAll);
 
       if (calDayPopupItem && calDayPopupItem.id === sourcePrivId) {
         setCalDayPopupItem({ ...famPayload, _isFamily: true });
@@ -22190,7 +22246,7 @@ const priceStr = exportIncludePrice && safeItPrice > 0 ? `${safeItPrice.toLocale
       }
       setSchedules(nextFamAll);
       setPrivateSchedules(nextPrivAll);
-      try { localStorage.setItem("kim_private_schedules_cache_v1", JSON.stringify(nextPrivAll)); } catch (e) {}
+      scheduleLocalCacheWrite("kim_private_schedules_cache_v1", nextPrivAll);
       if (calDayPopupItem && calDayPopupItem.id === sourceFamId) {
         setCalDayPopupItem({ ...privPayload, _isFamily: false });
       }
@@ -22221,15 +22277,15 @@ const priceStr = exportIncludePrice && safeItPrice > 0 ? `${safeItPrice.toLocale
       const { _isFamily, ...cleanEv } = ev;
       const updated = { ...cleanEv, date: nextDate, ...(nextEndDate ? { endDate: nextEndDate } : {}) };
       setSchedules((prev) => prev.map((s) => (s.id === ev.id ? updated : s)));
-      if (user && db) {
-        await setDoc(getDocRef("family_schedules_v4", ev.id), updated, { merge: true }).catch(() => {});
-      }
       setCalDayPopupDate(nextDate);
       setCalDayPopupItem({ ...updated, _isFamily: true });
       setScheduleSelectedDate(nextDate);
       setScheduleMonth(nextDate.slice(0, 7));
-      recordActivity("일정", "수정", `${updated.title} (+1일 이동)`);
       showToast(`⏭️ '${updated.title}'을 ${nextDate}로 미뤘습니다.`);
+      if (user && db) {
+        setDoc(getDocRef("family_schedules_v4", ev.id), updated, { merge: true }).catch(() => {});
+      }
+      recordActivity("일정", "수정", `${updated.title} (+1일 이동)`);
       return;
     }
 
@@ -22248,9 +22304,7 @@ const priceStr = exportIncludePrice && safeItPrice > 0 ? `${safeItPrice.toLocale
     const stateUpdated = nextBucketId ? { ...updatedPriv, _bucketDocId: nextBucketId } : updatedPriv;
     const nextAll = privateSchedules.map((x) => (x.id === ev.id ? stateUpdated : x));
     setPrivateSchedules(nextAll);
-    try {
-      localStorage.setItem("kim_private_schedules_cache_v1", JSON.stringify(nextAll));
-    } catch (e) {}
+    scheduleLocalCacheWrite("kim_private_schedules_cache_v1", nextAll);
     if (user && db) {
       if (prevBucketId) {
         await syncPrivateBucketInCloud(prevBucketId, nextAll);
@@ -22292,9 +22346,7 @@ const priceStr = exportIncludePrice && safeItPrice > 0 ? `${safeItPrice.toLocale
     };
     const nextAll = [payload, ...privateSchedules];
     setPrivateSchedules(nextAll);
-    try {
-      localStorage.setItem("kim_private_schedules_cache_v1", JSON.stringify(nextAll));
-    } catch (e) {}
+    scheduleLocalCacheWrite("kim_private_schedules_cache_v1", nextAll);
     if (user && db) {
       await setDoc(getDocRef("admin_private_schedules_v1", id), payload, { merge: true }).catch(() => {});
     }
@@ -22328,13 +22380,11 @@ const priceStr = exportIncludePrice && safeItPrice > 0 ? `${safeItPrice.toLocale
       };
       const nextAll = [payload, ...privateSchedules];
       setPrivateSchedules(nextAll);
-      try {
-        localStorage.setItem("kim_private_schedules_cache_v1", JSON.stringify(nextAll));
-      } catch (e) {}
-      if (user && db) {
-        await setDoc(getDocRef("admin_private_schedules_v1", id), payload, { merge: true }).catch(() => {});
-      }
+      scheduleLocalCacheWrite("kim_private_schedules_cache_v1", nextAll);
       showToast(`🔒 ${currentAdminOwner} 개인 일정에 바로 등록했습니다.`);
+      if (user && db) {
+        setDoc(getDocRef("admin_private_schedules_v1", id), payload, { merge: true }).catch(() => {});
+      }
       return;
     }
     if (!requireEditorAccess("schedule")) return;
@@ -22361,6 +22411,7 @@ const priceStr = exportIncludePrice && safeItPrice > 0 ? `${safeItPrice.toLocale
       time: parsedTime,
       location: "",
       category: "할일(To-Do)",
+      isTodo: true,
       members: ["수혁", "아리나"],
       isAnnual: false,
       showDday: false,
@@ -22370,11 +22421,11 @@ const priceStr = exportIncludePrice && safeItPrice > 0 ? `${safeItPrice.toLocale
       attachments: []
     };
     setSchedules((prev) => (prev.some((s) => s.id === id) ? prev : [payload, ...prev]));
+    showToast("🏠 가족 일정에 바로 등록했습니다.");
     if (user && db) {
-      await setDoc(getDocRef("family_schedules_v4", id), payload).catch(() => {});
+      setDoc(getDocRef("family_schedules_v4", id), payload).catch(() => {});
     }
     recordActivity("일정", "등록", title);
-    showToast("🏠 가족 일정에 바로 등록했습니다.");
   };
 
   const handleTogglePrivateScheduleDone = async (item) => {
@@ -22384,7 +22435,7 @@ const priceStr = exportIncludePrice && safeItPrice > 0 ? `${safeItPrice.toLocale
     const updated = { ...cleanBase, done: !item.done, updatedAtMs: Date.now() };
     const nextAll = prevAll.map((x) => (x.id === item.id ? updated : x));
     setPrivateSchedules(nextAll);
-    try { localStorage.setItem("kim_private_schedules_cache_v1", JSON.stringify(nextAll)); } catch (e) {}
+    scheduleLocalCacheWrite("kim_private_schedules_cache_v1", nextAll);
     showToast(updated.done ? `✅ '${item.title}' 완료!` : `↩️ '${item.title}' 진행중으로 변경`);
     if (user && db) {
       try {
@@ -22395,7 +22446,7 @@ const priceStr = exportIncludePrice && safeItPrice > 0 ? `${safeItPrice.toLocale
         }
       } catch (e) {
         setPrivateSchedules(prevAll);
-        try { localStorage.setItem("kim_private_schedules_cache_v1", JSON.stringify(prevAll)); } catch {}
+        scheduleLocalCacheWrite("kim_private_schedules_cache_v1", prevAll);
         setSyncErrorMsg(e?.message || "개인 일정 완료 상태 동기화 오류");
         showToast("⚠️ 개인 일정 상태 저장 실패: 이전 상태로 되돌렸습니다.");
       }
@@ -22410,17 +22461,32 @@ const priceStr = exportIncludePrice && safeItPrice > 0 ? `${safeItPrice.toLocale
         if (att?.storagePath) deleteAttachmentFromStorageSafe(att.storagePath);
       });
     }
-    const nextAll = privateSchedules.filter((x) => x.id !== id);
+    const prevAll = privateSchedules;
+    const nextAll = prevAll.filter((x) => x.id !== id);
     setPrivateSchedules(nextAll);
-    try { localStorage.setItem("kim_private_schedules_cache_v1", JSON.stringify(nextAll)); } catch (e) {}
+    scheduleLocalCacheWrite("kim_private_schedules_cache_v1", nextAll);
+    showToast("개인 일정을 삭제했습니다.");
     if (user && db) {
-      if (target?._bucketDocId) {
-        await syncPrivateBucketInCloud(target._bucketDocId, nextAll);
-      } else {
-        await deleteDoc(getDocRef("admin_private_schedules_v1", id)).catch(() => {});
+      beginWrite();
+      let writeOk = false;
+      let errMsg = "";
+      try {
+        if (target?._bucketDocId) {
+          await syncPrivateBucketInCloud(target._bucketDocId, nextAll);
+        } else {
+          await deleteDoc(getDocRef("admin_private_schedules_v1", id));
+        }
+        writeOk = true;
+      } catch (e) {
+        errMsg = e?.message || "개인 일정 삭제 오류";
+        setPrivateSchedules(prevAll);
+        scheduleLocalCacheWrite("kim_private_schedules_cache_v1", prevAll);
+        setSyncErrorMsg(errMsg);
+        showToast("⚠️ 개인 일정 삭제 실패로 되돌렸습니다.");
+      } finally {
+        endWrite(writeOk, errMsg);
       }
     }
-    showToast("개인 일정을 삭제했습니다.");
   };
 
   // ==========================================
@@ -22629,9 +22695,7 @@ const priceStr = exportIncludePrice && safeItPrice > 0 ? `${safeItPrice.toLocale
       });
       const nextAll = [...privateSchedules, ...newHydrated];
       setPrivateSchedules(nextAll);
-      try {
-        localStorage.setItem("kim_private_schedules_cache_v1", JSON.stringify(nextAll));
-      } catch (e) {}
+      scheduleLocalCacheWrite("kim_private_schedules_cache_v1", nextAll);
 
       if (user && db) {
         const bucketList = Array.from(touchedBucketIds);
@@ -22756,7 +22820,7 @@ const priceStr = exportIncludePrice && safeItPrice > 0 ? `${safeItPrice.toLocale
       });
       const remainAfterClear = privateSchedules.filter((x) => (x.owner || "수혁") !== currentAdminOwner);
       setPrivateSchedules(remainAfterClear);
-      try { localStorage.setItem("kim_private_schedules_cache_v1", JSON.stringify(remainAfterClear)); } catch (e) {}
+      scheduleLocalCacheWrite("kim_private_schedules_cache_v1", remainAfterClear);
       if (user && db) {
         const ids = Array.from(docIdsToDelete);
         for (let i = 0; i < ids.length; i += 400) {
@@ -23189,14 +23253,21 @@ ${item.memo}` : `${item.title} 다녀옴!`,
       await saveHouseStorageRoomsToCloud([...houseStorageRooms, name], `📍 '${name}' 수납 장소를 추가했습니다.`);
       return;
     }
-    const curList = customCategories[kind] || [];
-    if (curList.includes(name)) {
-      showToast(`'${name}' 분류가 이미 있습니다.`);
+    const normalized = normalizePresetTokenInput(kind, name);
+    if (!normalized.ok) {
+      showToast(`⚠️ ${normalized.error}`);
       return;
     }
-    const nextCats = { ...customCategories, [kind]: [...curList, name] };
+    const finalVal = normalized.value;
+    const displayLbl = normalized.label || finalVal;
+    const curList = customCategories[kind] || [];
+    if (curList.includes(finalVal) || curList.some((c) => formatPresetTokenDisplay(kind, c).label === displayLbl)) {
+      showToast(`'${displayLbl}' 항목이 이미 있습니다.`);
+      return;
+    }
+    const nextCats = { ...customCategories, [kind]: [...curList, finalVal] };
     setNewCategoryInput("");
-    await saveCustomCategoriesToCloud(nextCats, `✅ '${name}' 분류를 추가했습니다.`);
+    await saveCustomCategoriesToCloud(nextCats, `✅ '${displayLbl}' 항목을 추가했습니다.`);
   };
 
   const handleRenameCustomCategory = async (kind, oldName, rawNext) => {
@@ -23238,12 +23309,18 @@ ${item.memo}` : `${item.title} 다녀옴!`,
       showToast(`✏️ '${oldName}' → '${nextName}' 장소로 변경했습니다.`);
       return;
     }
-    const curList = customCategories[kind] || [];
-    if (curList.includes(nextName)) {
-      showToast(`'${nextName}' 분류가 이미 있습니다.`);
+    const normalized = normalizePresetTokenInput(kind, nextName);
+    if (!normalized.ok) {
+      showToast(`⚠️ ${normalized.error}`);
       return;
     }
-    const nextList = curList.map((c) => (c === oldName ? nextName : c));
+    const finalNext = normalized.value;
+    const curList = customCategories[kind] || [];
+    if (finalNext !== oldName && curList.includes(finalNext)) {
+      showToast(`'${normalized.label || finalNext}' 항목이 이미 있습니다.`);
+      return;
+    }
+    const nextList = curList.map((c) => (c === oldName ? finalNext : c));
     const nextCats = { ...customCategories, [kind]: nextList };
     setEditingCategoryOrig("");
     setEditingCategoryDraft("");
@@ -25720,7 +25797,7 @@ ${item.memo}` : `${item.title} 다녀옴!`,
     }
     if (id === "personal:workout") {
       setActiveTab("personal");
-      setPersonalSubTab("selfcare");
+      setPersonalSubTab("care");
       return;
     }
     if (id === "schedule:todo") {
@@ -29464,46 +29541,56 @@ ${item.memo}` : `${item.title} 다녀옴!`,
             {!hdrHidden.includes("weather") && (
             <div
               onClick={() => weatherInfo && setIsWeatherModalOpen(true)}
-              className={`mt-1 flex items-center justify-between gap-1.5 border rounded-xl px-2.5 py-1 cursor-pointer transition ${
-                weatherInfo?.dust?.label && weatherInfo.dust.label.includes("나쁨")
-                  ? "bg-rose-50 hover:bg-rose-100/70 border-rose-200 text-rose-900"
-                  : weatherInfo?.hasUpcomingRain
-                  ? "bg-sky-50 hover:bg-sky-100/70 border-sky-200 text-sky-950"
-                  : "bg-stone-50 hover:bg-stone-100 border-stone-200 text-stone-800"
-              }`}
+              className="mt-1 flex items-center justify-between gap-2 bg-white hover:bg-[#FAF8F3] border border-stone-200/80 rounded-xl px-2.5 py-1.5 shadow-sm cursor-pointer transition text-stone-800"
               title="클릭하여 오늘 시간대별·주간 상세 날씨 보기"
             >
               <div className="min-w-0 flex-1 space-y-0.5">
                 {weatherInfo ? (
                   <>
-                    <div className="text-[13px] font-extrabold text-stone-900 leading-tight truncate">
-                      {weatherInfo.emoji} {weatherInfo.temp}°C{" "}
-                      <span className="text-[12px] font-semibold text-stone-700">({weatherInfo.min}°/{weatherInfo.max}°)</span> ·{" "}
-                      <span className={`text-[12px] font-bold ${weatherInfo.hasUpcomingRain ? "text-amber-800" : "text-stone-800"}`}>
+                    <div className="text-[12.5px] font-extrabold text-stone-900 leading-tight flex items-center gap-1 flex-wrap">
+                      <span className="whitespace-nowrap">{weatherInfo.emoji} {weatherInfo.temp}°C</span>
+                      <span className="text-[11.5px] font-semibold text-stone-500 whitespace-nowrap">({weatherInfo.min}°/{weatherInfo.max}°)</span>
+                      <span className="text-stone-300">·</span>
+                      <span className={`text-[11.5px] font-bold whitespace-nowrap ${weatherInfo.hasUpcomingRain ? "text-[#35503C]" : "text-stone-600"}`}>
                         {weatherInfo.rainBarText || "☔ 0%"}
                       </span>
-                      {isWeatherLoading && <span className="ml-1 text-[11px] text-stone-600">갱신 중</span>}
+                      {isWeatherLoading && <span className="text-[10.5px] text-stone-400">갱신 중</span>}
                     </div>
-                    <div className="text-[12px] font-semibold text-stone-700 leading-tight truncate">
-                      미세 {weatherInfo.pm10}({weatherInfo.dust?.label || "-"}) · 초미세 {weatherInfo.pm25}
-                      {weatherError && <span className="ml-1 text-rose-700 font-bold">· 재시도 필요</span>}
+                    <div className="text-[11.5px] font-semibold text-stone-600 leading-tight flex items-center gap-1.5 flex-wrap">
+                      <span className="whitespace-nowrap">미세 {weatherInfo.pm10}</span>
+                      {weatherInfo.dust?.label && (
+                        <span className={`px-1.5 py-0.5 rounded-md text-[10px] font-extrabold border whitespace-nowrap ${
+                          weatherInfo.dust.label.includes("매우")
+                            ? "bg-rose-50 text-rose-700 border-rose-200"
+                            : weatherInfo.dust.label.includes("나쁨")
+                            ? "bg-amber-50 text-amber-800 border-amber-200"
+                            : weatherInfo.dust.label === "좋음"
+                            ? "bg-[#EEF3EE] text-[#35503C] border-[#C9D8CC]"
+                            : "bg-stone-100 text-stone-600 border-stone-200"
+                        }`}>
+                          {weatherInfo.dust.label}
+                        </span>
+                      )}
+                      <span className="text-stone-300">·</span>
+                      <span className="whitespace-nowrap">초미세 {weatherInfo.pm25}</span>
+                      {weatherError && <span className="text-rose-600 font-bold whitespace-nowrap">· 재시도</span>}
                     </div>
                   </>
                 ) : weatherError ? (
                   <span className="text-[11px] font-semibold text-rose-700">⚠️ 날씨 불러오기 실패 · 우측 버튼으로 재시도</span>
                 ) : (
-                  <span className="text-[11px] font-medium text-stone-700">서울 중구 날씨 불러오는 중...</span>
+                  <span className="text-[11px] font-medium text-stone-500">서울 중구 날씨 불러오는 중...</span>
                 )}
               </div>
               <div className="flex items-center gap-1 shrink-0">
-                <span className="text-[11.5px] font-bold text-stone-700 whitespace-nowrap">상세</span>
+                <span className="text-[11px] font-bold text-stone-500 whitespace-nowrap">상세</span>
                 <button
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation();
                     fetchSeoulJungGuWeather();
                   }}
-                  className="w-7 h-7 rounded-lg bg-white border border-stone-200 text-[11.5px] font-bold text-stone-700 hover:bg-stone-100 flex items-center justify-center shrink-0"
+                  className="w-7 h-7 rounded-lg bg-[#FAF8F3] border border-stone-200 text-[11.5px] font-bold text-stone-600 hover:bg-stone-100 flex items-center justify-center shrink-0"
                   aria-label="날씨 새로고침"
                 >
                   ↻
@@ -32344,11 +32431,11 @@ time: "", location: "",
                 })
               : null;
             return (
-              <div className="bg-white rounded-2xl border border-[#C9D8CC] shadow-sm overflow-hidden">
+              <div className="bg-white rounded-xl border border-stone-200/90 overflow-hidden">
                 <button
                   type="button"
                   onClick={() => setWorkflowPanelOpen((p) => ({ ...p, m08: !p.m08 }))}
-                  className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 bg-[#EEF3EE]/70 text-left"
+                  className="w-full px-3 py-1.5 flex items-center justify-between gap-2 bg-stone-50 hover:bg-stone-100/80 text-left transition"
                 >
                   <span className="text-[13px] font-black text-[#2F523E] min-w-0 truncate">
                     📊 식비 정밀 분석 (결제·소비원가·폐기·예산 분리)
@@ -33667,292 +33754,6 @@ time: "", location: "",
       ========================================== */}
       {activeTab === "schedule" && (!canViewTab("schedule") && !canViewTab("routines") ? renderLockedTabScreen("🗓️ 일정·루틴") : (
         <div className="px-3 pt-2.5 pb-4 space-y-2.5">
-          {/* M09: 일정 준비 작업 · 일정 날짜 이동 영향 미리보기 */}
-          {scheduleSubTab !== "routines" && canViewTab("schedule") && (
-            <div className="bg-white rounded-2xl border border-[#C9D8CC] shadow-sm overflow-hidden">
-              <button
-                type="button"
-                onClick={() => setWorkflowPanelOpen((p) => ({ ...p, m09: !p.m09 }))}
-                className="w-full px-3 py-2 flex items-center justify-between gap-2 bg-[#EEF3EE]/70 text-left"
-              >
-                <span className="text-[12.5px] font-black text-[#2F523E] whitespace-nowrap">
-                  🎒 일정 준비 목록 · 날짜 이동 영향 ({(workflowState.schedulePrepItems || []).length}건)
-                </span>
-                <span className="text-[11px] font-bold text-[#35503C] whitespace-nowrap shrink-0">{workflowPanelOpen.m09 ? "접기 ▾" : "펼치기 ▸"}</span>
-              </button>
-              {workflowPanelOpen.m09 && (
-                <div className="p-3 space-y-2 border-t border-stone-100">
-                  <div className="flex flex-wrap gap-1.5">
-                    <select
-                      value={m09PrepDraft.scheduleId}
-                      onChange={(e) => setM09PrepDraft((p) => ({ ...p, scheduleId: e.target.value }))}
-                      className="h-8 px-2 rounded-lg border border-stone-200 text-[11.5px] font-bold flex-1 min-w-0 truncate"
-                    >
-                      <option value="">연결할 일정 선택...</option>
-                      {schedules.filter((s) => !s.done).slice(0, 20).map((s) => (
-                        <option key={s.id} value={s.id}>{s.date} {s.title}</option>
-                      ))}
-                    </select>
-                    <input
-                      type="text"
-                      value={m09PrepDraft.title}
-                      onChange={(e) => setM09PrepDraft((p) => ({ ...p, title: e.target.value }))}
-                      placeholder="준비물/할 일 (예: 아기수첩)"
-                      className="h-8 px-2.5 rounded-lg border border-stone-200 text-[11.5px] font-semibold flex-1 min-w-[110px]"
-                    />
-                    <input
-                      type="number"
-                      inputMode="numeric"
-                      value={m09PrepDraft.travelMin}
-                      onChange={(e) => setM09PrepDraft((p) => ({ ...p, travelMin: e.target.value }))}
-                      placeholder="이동(분)"
-                      className="h-8 w-20 px-2 rounded-lg border border-stone-200 text-[11.5px] font-bold"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const sch = schedules.find((s) => s.id === m09PrepDraft.scheduleId);
-                        if (!sch || !m09PrepDraft.title.trim()) { showToast("일정과 준비물 내용을 입력해 주세요."); return; }
-                        const item = createPrepItem({
-                          title: m09PrepDraft.title,
-                          offsetMinutesBefore: Number(m09PrepDraft.offsetMin) || 60,
-                          dueDate: sch.date,
-                          assignee: m09PrepDraft.assignee || "공통",
-                          sourceScheduleId: sch.id,
-                          sourceVersion: sch.version || 1
-                        });
-                        saveWorkflowStatePatch({ schedulePrepItems: [item, ...(workflowState.schedulePrepItems || [])] }, "🎒 일정 준비 항목을 추가했습니다.");
-                        setM09PrepDraft((p) => ({ ...p, title: "" }));
-                      }}
-                      className="h-8 px-2.5 rounded-lg bg-[#3F624D] text-white text-[11px] font-extrabold whitespace-nowrap"
-                    >
-                      + 준비 추가
-                    </button>
-                  </div>
-                  {m09PrepDraft.scheduleId && (() => {
-                    const sch = schedules.find((s) => s.id === m09PrepDraft.scheduleId);
-                    const linkedPreps = (workflowState.schedulePrepItems || []).filter((p) => p.sourceLink?.sourceId === m09PrepDraft.scheduleId);
-                    return (
-                      <div className="space-y-1.5">
-                        <div className="flex flex-wrap items-center justify-between gap-1">
-                          <span className="text-[11px] font-bold text-stone-600">연결 준비 항목 {linkedPreps.length}건</span>
-                          {sch && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const nextDate = shiftKstDateStr(sch.date, 1);
-                                const impact = computeSchedulePrepImpact({
-                                  schedule: sch,
-                                  newDate: nextDate,
-                                  prepItems: workflowState.schedulePrepItems || [],
-                                  allSchedules: schedules,
-                                  travelMinutes: m09PrepDraft.travelMin ? Number(m09PrepDraft.travelMin) : null
-                                });
-                                setM09ShiftPreview({ schedule: sch, nextDate, impact });
-                              }}
-                              className="px-2 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-[10.5px] font-extrabold whitespace-nowrap"
-                            >
-                              📅 +1일 이동 영향 미리보기
-                            </button>
-                          )}
-                        </div>
-                        {linkedPreps.map((p) => (
-                          <div key={p.id} className="flex items-center justify-between gap-2 p-2 rounded-xl bg-[#FAF8F3] border border-stone-200 text-[11.5px]">
-                            <div className="min-w-0">
-                              <span className={p.done ? "line-through text-stone-400 font-bold" : "font-bold text-stone-800"}>{p.title}</span>
-                              <span className="ml-1.5 text-[10px] text-stone-500">마감 {p.dueDate} · {p.manuallyAdjusted ? "수동 조정됨" : "자동 연결"}</span>
-                            </div>
-                            <div className="flex items-center gap-1 shrink-0">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  const nextList = (workflowState.schedulePrepItems || []).map((x) => x.id === p.id ? { ...x, done: !x.done } : x);
-                                  saveWorkflowStatePatch({ schedulePrepItems: nextList });
-                                }}
-                                className="px-2 py-0.5 rounded bg-white border border-stone-300 text-[10px] font-bold whitespace-nowrap shrink-0"
-                              >
-                                {p.done ? "완료됨" : "체크"}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  const nextList = (workflowState.schedulePrepItems || []).map((x) => x.id === p.id ? { ...x, manuallyAdjusted: !x.manuallyAdjusted } : x);
-                                  saveWorkflowStatePatch({ schedulePrepItems: nextList });
-                                }}
-                                className="px-2 py-0.5 rounded bg-stone-100 text-[10px] font-bold text-stone-600 whitespace-nowrap shrink-0"
-                              >
-                                {p.manuallyAdjusted ? "자동복귀" : "수동고정"}
-                              </button>
-                            </div>
-                          </div>
-                        ))}
-                        {m09ShiftPreview && (
-                          <div className="p-2.5 rounded-xl bg-amber-50/80 border border-amber-200 space-y-1.5 text-[11px]">
-                            <div className="font-black text-amber-900">
-                              미리보기: '{m09ShiftPreview.schedule.title}' → {m09ShiftPreview.nextDate} (+1일)
-                            </div>
-                            <div>자동 이동 대상: {m09ShiftPreview.impact.autoMoveList.length}건 · 수동 조정 별도 검토: {m09ShiftPreview.impact.manualReviewList.length}건 · 담당자 겹침: {m09ShiftPreview.impact.overlaps.length}건</div>
-                            <div className="flex gap-1.5">
-                              <button
-                                type="button"
-                                onClick={async () => {
-                                  const autoIds = new Set(m09ShiftPreview.impact.autoMoveList.map((x) => x.id));
-                                  const nextPreps = (workflowState.schedulePrepItems || []).map((x) =>
-                                    autoIds.has(x.id) ? { ...x, dueDate: shiftKstDateStr(x.dueDate || m09ShiftPreview.schedule.date, 1) } : x
-                                  );
-                                  await saveWorkflowStatePatch({ schedulePrepItems: nextPreps }, `🎒 자동 연결 준비 항목 ${autoIds.size}건을 ${m09ShiftPreview.nextDate}로 이동했습니다.`);
-                                  setM09ShiftPreview(null);
-                                }}
-                                className="px-2.5 py-1 rounded-lg bg-[#3F624D] text-white font-extrabold"
-                              >
-                                선택 준비물 이동 적용
-                              </button>
-                              <button type="button" onClick={() => setM09ShiftPreview(null)} className="px-2 py-1 rounded-lg bg-white border border-stone-300 font-bold whitespace-nowrap shrink-0">닫기</button>
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })()}
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* M10: 이번 회차만 루틴 예외 조정 (담당자 · 시각 · 건너뜀 · 메모 — 원본 규칙·내일·과거 보존) */}
-          {scheduleSubTab === "routines" && canViewTab("routines") && (
-            <div className="bg-white rounded-2xl border border-[#C9D8CC] shadow-sm overflow-hidden">
-              <button
-                type="button"
-                onClick={() => setWorkflowPanelOpen((p) => ({ ...p, m10: !p.m10 }))}
-                className="w-full px-3 py-2 flex items-center justify-between gap-2 bg-[#EEF3EE]/70 text-left"
-              >
-                <span className="text-[12.5px] font-black text-[#2F523E] whitespace-nowrap">
-                  🔄 이번 회차만 예외 조정 (활성 예외 {Object.keys(workflowState.routineExceptions || {}).length}건)
-                </span>
-                <span className="text-[11px] font-bold text-[#35503C] whitespace-nowrap shrink-0">{workflowPanelOpen.m10 ? "접기 ▾" : "펼치기 ▸"}</span>
-              </button>
-              {workflowPanelOpen.m10 && (
-                <div className="p-3 space-y-2 border-t border-stone-100">
-                  <div className="text-[10.5px] font-semibold text-stone-500">
-                    선택한 날짜·회차에만 적용되며 기존 반복 규칙, 내일 일정, 과거 완료 이력은 변경되지 않습니다.
-                  </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
-                    <select
-                      value={m10ExceptionDraft.routineId}
-                      onChange={(e) => setM10ExceptionDraft((p) => ({ ...p, routineId: e.target.value }))}
-                      className="h-8 px-2 rounded-lg border border-stone-200 text-[11.5px] font-bold col-span-2"
-                    >
-                      <option value="">루틴 선택...</option>
-                      {familyRoutines.map((r) => (
-                        <option key={r.id} value={r.id}>{r.title} ({r.assignee || "공통"})</option>
-                      ))}
-                    </select>
-                    <input
-                      type="date"
-                      value={m10ExceptionDraft.dateStr}
-                      onChange={(e) => setM10ExceptionDraft((p) => ({ ...p, dateStr: e.target.value }))}
-                      className="h-8 px-2 rounded-lg border border-stone-200 text-[11.5px] font-bold"
-                    />
-                    <select
-                      value={m10ExceptionDraft.occurrence}
-                      onChange={(e) => setM10ExceptionDraft((p) => ({ ...p, occurrence: Number(e.target.value) || 1 }))}
-                      className="h-8 px-2 rounded-lg border border-stone-200 text-[11.5px] font-bold"
-                    >
-                      {[1, 2, 3, 4].map((o) => <option key={o} value={o}>{o}회차</option>)}
-                    </select>
-                    <input
-                      type="text"
-                      value={m10ExceptionDraft.assignee}
-                      onChange={(e) => setM10ExceptionDraft((p) => ({ ...p, assignee: e.target.value }))}
-                      placeholder="담당자 (예: 수혁)"
-                      className="h-8 px-2 rounded-lg border border-stone-200 text-[11.5px] font-semibold"
-                    />
-                    <input
-                      type="time"
-                      value={m10ExceptionDraft.scheduledTime}
-                      onChange={(e) => setM10ExceptionDraft((p) => ({ ...p, scheduledTime: e.target.value }))}
-                      className="h-8 px-2 rounded-lg border border-stone-200 text-[11.5px] font-bold"
-                    />
-                    <input
-                      type="text"
-                      value={m10ExceptionDraft.memo}
-                      onChange={(e) => setM10ExceptionDraft((p) => ({ ...p, memo: e.target.value }))}
-                      placeholder="예외 메모"
-                      className="h-8 px-2 rounded-lg border border-stone-200 text-[11.5px] font-semibold col-span-2"
-                    />
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (!m10ExceptionDraft.routineId) { showToast("예외를 적용할 루틴을 선택해 주세요."); return; }
-                        const exKey = makeRoutineExceptionKey(m10ExceptionDraft.routineId, m10ExceptionDraft.dateStr, m10ExceptionDraft.occurrence);
-                        const nextMap = {
-                          ...(workflowState.routineExceptions || {}),
-                          [exKey]: {
-                            routineId: m10ExceptionDraft.routineId,
-                            dateStr: m10ExceptionDraft.dateStr,
-                            occurrence: m10ExceptionDraft.occurrence,
-                            assignee: m10ExceptionDraft.assignee.trim(),
-                            scheduledTime: m10ExceptionDraft.scheduledTime,
-                            skipped: Boolean(m10ExceptionDraft.skipped),
-                            memo: m10ExceptionDraft.memo.trim(),
-                            updatedAtMs: Date.now()
-                          }
-                        };
-                        saveWorkflowStatePatch({ routineExceptions: nextMap }, "🔄 이번 회차만 예외를 저장했습니다 (원본 규칙 보존).");
-                      }}
-                      className="px-3 py-1.5 rounded-xl bg-[#3F624D] text-white text-[11px] font-extrabold whitespace-nowrap"
-                    >
-                      이번 회차만 저장
-                    </button>
-                    {m10ExceptionDraft.routineId && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const exKey = makeRoutineExceptionKey(m10ExceptionDraft.routineId, m10ExceptionDraft.dateStr, m10ExceptionDraft.occurrence);
-                          const nextMap = { ...(workflowState.routineExceptions || {}) };
-                          delete nextMap[exKey];
-                          saveWorkflowStatePatch({ routineExceptions: nextMap }, "↩️ 해당 회차 예외를 해제하고 원래 규칙으로 복원했습니다.");
-                        }}
-                        className="px-2.5 py-1.5 rounded-xl bg-stone-100 text-stone-700 text-[11px] font-bold whitespace-nowrap"
-                      >
-                        예외 해제
-                      </button>
-                    )}
-                  </div>
-                  {Object.entries(workflowState.routineExceptions || {}).length > 0 && (
-                    <div className="space-y-1 max-h-36 overflow-y-auto pt-1">
-                      {Object.entries(workflowState.routineExceptions || {}).map(([k, ex]) => {
-                        const rt = familyRoutines.find((r) => r.id === ex.routineId);
-                        return (
-                          <div key={k} className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-[#FAF8F3] border border-stone-200 text-[11px]">
-                            <span className="truncate font-bold text-stone-800">
-                              {ex.dateStr} {ex.occurrence}회차 · {rt?.title || ex.routineId} → {ex.assignee || "기존"} {ex.scheduledTime || ""} {ex.memo ? `(${ex.memo})` : ""}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const nextMap = { ...(workflowState.routineExceptions || {}) };
-                                delete nextMap[k];
-                                saveWorkflowStatePatch({ routineExceptions: nextMap }, "예외가 해제되었습니다.");
-                              }}
-                              className="text-rose-600 font-extrabold whitespace-nowrap shrink-0"
-                            >
-                              해제
-                            </button>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
-
-
           <div className="grid grid-cols-4 gap-1 bg-stone-100 p-1 rounded-2xl">
             <button
               type="button"
@@ -34255,10 +34056,10 @@ time: "", location: "",
                           <button
                             type="button"
                             onClick={() => openScheduleBatchModal("add")}
-                            className="px-2 py-1.5 rounded-xl bg-[#EEF3EE] hover:bg-[#DFE9E0] text-[#35503C] border border-[#C9D8CC] text-[11px] font-extrabold whitespace-nowrap shrink-0"
+                            className="px-1.5 py-1 rounded-xl bg-[#EEF3EE] hover:bg-[#DFE9E0] text-[#35503C] border border-[#C9D8CC] text-[10.5px] font-extrabold whitespace-nowrap shrink-0"
                             title="특정 일자 일정·할 일 일괄 추가·수정·삭제"
                           >
-                            ☑️ 일괄
+                            일괄
                           </button>
                         )}
                         <button
@@ -37316,6 +37117,293 @@ time: "", location: "",
               </div>
             );
           })())}
+          {/* 보조 도구 (일정 준비물 · 루틴 회차 예외 — 하단 소형 버튼) */}
+          <div className="pt-1">
+          {/* M09: 일정 준비 작업 · 일정 날짜 이동 영향 미리보기 */}
+          {scheduleSubTab !== "routines" && canViewTab("schedule") && (
+            <div className="pt-1">
+              <button
+                type="button"
+                onClick={() => setWorkflowPanelOpen((p) => ({ ...p, m09: !p.m09 }))}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-stone-50 hover:bg-stone-100 border border-stone-200 text-left transition"
+              >
+                <span className="text-[10.5px] font-bold text-stone-600 whitespace-nowrap">
+                  🎒 준비물·이동영향 ({(workflowState.schedulePrepItems || []).length})
+                </span>
+                <span className="text-[10px] font-bold text-stone-400 whitespace-nowrap shrink-0">{workflowPanelOpen.m09 ? "접기 ▾" : "펼치기 ▸"}</span>
+              </button>
+              {workflowPanelOpen.m09 && (
+                <div className="mt-1.5 p-3 space-y-2 bg-white rounded-2xl border border-stone-200 shadow-sm">
+                  <div className="flex flex-wrap gap-1.5">
+                    <select
+                      value={m09PrepDraft.scheduleId}
+                      onChange={(e) => setM09PrepDraft((p) => ({ ...p, scheduleId: e.target.value }))}
+                      className="h-8 px-2 rounded-lg border border-stone-200 text-[11.5px] font-bold flex-1 min-w-0 truncate"
+                    >
+                      <option value="">연결할 일정 선택...</option>
+                      {schedules.filter((s) => !s.done).slice(0, 20).map((s) => (
+                        <option key={s.id} value={s.id}>{s.date} {s.title}</option>
+                      ))}
+                    </select>
+                    <input
+                      type="text"
+                      value={m09PrepDraft.title}
+                      onChange={(e) => setM09PrepDraft((p) => ({ ...p, title: e.target.value }))}
+                      placeholder="준비물/할 일 (예: 아기수첩)"
+                      className="h-8 px-2.5 rounded-lg border border-stone-200 text-[11.5px] font-semibold flex-1 min-w-[110px]"
+                    />
+                    <input
+                      type="number"
+                      inputMode="numeric"
+                      value={m09PrepDraft.travelMin}
+                      onChange={(e) => setM09PrepDraft((p) => ({ ...p, travelMin: e.target.value }))}
+                      placeholder="이동(분)"
+                      className="h-8 w-20 px-2 rounded-lg border border-stone-200 text-[11.5px] font-bold"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const sch = schedules.find((s) => s.id === m09PrepDraft.scheduleId);
+                        if (!sch || !m09PrepDraft.title.trim()) { showToast("일정과 준비물 내용을 입력해 주세요."); return; }
+                        const item = createPrepItem({
+                          title: m09PrepDraft.title,
+                          offsetMinutesBefore: Number(m09PrepDraft.offsetMin) || 60,
+                          dueDate: sch.date,
+                          assignee: m09PrepDraft.assignee || "공통",
+                          sourceScheduleId: sch.id,
+                          sourceVersion: sch.version || 1
+                        });
+                        saveWorkflowStatePatch({ schedulePrepItems: [item, ...(workflowState.schedulePrepItems || [])] }, "🎒 일정 준비 항목을 추가했습니다.");
+                        setM09PrepDraft((p) => ({ ...p, title: "" }));
+                      }}
+                      className="h-8 px-2.5 rounded-lg bg-[#3F624D] text-white text-[11px] font-extrabold whitespace-nowrap"
+                    >
+                      + 준비 추가
+                    </button>
+                  </div>
+                  {m09PrepDraft.scheduleId && (() => {
+                    const sch = schedules.find((s) => s.id === m09PrepDraft.scheduleId);
+                    const linkedPreps = (workflowState.schedulePrepItems || []).filter((p) => p.sourceLink?.sourceId === m09PrepDraft.scheduleId);
+                    return (
+                      <div className="space-y-1.5">
+                        <div className="flex flex-wrap items-center justify-between gap-1">
+                          <span className="text-[11px] font-bold text-stone-600">연결 준비 항목 {linkedPreps.length}건</span>
+                          {sch && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const nextDate = shiftKstDateStr(sch.date, 1);
+                                const impact = computeSchedulePrepImpact({
+                                  schedule: sch,
+                                  newDate: nextDate,
+                                  prepItems: workflowState.schedulePrepItems || [],
+                                  allSchedules: schedules,
+                                  travelMinutes: m09PrepDraft.travelMin ? Number(m09PrepDraft.travelMin) : null
+                                });
+                                setM09ShiftPreview({ schedule: sch, nextDate, impact });
+                              }}
+                              className="px-2 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-[10.5px] font-extrabold whitespace-nowrap"
+                            >
+                              📅 +1일 이동 영향 미리보기
+                            </button>
+                          )}
+                        </div>
+                        {linkedPreps.map((p) => (
+                          <div key={p.id} className="flex items-center justify-between gap-2 p-2 rounded-xl bg-[#FAF8F3] border border-stone-200 text-[11.5px]">
+                            <div className="min-w-0">
+                              <span className={p.done ? "line-through text-stone-400 font-bold" : "font-bold text-stone-800"}>{p.title}</span>
+                              <span className="ml-1.5 text-[10px] text-stone-500">마감 {p.dueDate} · {p.manuallyAdjusted ? "수동 조정됨" : "자동 연결"}</span>
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const nextList = (workflowState.schedulePrepItems || []).map((x) => x.id === p.id ? { ...x, done: !x.done } : x);
+                                  saveWorkflowStatePatch({ schedulePrepItems: nextList });
+                                }}
+                                className="px-2 py-0.5 rounded bg-white border border-stone-300 text-[10px] font-bold whitespace-nowrap shrink-0"
+                              >
+                                {p.done ? "완료됨" : "체크"}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const nextList = (workflowState.schedulePrepItems || []).map((x) => x.id === p.id ? { ...x, manuallyAdjusted: !x.manuallyAdjusted } : x);
+                                  saveWorkflowStatePatch({ schedulePrepItems: nextList });
+                                }}
+                                className="px-2 py-0.5 rounded bg-stone-100 text-[10px] font-bold text-stone-600 whitespace-nowrap shrink-0"
+                              >
+                                {p.manuallyAdjusted ? "자동복귀" : "수동고정"}
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                        {m09ShiftPreview && (
+                          <div className="p-2.5 rounded-xl bg-amber-50/80 border border-amber-200 space-y-1.5 text-[11px]">
+                            <div className="font-black text-amber-900">
+                              미리보기: '{m09ShiftPreview.schedule.title}' → {m09ShiftPreview.nextDate} (+1일)
+                            </div>
+                            <div>자동 이동 대상: {m09ShiftPreview.impact.autoMoveList.length}건 · 수동 조정 별도 검토: {m09ShiftPreview.impact.manualReviewList.length}건 · 담당자 겹침: {m09ShiftPreview.impact.overlaps.length}건</div>
+                            <div className="flex gap-1.5">
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const autoIds = new Set(m09ShiftPreview.impact.autoMoveList.map((x) => x.id));
+                                  const nextPreps = (workflowState.schedulePrepItems || []).map((x) =>
+                                    autoIds.has(x.id) ? { ...x, dueDate: shiftKstDateStr(x.dueDate || m09ShiftPreview.schedule.date, 1) } : x
+                                  );
+                                  await saveWorkflowStatePatch({ schedulePrepItems: nextPreps }, `🎒 자동 연결 준비 항목 ${autoIds.size}건을 ${m09ShiftPreview.nextDate}로 이동했습니다.`);
+                                  setM09ShiftPreview(null);
+                                }}
+                                className="px-2.5 py-1 rounded-lg bg-[#3F624D] text-white font-extrabold"
+                              >
+                                선택 준비물 이동 적용
+                              </button>
+                              <button type="button" onClick={() => setM09ShiftPreview(null)} className="px-2 py-1 rounded-lg bg-white border border-stone-300 font-bold whitespace-nowrap shrink-0">닫기</button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* M10: 이번 회차만 루틴 예외 조정 (담당자 · 시각 · 건너뜀 · 메모 — 원본 규칙·내일·과거 보존) */}
+          {scheduleSubTab === "routines" && canViewTab("routines") && (
+            <div className="pt-1">
+              <button
+                type="button"
+                onClick={() => setWorkflowPanelOpen((p) => ({ ...p, m10: !p.m10 }))}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-stone-50 hover:bg-stone-100 border border-stone-200 text-left transition"
+              >
+                <span className="text-[10.5px] font-bold text-stone-600 whitespace-nowrap">
+                  🔄 이번회차 예외 ({Object.keys(workflowState.routineExceptions || {}).length})
+                </span>
+                <span className="text-[10px] font-bold text-stone-400 whitespace-nowrap shrink-0">{workflowPanelOpen.m10 ? "접기 ▾" : "펼치기 ▸"}</span>
+              </button>
+              {workflowPanelOpen.m10 && (
+                <div className="mt-1.5 p-3 space-y-2 bg-white rounded-2xl border border-stone-200 shadow-sm">
+                  <div className="text-[10.5px] font-semibold text-stone-500">
+                    선택한 날짜·회차에만 적용되며 기존 반복 규칙, 내일 일정, 과거 완료 이력은 변경되지 않습니다.
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                    <select
+                      value={m10ExceptionDraft.routineId}
+                      onChange={(e) => setM10ExceptionDraft((p) => ({ ...p, routineId: e.target.value }))}
+                      className="h-8 px-2 rounded-lg border border-stone-200 text-[11.5px] font-bold col-span-2"
+                    >
+                      <option value="">루틴 선택...</option>
+                      {familyRoutines.map((r) => (
+                        <option key={r.id} value={r.id}>{r.title} ({r.assignee || "공통"})</option>
+                      ))}
+                    </select>
+                    <input
+                      type="date"
+                      value={m10ExceptionDraft.dateStr}
+                      onChange={(e) => setM10ExceptionDraft((p) => ({ ...p, dateStr: e.target.value }))}
+                      className="h-8 px-2 rounded-lg border border-stone-200 text-[11.5px] font-bold"
+                    />
+                    <select
+                      value={m10ExceptionDraft.occurrence}
+                      onChange={(e) => setM10ExceptionDraft((p) => ({ ...p, occurrence: Number(e.target.value) || 1 }))}
+                      className="h-8 px-2 rounded-lg border border-stone-200 text-[11.5px] font-bold"
+                    >
+                      {[1, 2, 3, 4].map((o) => <option key={o} value={o}>{o}회차</option>)}
+                    </select>
+                    <input
+                      type="text"
+                      value={m10ExceptionDraft.assignee}
+                      onChange={(e) => setM10ExceptionDraft((p) => ({ ...p, assignee: e.target.value }))}
+                      placeholder="담당자 (예: 수혁)"
+                      className="h-8 px-2 rounded-lg border border-stone-200 text-[11.5px] font-semibold"
+                    />
+                    <input
+                      type="time"
+                      value={m10ExceptionDraft.scheduledTime}
+                      onChange={(e) => setM10ExceptionDraft((p) => ({ ...p, scheduledTime: e.target.value }))}
+                      className="h-8 px-2 rounded-lg border border-stone-200 text-[11.5px] font-bold"
+                    />
+                    <input
+                      type="text"
+                      value={m10ExceptionDraft.memo}
+                      onChange={(e) => setM10ExceptionDraft((p) => ({ ...p, memo: e.target.value }))}
+                      placeholder="예외 메모"
+                      className="h-8 px-2 rounded-lg border border-stone-200 text-[11.5px] font-semibold col-span-2"
+                    />
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!m10ExceptionDraft.routineId) { showToast("예외를 적용할 루틴을 선택해 주세요."); return; }
+                        const exKey = makeRoutineExceptionKey(m10ExceptionDraft.routineId, m10ExceptionDraft.dateStr, m10ExceptionDraft.occurrence);
+                        const nextMap = {
+                          ...(workflowState.routineExceptions || {}),
+                          [exKey]: {
+                            routineId: m10ExceptionDraft.routineId,
+                            dateStr: m10ExceptionDraft.dateStr,
+                            occurrence: m10ExceptionDraft.occurrence,
+                            assignee: m10ExceptionDraft.assignee.trim(),
+                            scheduledTime: m10ExceptionDraft.scheduledTime,
+                            skipped: Boolean(m10ExceptionDraft.skipped),
+                            memo: m10ExceptionDraft.memo.trim(),
+                            updatedAtMs: Date.now()
+                          }
+                        };
+                        saveWorkflowStatePatch({ routineExceptions: nextMap }, "🔄 이번 회차만 예외를 저장했습니다 (원본 규칙 보존).");
+                      }}
+                      className="px-3 py-1.5 rounded-xl bg-[#3F624D] text-white text-[11px] font-extrabold whitespace-nowrap"
+                    >
+                      이번 회차만 저장
+                    </button>
+                    {m10ExceptionDraft.routineId && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const exKey = makeRoutineExceptionKey(m10ExceptionDraft.routineId, m10ExceptionDraft.dateStr, m10ExceptionDraft.occurrence);
+                          const nextMap = { ...(workflowState.routineExceptions || {}) };
+                          delete nextMap[exKey];
+                          saveWorkflowStatePatch({ routineExceptions: nextMap }, "↩️ 해당 회차 예외를 해제하고 원래 규칙으로 복원했습니다.");
+                        }}
+                        className="px-2.5 py-1.5 rounded-xl bg-stone-100 text-stone-700 text-[11px] font-bold whitespace-nowrap"
+                      >
+                        예외 해제
+                      </button>
+                    )}
+                  </div>
+                  {Object.entries(workflowState.routineExceptions || {}).length > 0 && (
+                    <div className="space-y-1 max-h-36 overflow-y-auto pt-1">
+                      {Object.entries(workflowState.routineExceptions || {}).map(([k, ex]) => {
+                        const rt = familyRoutines.find((r) => r.id === ex.routineId);
+                        return (
+                          <div key={k} className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-[#FAF8F3] border border-stone-200 text-[11px]">
+                            <span className="truncate font-bold text-stone-800">
+                              {ex.dateStr} {ex.occurrence}회차 · {rt?.title || ex.routineId} → {ex.assignee || "기존"} {ex.scheduledTime || ""} {ex.memo ? `(${ex.memo})` : ""}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const nextMap = { ...(workflowState.routineExceptions || {}) };
+                                delete nextMap[k];
+                                saveWorkflowStatePatch({ routineExceptions: nextMap }, "예외가 해제되었습니다.");
+                              }}
+                              className="text-rose-600 font-extrabold whitespace-nowrap shrink-0"
+                            >
+                              해제
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+          </div>
         </div>
       ))}
 
@@ -38255,11 +38343,11 @@ time: "", location: "",
       {activeTab === "shopping" && (!canViewTab("shopping") ? renderLockedTabScreen("🛒 장보기") : (
         <div className="p-4 space-y-4">
           {/* M05: 부분 구매 · 배송 대기 · 회차별 관리 · 멱등 입고 */}
-          <div className="bg-white rounded-2xl border border-[#C9D8CC] shadow-sm overflow-hidden">
+          <div className="bg-white rounded-xl border border-stone-200/90 overflow-hidden">
             <button
               type="button"
               onClick={() => setWorkflowPanelOpen((p) => ({ ...p, m05: !p.m05 }))}
-              className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 bg-[#EEF3EE]/70 text-left"
+              className="w-full px-3 py-1.5 flex items-center justify-between gap-2 bg-stone-50 hover:bg-stone-100/80 text-left transition"
             >
               <span className="text-[13px] font-black text-[#2F523E] whitespace-nowrap">
                 📦 부분 구매 · 배송 대기 · 입고 관리 ({shoppingList.filter((s) => normalizeShoppingPurchaseItem(s).pendingDeliveryQty > 0).length}건 배송대기)
@@ -38402,7 +38490,7 @@ time: "", location: "",
                   type="button"
                   onClick={handleQuickParseShopping}
                   disabled={isQuickParsingShopping}
-                  className="w-full py-2 rounded-xl bg-stone-900 hover:bg-stone-800 text-white text-[13px] font-extrabold flex items-center justify-center gap-1.5"
+                  className="w-full py-2 rounded-xl bg-[#3F624D] hover:bg-[#324E3D] text-white text-[13px] font-extrabold flex items-center justify-center gap-1.5"
                 >
                   {isQuickParsingShopping ? "분석 중..." : "⚡ 자동 분석해서 담기"}
                 </button>
@@ -38944,11 +39032,11 @@ time: "", location: "",
       {activeTab === "notices" && (!canViewTab("notices") ? renderLockedTabScreen("📌 가족공지") : (
         <div className="p-4 space-y-4">
           {/* M14: 가족공지 — 유형별 확인(본인만) · 업무 완료 분리 · 간단 투표 */}
-          <div className="bg-white rounded-2xl border border-[#C9D8CC] shadow-sm overflow-hidden">
+          <div className="bg-white rounded-xl border border-stone-200/90 overflow-hidden">
             <button
               type="button"
               onClick={() => setWorkflowPanelOpen((p) => ({ ...p, m14: !p.m14 }))}
-              className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 bg-[#EEF3EE]/70 text-left"
+              className="w-full px-3 py-1.5 flex items-center justify-between gap-2 bg-stone-50 hover:bg-stone-100/80 text-left transition"
             >
               <span className="text-[13px] font-black text-[#2F523E] truncate min-w-0">
                 ✅ 공지 확인 · 투표 ({notices.filter((n) => !n.done).length}건)
@@ -39512,11 +39600,11 @@ time: "", location: "",
       {activeTab === "ai" && (!canViewTab("ai") ? renderLockedTabScreen("✨ AI추천") : (
         <div className="p-4 space-y-4">
           {/* M07: AI 비교 — 재고 우선 / 짧은 조리 / 설거지 적게 3안 비교 */}
-          <div className="bg-white rounded-2xl border border-[#C9D8CC] shadow-sm overflow-hidden">
+          <div className="bg-white rounded-xl border border-stone-200/90 overflow-hidden">
             <button
               type="button"
               onClick={() => setWorkflowPanelOpen((p) => ({ ...p, m07: !p.m07 }))}
-              className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 bg-[#EEF3EE]/70 text-left"
+              className="w-full px-3 py-1.5 flex items-center justify-between gap-2 bg-stone-50 hover:bg-stone-100/80 text-left transition"
             >
               <span className="text-[13px] font-black text-[#2F523E] whitespace-nowrap">
                 ⚖️ AI 3안 전략 비교 (재고 우선 · 짧은 조리 · 설거지 적게)
@@ -40206,7 +40294,7 @@ time: "", location: "",
               type="button"
               onClick={handleRunAiRecommend}
               disabled={isAiLoading}
-              className="w-full py-3 rounded-2xl bg-stone-900 hover:bg-stone-800 text-white font-black text-[13.5px] flex items-center justify-center gap-2 shadow-md"
+              className="w-full py-3 rounded-2xl bg-[#3F624D] hover:bg-[#324E3D] text-white font-black text-[13.5px] flex items-center justify-center gap-2 shadow-md"
             >
               {isAiLoading ? (
                 <>
@@ -40456,7 +40544,7 @@ time: "", location: "",
                   type="button"
                   onClick={handleGeneratePlatingExampleImage}
                   disabled={isPlatingImageLoading}
-                  className="w-full py-2.5 px-3 rounded-xl bg-stone-900 hover:bg-stone-800 text-white text-[13.5px] font-extrabold flex items-center justify-center gap-1.5 shadow-sm"
+                  className="w-full py-2.5 px-3 rounded-xl bg-[#3F624D] hover:bg-[#324E3D] text-white text-[13.5px] font-extrabold flex items-center justify-center gap-1.5 shadow-sm"
                 >
                   {isPlatingImageLoading ? (
                     <>
@@ -40533,11 +40621,11 @@ time: "", location: "",
         return (
           <div className="space-y-3">
             {/* M16: 나들이 조건 비교 · 다회차 방문 기록 & 회고 (과거 방문 덮어쓰기 방지) */}
-            <div className="bg-white rounded-2xl border border-[#C9D8CC] shadow-sm overflow-hidden">
+            <div className="bg-white rounded-xl border border-stone-200/90 overflow-hidden">
               <button
                 type="button"
                 onClick={() => setWorkflowPanelOpen((p) => ({ ...p, m16: !p.m16 }))}
-                className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 bg-[#EEF3EE]/70 text-left"
+                className="w-full px-3 py-1.5 flex items-center justify-between gap-2 bg-stone-50 hover:bg-stone-100/80 text-left transition"
               >
                 <span className="text-[13px] font-black text-[#2F523E] truncate min-w-0">
                   🚗 나들이 조건 비교 · 방문 회차 & 회고
@@ -40701,7 +40789,7 @@ time: "", location: "",
                 <button
                   type="button"
                   onClick={() => openBucketAddModal(null)}
-                  className="px-3 py-1.5 rounded-xl bg-stone-900 hover:bg-stone-800 text-white text-[12px] font-extrabold whitespace-nowrap shrink-0 flex items-center gap-1 shadow-sm"
+                  className="px-3 py-1.5 rounded-xl bg-[#3F624D] hover:bg-[#324E3D] text-white text-[12px] font-extrabold whitespace-nowrap shrink-0 flex items-center gap-1 shadow-sm"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   <span>장소 추가</span>
@@ -41259,11 +41347,11 @@ time: "", location: "",
               <>
             {/* M17: 살림수첩 — 물건 대여/반납(원래 위치 보존) · 소모품 교체 & 장보기 중복 확인 */}
             {houseSubTab !== "car" && (
-              <div className="bg-white rounded-2xl border border-[#C9D8CC] shadow-sm overflow-hidden">
+              <div className="bg-white rounded-xl border border-stone-200/90 overflow-hidden">
                 <button
                   type="button"
                   onClick={() => setWorkflowPanelOpen((p) => ({ ...p, m17: !p.m17 }))}
-                  className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 bg-[#EEF3EE]/70 text-left"
+                  className="w-full px-3 py-1.5 flex items-center justify-between gap-2 bg-stone-50 hover:bg-stone-100/80 text-left transition"
                 >
                   <span className="text-[13px] font-black text-[#2F523E] truncate min-w-0">
                     📦 대여·반납 ({houseItems.filter((h) => h.itemStatus === "대여중").length}건) · 소모품
@@ -41400,11 +41488,11 @@ time: "", location: "",
               <>
             {/* M18: 차량관리 — 정비 견적 비교 · 예약 · 실제 결제 분리 (견적액이 실제 유지비에 섞이지 않음) */}
             {houseSubTab === "car" && (
-              <div className="bg-white rounded-2xl border border-[#C9D8CC] shadow-sm overflow-hidden">
+              <div className="bg-white rounded-xl border border-stone-200/90 overflow-hidden">
                 <button
                   type="button"
                   onClick={() => setWorkflowPanelOpen((p) => ({ ...p, m18: !p.m18 }))}
-                  className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 bg-[#EEF3EE]/70 text-left"
+                  className="w-full px-3 py-1.5 flex items-center justify-between gap-2 bg-stone-50 hover:bg-stone-100/80 text-left transition"
                 >
                   <span className="text-[13px] font-black text-[#2F523E] truncate min-w-0">
                     🔧 정비 견적 · 실결제 ({(workflowState.carQuoteCases || []).length}건)
@@ -43839,11 +43927,11 @@ time: "", location: "",
             {personalSubTab === "secret" && (
               <>
             {/* M19: 개인 프로젝트 · 근거 추적 노트 질의 (본인 UID 완전 격리) */}
-            <div className="bg-white rounded-2xl border border-[#C9D8CC] shadow-sm overflow-hidden">
+            <div className="bg-white rounded-xl border border-stone-200/90 overflow-hidden">
               <button
                 type="button"
                 onClick={() => setWorkflowPanelOpen((p) => ({ ...p, m19: !p.m19 }))}
-                className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 bg-[#EEF3EE]/70 text-left"
+                className="w-full px-3 py-1.5 flex items-center justify-between gap-2 bg-stone-50 hover:bg-stone-100/80 text-left transition"
               >
                 <span className="text-[13px] font-black text-[#2F523E] truncate min-w-0">
                   🔒 개인 프로젝트 ({personalProjects.length}) · 근거 찾기
@@ -43936,11 +44024,11 @@ time: "", location: "",
             {personalSubTab === "body" && (
               <>
             {/* M20: 체성분 — 동일 측정 조건 필터 · 이동 평균(결측일 0채움 없음) · 생활기록 대조 */}
-            <div className="bg-white rounded-2xl border border-[#C9D8CC] shadow-sm overflow-hidden">
+            <div className="bg-white rounded-xl border border-stone-200/90 overflow-hidden">
               <button
                 type="button"
                 onClick={() => setWorkflowPanelOpen((p) => ({ ...p, m20: !p.m20 }))}
-                className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 bg-[#EEF3EE]/70 text-left"
+                className="w-full px-3 py-1.5 flex items-center justify-between gap-2 bg-stone-50 hover:bg-stone-100/80 text-left transition"
               >
                 <span className="text-[13px] font-black text-[#2F523E] truncate min-w-0">
                   ⚖️ 체성분 조건 · 이동평균 · 생활 대조
@@ -45929,15 +46017,162 @@ time: "", location: "",
                     </div>
                   ) : (
                     <>
+                      {/* 🎯 몸무게 · 체지방 목표 달성률 & 동기부여 트래커 카드 */}
+                      {(() => {
+                        const weightProg = computeBodyGoalProgress(sortedLogs, personalBodyGoal?.weight, "weight");
+                        const fatProg = computeBodyGoalProgress(sortedLogs, personalBodyGoal?.bodyFatPct, "bodyFatPct");
+                        const mainProg = weightProg || fatProg;
+                        if (!mainProg) return null;
+                        const mainUnit = mainProg.metricId === "weight" ? "kg" : "%";
+                        const mainTitle = mainProg.metricId === "weight" ? "몸무게 목표 달성률" : "체지방률 목표 달성률";
+                        const copySummary = () => {
+                          const lines = [
+                            `🎯 ${mainTitle}: ${mainProg.progressPct}% 달성!`,
+                            `• 시작 ${mainProg.startVal.toFixed(2)}${mainUnit} → 현재 ${mainProg.currentVal.toFixed(2)}${mainUnit} (목표 ${mainProg.goalVal}${mainUnit})`,
+                            `• 지금까지 ${mainProg.achieved > 0 ? (mainProg.isLossGoal ? `-${mainProg.achieved}` : `+${mainProg.achieved}`) : "0"}${mainUnit} 변화 · 목표까지 ${mainProg.remaining.toFixed(2)}${mainUnit} 남음`,
+                            ...(mainProg.nextMilestone ? [`• 다음 마일스톤: ${mainProg.nextMilestone.label}까지 ${mainProg.nextMilestone.remain}${mainUnit}`] : []),
+                            ...(mainProg.weeklyRate && mainProg.estReachDate ? [`• 현재 페이스(주 ${mainProg.weeklyRate}${mainUnit}) 기준 예상 도달: 약 ${mainProg.estWeeks}주 뒤(${mainProg.estReachDate})`] : [])
+                          ];
+                          copyTextSafe(lines.join("\n"), "🎯 목표 달성 현황을 복사했습니다!");
+                        };
+                        return (
+                          <div className="bg-white rounded-2xl border border-[#C9D8CC] p-3.5 space-y-2.5 shadow-sm">
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="text-[12px] font-black text-[#2F523E]">🎯 {mainTitle}</span>
+                                  {mainProg.isAllTimeBest && (
+                                    <span className="px-1.5 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-extrabold whitespace-nowrap">
+                                      🏆 역대 최저 경신!
+                                    </span>
+                                  )}
+                                  {mainProg.isGoalReached && (
+                                    <span className="px-1.5 py-0.5 rounded-md bg-[#3F624D] text-white text-[10px] font-extrabold whitespace-nowrap">
+                                      🎉 목표 달성!
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="text-[11px] font-bold text-stone-600 mt-0.5">{mainProg.motivationLine}</p>
+                              </div>
+                              <div className="text-right shrink-0">
+                                <div className="text-[20px] font-black text-[#3F624D] leading-none tabular-nums">
+                                  {mainProg.progressPct}<span className="text-[12px] font-extrabold ml-0.5">%</span>
+                                </div>
+                                <div className="text-[10px] font-bold text-stone-400 mt-0.5 whitespace-nowrap">
+                                  {mainProg.isGoalReached ? "달성 완료" : `${mainProg.remaining.toFixed(2)}${mainUnit} 남음`}
+                                </div>
+                              </div>
+                            </div>
+
+                            {/* 진행률 바 + 25/50/75/100% 마일스톤 */}
+                            <div className="space-y-1.5">
+                              <div className="relative h-3 rounded-full bg-[#EEF3EE] overflow-hidden border border-[#C9D8CC]/70">
+                                <div
+                                  className="h-full rounded-full bg-gradient-to-r from-[#5E846C] to-[#3F624D] transition-all duration-500"
+                                  style={{ width: `${Math.max(mainProg.progressPct > 0 ? 4 : 0, mainProg.progressPct)}%` }}
+                                />
+                                {[25, 50, 75].map((tick) => (
+                                  <span
+                                    key={tick}
+                                    className="absolute top-0 bottom-0 w-px bg-white/70"
+                                    style={{ left: `${tick}%` }}
+                                  />
+                                ))}
+                              </div>
+                              <div className="flex items-center justify-between text-[10px] font-extrabold text-stone-500 gap-1">
+                                <span className="whitespace-nowrap">시작 {mainProg.startVal.toFixed(1)}{mainUnit}</span>
+                                <div className="flex items-center gap-1">
+                                  {mainProg.milestones.map((ms) => (
+                                    <span
+                                      key={ms.pct}
+                                      className={`px-1 py-0.5 rounded text-[10px] font-black whitespace-nowrap ${
+                                        ms.reached ? "bg-[#EEF3EE] text-[#35503C]" : "text-stone-400"
+                                      }`}
+                                    >
+                                      {ms.pct === 100 ? (ms.reached ? "🎯✓" : "🎯") : `${ms.pct}%${ms.reached ? "✓" : ""}`}
+                                    </span>
+                                  ))}
+                                </div>
+                                <span className="text-[#35503C] whitespace-nowrap">목표 {mainProg.goalVal}{mainUnit}</span>
+                              </div>
+                            </div>
+
+                            {/* 동기부여 실데이터 인사이트 칩 */}
+                            <div className="flex flex-wrap gap-1.5">
+                              <span className="px-2 py-1 rounded-lg bg-[#FAF8F3] border border-stone-200 text-[10.5px] font-extrabold text-stone-700 whitespace-nowrap">
+                                ✨ 누적 {mainProg.achieved > 0 ? (mainProg.isLossGoal ? `-${mainProg.achieved.toFixed(2)}` : `+${mainProg.achieved.toFixed(2)}`) : "0"}{mainUnit}
+                              </span>
+                              {mainProg.nextMilestone && !mainProg.isGoalReached && (
+                                <span className="px-2 py-1 rounded-lg bg-[#EEF3EE] border border-[#C9D8CC] text-[10.5px] font-extrabold text-[#2F523E] whitespace-nowrap">
+                                  🏁 {mainProg.nextMilestone.label}까지 {mainProg.nextMilestone.remain}{mainUnit}!
+                                </span>
+                              )}
+                              {mainProg.recent7dDelta !== null && (
+                                <span className="px-2 py-1 rounded-lg bg-[#FAF8F3] border border-stone-200 text-[10.5px] font-bold text-stone-600 whitespace-nowrap">
+                                  📅 최근 7일 {mainProg.recent7dDelta > 0 ? `+${mainProg.recent7dDelta}` : mainProg.recent7dDelta}{mainUnit}
+                                </span>
+                              )}
+                              {mainProg.weeklyRate && mainProg.estReachDate && (
+                                <span className="px-2 py-1 rounded-lg bg-[#FAF8F3] border border-stone-200 text-[10.5px] font-bold text-stone-600 whitespace-nowrap">
+                                  📈 주당 {mainProg.weeklyRate}{mainUnit} 페이스 · 약 {mainProg.estWeeks}주 뒤({mainProg.estReachDate.slice(5)}) 예상
+                                </span>
+                              )}
+                            </div>
+
+                            {/* 체지방률 목표도 함께 설정된 경우 보조 미니 바 */}
+                            {weightProg && fatProg && (
+                              <div className="pt-1.5 border-t border-stone-100 flex items-center gap-2 text-[10.5px]">
+                                <span className="font-extrabold text-stone-600 whitespace-nowrap">체지방 목표 {fatProg.goalVal}%</span>
+                                <div className="flex-1 h-1.5 rounded-full bg-stone-100 overflow-hidden">
+                                  <div className="h-full rounded-full bg-[#3F624D]" style={{ width: `${fatProg.progressPct}%` }} />
+                                </div>
+                                <span className="font-black text-[#35503C] whitespace-nowrap">{fatProg.progressPct}%</span>
+                              </div>
+                            )}
+
+                            {/* 1탭 공유 & 메뉴 연계 */}
+                            <div className="flex items-center justify-between gap-1.5 pt-1 border-t border-stone-100">
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => { setPersonalSubTab("care"); savePersonalDataToCloud({ personalUiPrefs: { subTab: "care", selfCareHistoryDays, workoutVideoCatFilter, bodyMetricId, bodyRangeDays, showAllBodyMetrics } }); }}
+                                  className="px-2 py-1 rounded-lg bg-[#FAF8F3] hover:bg-stone-100 border border-stone-200 text-[10.5px] font-bold text-stone-600 whitespace-nowrap"
+                                >
+                                  💊 운동·영양제
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setActiveTab("daily")}
+                                  className="px-2 py-1 rounded-lg bg-[#FAF8F3] hover:bg-stone-100 border border-stone-200 text-[10.5px] font-bold text-stone-600 whitespace-nowrap"
+                                >
+                                  🍽️ 식단 보기
+                                </button>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={copySummary}
+                                className="px-2 py-1 rounded-lg bg-[#EEF3EE] hover:bg-[#DFE9E0] border border-[#C9D8CC] text-[10.5px] font-extrabold text-[#35503C] whitespace-nowrap"
+                              >
+                                📋 달성 공유
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })()}
+
                       {/* 지표 선택 + 기간 필터 */}
                       <div className="bg-white rounded-2xl border border-stone-200 p-3.5 space-y-3 shadow-sm">
                         <div className="flex items-center justify-between gap-2 flex-wrap">
                           <div className="flex items-center gap-1 flex-wrap">
-                            {BODY_METRIC_DEFS.map((m) => (
+                            {BODY_METRIC_DEFS.filter((m) => showAllBodyMetrics || m.core || m.id === "bmi" || m.id === bodyMetricId).map((m) => (
                               <button
                                 key={m.id}
                                 type="button"
-                                onClick={() => { setBodyMetricId(m.id); setBodySelectedIdx(null); }}
+                                onClick={() => {
+                                  setBodyMetricId(m.id);
+                                  setBodySelectedIdx(null);
+                                  savePersonalDataToCloud({ personalUiPrefs: { subTab: personalSubTab, selfCareHistoryDays, workoutVideoCatFilter, bodyMetricId: m.id, bodyRangeDays, showAllBodyMetrics } });
+                                }}
                                 className={`px-2.5 py-1 rounded-full text-[11px] font-extrabold border whitespace-nowrap transition ${
                                   bodyMetricId === m.id
                                     ? "bg-[#3F624D] text-white border-[#3F624D]"
@@ -45947,6 +46182,17 @@ time: "", location: "",
                                 {m.label}
                               </button>
                             ))}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const next = !showAllBodyMetrics;
+                                setShowAllBodyMetrics(next);
+                                savePersonalDataToCloud({ personalUiPrefs: { subTab: personalSubTab, selfCareHistoryDays, workoutVideoCatFilter, bodyMetricId, bodyRangeDays, showAllBodyMetrics: next } });
+                              }}
+                              className="px-2 py-1 rounded-full text-[10.5px] font-bold border border-stone-200 bg-stone-50 hover:bg-stone-100 text-stone-500 whitespace-nowrap"
+                            >
+                              {showAllBodyMetrics ? "접기 ▴" : `+ 상세 ${BODY_METRIC_DEFS.length - 4} ▾`}
+                            </button>
                           </div>
                           <div className="flex items-center gap-1 flex-wrap shrink-0">
                             <div className="flex items-center gap-0.5 bg-stone-100 p-0.5 rounded-xl">
@@ -45959,7 +46205,11 @@ time: "", location: "",
                                 <button
                                   key={rg.id}
                                   type="button"
-                                  onClick={() => { setBodyRangeDays(rg.id); setBodySelectedIdx(null); }}
+                                  onClick={() => {
+                                    setBodyRangeDays(rg.id);
+                                    setBodySelectedIdx(null);
+                                    savePersonalDataToCloud({ personalUiPrefs: { subTab: personalSubTab, selfCareHistoryDays, workoutVideoCatFilter, bodyMetricId, bodyRangeDays: rg.id, showAllBodyMetrics } });
+                                  }}
                                   className={`px-2 py-0.5 rounded-lg text-[10.5px] font-extrabold whitespace-nowrap ${
                                     bodyRangeDays === rg.id ? "bg-white text-stone-900 shadow-sm" : "text-stone-500"
                                   }`}
@@ -45985,18 +46235,20 @@ time: "", location: "",
                         {curPoint && (
                           <div className="grid grid-cols-3 gap-2">
                             <div className="bg-[#EEF3EE]/70 border border-[#C9D8CC] rounded-xl p-2.5 min-w-0">
-                              <div className="text-[10.5px] font-bold text-[#35503C] truncate">최근 {activeMetric.label}</div>
-                              <div className="text-[16px] font-black text-stone-900 mt-0.5">
+                              <div className="text-[10.5px] font-bold text-[#35503C] whitespace-nowrap">최근 {activeMetric.label}</div>
+                              <div className="text-[16px] font-black text-stone-900 mt-0.5 tabular-nums">
                                 {curPoint.val.toFixed(activeMetric.digits)}
                                 {activeMetric.unit && <span className="text-[11px] font-bold text-stone-500 ml-0.5">{activeMetric.unit}</span>}
                               </div>
-                              <div className="text-[10px] font-semibold text-stone-500 truncate">{curPoint.measuredAt}</div>
+                              <div className="text-[10px] font-semibold text-stone-500 whitespace-nowrap">
+                                {String(curPoint.measuredAt || "").slice(5, 16).replace("-", "/")}
+                              </div>
                             </div>
                             <div className="bg-[#FAF8F3] border border-stone-200 rounded-xl p-2.5 min-w-0">
-                              <div className="text-[10.5px] font-bold text-stone-500 truncate">
-                                {bodyRangeDays === "all" ? "전체 첫 기록 대비" : "기간 첫 기록 대비"}
+                              <div className="text-[10.5px] font-bold text-stone-500 whitespace-nowrap">
+                                {bodyRangeDays === "all" ? "첫 기록 대비" : "기간 첫 기록"}
                               </div>
-                              <div className={`text-[14px] font-black mt-0.5 ${deltaTone(deltaPeriodFirst)}`}>{fmtDelta(deltaPeriodFirst)}</div>
+                              <div className={`text-[14px] font-black mt-0.5 tabular-nums ${deltaTone(deltaPeriodFirst)}`}>{fmtDelta(deltaPeriodFirst)}</div>
                               <div className="text-[10px] font-semibold text-stone-400 truncate">
                                 {bodyRangeDays !== "all" && deltaGlobalFirst !== null
                                   ? `전체 ${fmtDelta(deltaGlobalFirst)}`
@@ -46004,13 +46256,13 @@ time: "", location: "",
                               </div>
                             </div>
                             <div className="bg-[#FAF8F3] border border-stone-200 rounded-xl p-2.5 min-w-0">
-                              <div className="text-[10.5px] font-bold text-stone-500 truncate">
-                                {goalNum !== null ? `목표 (${goalNum}${activeMetric.unit})` : "기간 최소~최대"}
+                              <div className="text-[10.5px] font-bold text-stone-500 whitespace-nowrap">
+                                {goalNum !== null ? `목표 ${goalNum}${activeMetric.unit}` : "최소~최대"}
                               </div>
                               {goalNum !== null ? (
                                 <>
-                                  <div className={`text-[14px] font-black mt-0.5 ${deltaTone(deltaGoal)}`}>{fmtDelta(deltaGoal)}</div>
-                                  <div className="text-[10px] font-semibold text-stone-400 truncate">목표 대비 차이</div>
+                                  <div className={`text-[14px] font-black mt-0.5 tabular-nums ${deltaTone(deltaGoal)}`}>{fmtDelta(deltaGoal)}</div>
+                                  <div className="text-[10px] font-semibold text-stone-400 whitespace-nowrap">목표 대비 차이</div>
                                 </>
                               ) : (
                                 <>
@@ -47715,11 +47967,11 @@ time: "", location: "",
         return (
           <div className="space-y-3 pb-4">
             {/* M23: 경조사비 — 동명이인 구분 · 인물별 시간순 거래 타임라인 (수혁 전용 격리 유지) */}
-            <div className="bg-white rounded-2xl border border-[#C9D8CC] shadow-sm overflow-hidden">
+            <div className="bg-white rounded-xl border border-stone-200/90 overflow-hidden">
               <button
                 type="button"
                 onClick={() => setWorkflowPanelOpen((p) => ({ ...p, m23: !p.m23 }))}
-                className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 bg-[#EEF3EE]/70 text-left"
+                className="w-full px-3 py-1.5 flex items-center justify-between gap-2 bg-stone-50 hover:bg-stone-100/80 text-left transition"
               >
                 <span className="text-[13px] font-black text-[#2F523E] whitespace-nowrap">
                   👤 동명이인 구분 · 인물별 거래 타임라인
@@ -50007,11 +50259,11 @@ time: "", location: "",
         return (
         <div className="p-4 space-y-3.5">
           {/* M06: 동시조리 — 여러 요리 순서 · 화구/도구 제약 · 단계별 다중 타이머 */}
-          <div className="bg-white rounded-2xl border border-[#C9D8CC] shadow-sm overflow-hidden">
+          <div className="bg-white rounded-xl border border-stone-200/90 overflow-hidden">
             <button
               type="button"
               onClick={() => setWorkflowPanelOpen((p) => ({ ...p, m06: !p.m06 }))}
-              className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 bg-[#EEF3EE]/70 text-left"
+              className="w-full px-3 py-1.5 flex items-center justify-between gap-2 bg-stone-50 hover:bg-stone-100/80 text-left transition"
             >
               <span className="text-[13px] font-black text-[#2F523E] truncate min-w-0">
                 🍳 함께 조리 (동시조리 · 화구 {workflowState.cookingResources?.burners || 2}구)
@@ -50716,211 +50968,6 @@ time: "", location: "",
 
         return (
           <div className="p-4 space-y-4">
-            {/* M11: 유축 모유 배치(120→80/40mL 멱등) · 자정 넘김 일별/24시간 합산 · 중복 후보 점검 */}
-            <div className="bg-white rounded-2xl border border-[#C9D8CC] shadow-sm overflow-hidden">
-              <button
-                type="button"
-                onClick={() => setWorkflowPanelOpen((p) => ({ ...p, m11: !p.m11 }))}
-                className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 bg-[#EEF3EE]/70 text-left"
-              >
-                <span className="text-[13px] font-black text-[#2F523E] whitespace-nowrap">
-                  🧴 유축 모유 잔량 배치 ({(workflowState.breastmilkBatches || []).filter((b) => b.remainingMl > 0).length}개 보관) · 24h 합산
-                </span>
-                <span className="text-[11px] font-bold text-[#35503C] whitespace-nowrap shrink-0">{workflowPanelOpen.m11 ? "접기 ▾" : "펼치기 ▸"}</span>
-              </button>
-              {workflowPanelOpen.m11 && (() => {
-                const stats = computeBabyCrossMidnightStats(
-                  babyActivities.filter((a) => a.childId === activeChild.id),
-                  getKstTodayStr(),
-                  Date.now()
-                );
-                return (
-                  <div className="p-3 space-y-2.5 border-t border-stone-100">
-                    <div className="grid grid-cols-2 gap-1.5 text-[11px]">
-                      <div className="p-2 rounded-xl bg-[#FAF8F3] border border-stone-200">
-                        <div className="font-bold text-stone-500">오늘(자정 분할) 합산</div>
-                        <div className="font-black text-stone-900">수면 {stats.dailySleepMin}분 · 수유 {stats.dailyFeedMl}mL</div>
-                      </div>
-                      <div className="p-2 rounded-xl bg-[#FAF8F3] border border-stone-200">
-                        <div className="font-bold text-stone-500">최근 24시간 합산</div>
-                        <div className="font-black text-[#2F523E]">수면 {stats.rolling24SleepMin}분 · 수유 {stats.rolling24FeedMl}mL</div>
-                      </div>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <input
-                        type="number"
-                        inputMode="numeric"
-                        value={m11PumpDraft.ml}
-                        onChange={(e) => setM11PumpDraft((p) => ({ ...p, ml: e.target.value }))}
-                        placeholder="mL"
-                        className="h-8 w-20 px-2 rounded-lg border border-stone-200 text-[11.5px] font-bold"
-                      />
-                      <select
-                        value={m11PumpDraft.location}
-                        onChange={(e) => setM11PumpDraft((p) => ({ ...p, location: e.target.value }))}
-                        className="h-8 px-2 rounded-lg border border-stone-200 text-[11.5px] font-bold"
-                      >
-                        <option value="냉장실">냉장 보관</option>
-                        <option value="냉동실">냉동 보관</option>
-                        <option value="실온">실온</option>
-                      </select>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const pumpStub = { id: `pump-${Date.now()}`, childId: activeChild.id, amount: Number(m11PumpDraft.ml) || 120, startMs: Date.now() };
-                          const res = createBreastmilkBatchFromPump(pumpStub, workflowState.breastmilkBatches || [], { storageLocation: m11PumpDraft.location, container: m11PumpDraft.container });
-                          if (!res.ok) { showToast(`⚠️ ${res.error}`); return; }
-                          if (res.alreadyExists) { showToast("ℹ️ 이미 생성된 유축 배치입니다."); return; }
-                          saveWorkflowStatePatch({ breastmilkBatches: [res.batch, ...(workflowState.breastmilkBatches || [])] }, `🧴 유축 모유 배치(${res.batch.initialMl}mL)를 생성했습니다.`);
-                        }}
-                        className="h-8 px-2.5 rounded-lg bg-[#3F624D] text-white text-[11px] font-extrabold whitespace-nowrap"
-                      >
-                        + 보관 배치 생성
-                      </button>
-                    </div>
-                    <div className="space-y-1.5 max-h-56 overflow-y-auto">
-                      {(workflowState.breastmilkBatches || []).slice(0, 10).map((bm) => (
-                        <div key={bm.id} className="p-2 rounded-xl bg-[#FAF8F3] border border-stone-200 space-y-1">
-                          <div className="flex items-center justify-between gap-2 text-[11.5px]">
-                            <span className="font-black text-stone-900">
-                              {bm.storageLocation} · 잔량 {bm.remainingMl}/{bm.initialMl}mL (수유 {bm.fedMl || 0} · 폐기 {bm.discardedMl || 0})
-                            </span>
-                            <span className="text-[10px] font-bold text-stone-500">보관기준: {bm.storageGuidelineStatus}</span>
-                          </div>
-                          {bm.remainingMl > 0 && (
-                            <div className="flex flex-wrap items-center gap-1">
-                              <input
-                                type="number"
-                                inputMode="numeric"
-                                value={m11TransferMl}
-                                onChange={(e) => setM11TransferMl(e.target.value)}
-                                className="h-7 w-16 px-1.5 rounded-lg border border-stone-200 text-[11px] font-bold bg-white"
-                              />
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  const mlNum = Number(m11TransferMl) || 0;
-                                  const stableOp = createStableOperationId("bm-tr", [bm.id, mlNum, bm.remainingMl]);
-                                  const res = applyBreastmilkBatchOperation(bm, { type: "transfer_to_bottle", ml: mlNum, opId: stableOp });
-                                  if (!res.ok) { showToast(`⚠️ ${res.error}`); return; }
-                                  const nextList = (workflowState.breastmilkBatches || []).map((x) => x.id === bm.id ? res.batch : x);
-                                  saveWorkflowStatePatch({ breastmilkBatches: nextList }, `🍼 별도 용기로 ${mlNum}mL 덜어냈습니다 (남은 배치 ${res.batch.remainingMl}mL).`);
-                                }}
-                                className="px-2 py-1 rounded-lg bg-[#3F624D] text-white text-[10.5px] font-extrabold whitespace-nowrap"
-                              >
-                                용기로 덜기(mL)
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  const res = applyBreastmilkBatchOperation(bm, { type: "discard_batch", ml: bm.remainingMl });
-                                  if (!res.ok) return;
-                                  const nextList = (workflowState.breastmilkBatches || []).map((x) => x.id === bm.id ? res.batch : x);
-                                  saveWorkflowStatePatch({ breastmilkBatches: nextList }, "🗑️ 남은 배치를 폐기 처리했습니다.");
-                                }}
-                                className="px-2 py-1 rounded-lg bg-stone-100 text-stone-600 text-[10.5px] font-bold whitespace-nowrap"
-                              >
-                                잔량 폐기
-                              </button>
-                            </div>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                );
-              })()}
-            </div>
-
-            {/* M12: 진료 준비 자료 생성 · 사실 기반 일기 초안 */}
-            <div className="bg-white rounded-2xl border border-[#C9D8CC] shadow-sm overflow-hidden">
-              <button
-                type="button"
-                onClick={() => setWorkflowPanelOpen((p) => ({ ...p, m12: !p.m12 }))}
-                className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 bg-[#EEF3EE]/70 text-left"
-              >
-                <span className="text-[13px] font-black text-[#2F523E] whitespace-nowrap">
-                  🩺 진료 준비 자료 · 기록 기반 일기 초안 ({activeChild.name})
-                </span>
-                <span className="text-[11px] font-bold text-[#35503C] whitespace-nowrap shrink-0">{workflowPanelOpen.m12 ? "접기 ▾" : "펼치기 ▸"}</span>
-              </button>
-              {workflowPanelOpen.m12 && (
-                <div className="p-3 space-y-2 border-t border-stone-100">
-                  <div className="flex flex-wrap gap-1.5">
-                    <input
-                      type="text"
-                      value={m12QuestionInput}
-                      onChange={(e) => setM12QuestionInput(e.target.value)}
-                      placeholder="소아과 질문 메모 (예: 밤수 간격 괜찮은지)"
-                      className="h-8 px-2.5 rounded-lg border border-stone-200 text-[11.5px] font-semibold flex-1 min-w-0"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const pkt = buildClinicVisitPrepPacket({
-                          child: activeChild,
-                          startDate: getOffsetDateStr(getKstTodayStr(), -7),
-                          endDate: getKstTodayStr(),
-                          activities: babyActivities,
-                          medicalNotes: babyMedicalNotes,
-                          growthLogs: babyGrowthLogs,
-                          questions: m12QuestionInput ? [m12QuestionInput] : []
-                        });
-                        setM12Packet(pkt);
-                        showToast(`🩺 최근 7일 실제 기록 ${pkt.items.length}건으로 진료 자료를 구성했습니다.`);
-                      }}
-                      className="h-8 px-2.5 rounded-lg bg-[#3F624D] text-white text-[11px] font-extrabold whitespace-nowrap"
-                    >
-                      진료 자료 모으기
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const draft = buildDiaryDraftFromRecords({
-                          child: activeChild,
-                          dateStr: getKstTodayStr(),
-                          activities: babyActivities,
-                          meals,
-                          growthLogs: babyGrowthLogs
-                        });
-                        setDiaryForm((prev) => ({ ...prev, title: prev.title || draft.title, content: prev.content ? `${prev.content}\n\n${draft.bodyDraft}` : draft.bodyDraft }));
-                        showToast("📖 오늘 실제 기록 근거로 일기 초안을 채웠습니다 (검토 후 저장하세요).");
-                      }}
-                      className="h-8 px-2.5 rounded-lg bg-white border border-stone-300 text-stone-800 text-[11px] font-extrabold whitespace-nowrap"
-                    >
-                      📖 일기 초안 채우기
-                    </button>
-                  </div>
-                  {m12Packet && (
-                    <div className="p-2.5 rounded-xl bg-[#FAF8F3] border border-stone-200 space-y-1.5 text-[11px]">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-black text-stone-900">{m12Packet.childName} 진료 준비 ({m12Packet.period.startDate}~{m12Packet.period.endDate})</span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const txt = [
-                              `[진료 준비 자료] ${m12Packet.childName} (${m12Packet.period.startDate}~${m12Packet.period.endDate})`,
-                              ...m12Packet.items.map((x) => `- ${x.date} (${x.recordedBy}/${x.factType}) ${x.text}`),
-                              ...(m12Packet.questions.length > 0 ? ["[보호자 질문]", ...m12Packet.questions.map((q) => `- ${q}`)] : [])
-                            ].join("\n");
-                            copyTextSafe(txt, "🩺 진료 준비 자료를 복사했습니다.");
-                          }}
-                          className="px-2 py-0.5 rounded bg-[#3F624D] text-white font-bold whitespace-nowrap"
-                        >
-                          📋 복사
-                        </button>
-                      </div>
-                      <div className="text-[10px] text-stone-500">{m12Packet.disclaimer}</div>
-                      <div className="max-h-36 overflow-y-auto space-y-1">
-                        {m12Packet.items.slice(0, 10).map((it) => (
-                          <div key={it.id} className="text-stone-700">• [{it.date} · {it.recordedBy}] {it.text}</div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
             {/* 아이 선택 & 실시간 생후 일수/개월수 카드 */}
             <div className="grid grid-cols-2 gap-2">
               {CHILDREN_INFO.map((ch) => {
@@ -53192,13 +53239,13 @@ time: "", location: "",
                     })()}
 
 
-                    {/* 날짜 · 오늘/어제 · 기분 무조건 1줄 고정 바 */}
-                    <div className="flex items-center gap-1 flex-nowrap">
+                    {/* 날짜 · 오늘/어제 · 기분 잘림 방지 바 */}
+                    <div className="flex items-center gap-1 flex-wrap">
                       <input
                         type="date"
                         value={diaryForm.date}
                         onChange={(e) => setDiaryForm((p) => ({ ...p, date: e.target.value }))}
-                        className="h-8 px-1.5 rounded-lg border border-stone-200 bg-stone-50 text-[11.5px] font-bold min-w-0 flex-1"
+                        className="h-8 px-1.5 rounded-lg border border-stone-200 bg-stone-50 text-[11.5px] font-bold min-w-[126px] flex-1"
                       />
                       {[
                         { label: "오늘", val: getTodayStr() },
@@ -53931,6 +53978,214 @@ time: "", location: "",
                 </div>
               )
             )}
+            {/* 보조 도구 (유축모유 배치 · 진료자료/일기초안 — 하단 소형 버튼) */}
+            <div className="pt-1 space-y-1.5">
+            {/* M11: 유축 모유 배치(120→80/40mL 멱등) · 자정 넘김 일별/24시간 합산 · 중복 후보 점검 */}
+            <div className="inline-block w-full">
+              <button
+                type="button"
+                onClick={() => setWorkflowPanelOpen((p) => ({ ...p, m11: !p.m11 }))}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-stone-50 hover:bg-stone-100 border border-stone-200 text-left transition"
+              >
+                <span className="text-[10.5px] font-bold text-stone-600 whitespace-nowrap">
+                  🧴 유축모유 배치 ({(workflowState.breastmilkBatches || []).filter((b) => b.remainingMl > 0).length})
+                </span>
+                <span className="text-[10px] font-bold text-stone-400 whitespace-nowrap shrink-0">{workflowPanelOpen.m11 ? "접기 ▾" : "펼치기 ▸"}</span>
+              </button>
+              {workflowPanelOpen.m11 && (() => {
+                const stats = computeBabyCrossMidnightStats(
+                  babyActivities.filter((a) => a.childId === activeChild.id),
+                  getKstTodayStr(),
+                  Date.now()
+                );
+                return (
+                  <div className="mt-1.5 p-3 space-y-2.5 bg-white rounded-2xl border border-stone-200 shadow-sm">
+                    <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+                      <div className="p-2 rounded-xl bg-[#FAF8F3] border border-stone-200">
+                        <div className="font-bold text-stone-500">오늘(자정 분할) 합산</div>
+                        <div className="font-black text-stone-900">수면 {stats.dailySleepMin}분 · 수유 {stats.dailyFeedMl}mL</div>
+                      </div>
+                      <div className="p-2 rounded-xl bg-[#FAF8F3] border border-stone-200">
+                        <div className="font-bold text-stone-500">최근 24시간 합산</div>
+                        <div className="font-black text-[#2F523E]">수면 {stats.rolling24SleepMin}분 · 수유 {stats.rolling24FeedMl}mL</div>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <input
+                        type="number"
+                        inputMode="numeric"
+                        value={m11PumpDraft.ml}
+                        onChange={(e) => setM11PumpDraft((p) => ({ ...p, ml: e.target.value }))}
+                        placeholder="mL"
+                        className="h-8 w-20 px-2 rounded-lg border border-stone-200 text-[11.5px] font-bold"
+                      />
+                      <select
+                        value={m11PumpDraft.location}
+                        onChange={(e) => setM11PumpDraft((p) => ({ ...p, location: e.target.value }))}
+                        className="h-8 px-2 rounded-lg border border-stone-200 text-[11.5px] font-bold"
+                      >
+                        <option value="냉장실">냉장 보관</option>
+                        <option value="냉동실">냉동 보관</option>
+                        <option value="실온">실온</option>
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const pumpStub = { id: `pump-${Date.now()}`, childId: activeChild.id, amount: Number(m11PumpDraft.ml) || 120, startMs: Date.now() };
+                          const res = createBreastmilkBatchFromPump(pumpStub, workflowState.breastmilkBatches || [], { storageLocation: m11PumpDraft.location, container: m11PumpDraft.container });
+                          if (!res.ok) { showToast(`⚠️ ${res.error}`); return; }
+                          if (res.alreadyExists) { showToast("ℹ️ 이미 생성된 유축 배치입니다."); return; }
+                          saveWorkflowStatePatch({ breastmilkBatches: [res.batch, ...(workflowState.breastmilkBatches || [])] }, `🧴 유축 모유 배치(${res.batch.initialMl}mL)를 생성했습니다.`);
+                        }}
+                        className="h-8 px-2.5 rounded-lg bg-[#3F624D] text-white text-[11px] font-extrabold whitespace-nowrap"
+                      >
+                        + 보관 배치 생성
+                      </button>
+                    </div>
+                    <div className="space-y-1.5 max-h-56 overflow-y-auto">
+                      {(workflowState.breastmilkBatches || []).slice(0, 10).map((bm) => (
+                        <div key={bm.id} className="p-2 rounded-xl bg-[#FAF8F3] border border-stone-200 space-y-1">
+                          <div className="flex items-center justify-between gap-2 text-[11.5px]">
+                            <span className="font-black text-stone-900">
+                              {bm.storageLocation} · 잔량 {bm.remainingMl}/{bm.initialMl}mL (수유 {bm.fedMl || 0} · 폐기 {bm.discardedMl || 0})
+                            </span>
+                            <span className="text-[10px] font-bold text-stone-500">보관기준: {bm.storageGuidelineStatus}</span>
+                          </div>
+                          {bm.remainingMl > 0 && (
+                            <div className="flex flex-wrap items-center gap-1">
+                              <input
+                                type="number"
+                                inputMode="numeric"
+                                value={m11TransferMl}
+                                onChange={(e) => setM11TransferMl(e.target.value)}
+                                className="h-7 w-16 px-1.5 rounded-lg border border-stone-200 text-[11px] font-bold bg-white"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const mlNum = Number(m11TransferMl) || 0;
+                                  const stableOp = createStableOperationId("bm-tr", [bm.id, mlNum, bm.remainingMl]);
+                                  const res = applyBreastmilkBatchOperation(bm, { type: "transfer_to_bottle", ml: mlNum, opId: stableOp });
+                                  if (!res.ok) { showToast(`⚠️ ${res.error}`); return; }
+                                  const nextList = (workflowState.breastmilkBatches || []).map((x) => x.id === bm.id ? res.batch : x);
+                                  saveWorkflowStatePatch({ breastmilkBatches: nextList }, `🍼 별도 용기로 ${mlNum}mL 덜어냈습니다 (남은 배치 ${res.batch.remainingMl}mL).`);
+                                }}
+                                className="px-2 py-1 rounded-lg bg-[#3F624D] text-white text-[10.5px] font-extrabold whitespace-nowrap"
+                              >
+                                용기로 덜기(mL)
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const res = applyBreastmilkBatchOperation(bm, { type: "discard_batch", ml: bm.remainingMl });
+                                  if (!res.ok) return;
+                                  const nextList = (workflowState.breastmilkBatches || []).map((x) => x.id === bm.id ? res.batch : x);
+                                  saveWorkflowStatePatch({ breastmilkBatches: nextList }, "🗑️ 남은 배치를 폐기 처리했습니다.");
+                                }}
+                                className="px-2 py-1 rounded-lg bg-stone-100 text-stone-600 text-[10.5px] font-bold whitespace-nowrap"
+                              >
+                                잔량 폐기
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
+            </div>
+
+            {/* M12: 진료 준비 자료 생성 · 사실 기반 일기 초안 */}
+            <div className="inline-block w-full">
+              <button
+                type="button"
+                onClick={() => setWorkflowPanelOpen((p) => ({ ...p, m12: !p.m12 }))}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-stone-50 hover:bg-stone-100 border border-stone-200 text-left transition"
+              >
+                <span className="text-[10.5px] font-bold text-stone-600 whitespace-nowrap">
+                  🩺 진료자료·일기초안 ({activeChild.name})
+                </span>
+                <span className="text-[10px] font-bold text-stone-400 whitespace-nowrap shrink-0">{workflowPanelOpen.m12 ? "접기 ▾" : "펼치기 ▸"}</span>
+              </button>
+              {workflowPanelOpen.m12 && (
+                <div className="mt-1.5 p-3 space-y-2 bg-white rounded-2xl border border-stone-200 shadow-sm">
+                  <div className="flex flex-wrap gap-1.5">
+                    <input
+                      type="text"
+                      value={m12QuestionInput}
+                      onChange={(e) => setM12QuestionInput(e.target.value)}
+                      placeholder="소아과 질문 메모 (예: 밤수 간격 괜찮은지)"
+                      className="h-8 px-2.5 rounded-lg border border-stone-200 text-[11.5px] font-semibold flex-1 min-w-0"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const pkt = buildClinicVisitPrepPacket({
+                          child: activeChild,
+                          startDate: getOffsetDateStr(getKstTodayStr(), -7),
+                          endDate: getKstTodayStr(),
+                          activities: babyActivities,
+                          medicalNotes: babyMedicalNotes,
+                          growthLogs: babyGrowthLogs,
+                          questions: m12QuestionInput ? [m12QuestionInput] : []
+                        });
+                        setM12Packet(pkt);
+                        showToast(`🩺 최근 7일 실제 기록 ${pkt.items.length}건으로 진료 자료를 구성했습니다.`);
+                      }}
+                      className="h-8 px-2.5 rounded-lg bg-[#3F624D] text-white text-[11px] font-extrabold whitespace-nowrap"
+                    >
+                      진료 자료 모으기
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const draft = buildDiaryDraftFromRecords({
+                          child: activeChild,
+                          dateStr: getKstTodayStr(),
+                          activities: babyActivities,
+                          meals,
+                          growthLogs: babyGrowthLogs
+                        });
+                        setDiaryForm((prev) => ({ ...prev, title: prev.title || draft.title, content: prev.content ? `${prev.content}\n\n${draft.bodyDraft}` : draft.bodyDraft }));
+                        showToast("📖 오늘 실제 기록 근거로 일기 초안을 채웠습니다 (검토 후 저장하세요).");
+                      }}
+                      className="h-8 px-2.5 rounded-lg bg-white border border-stone-300 text-stone-800 text-[11px] font-extrabold whitespace-nowrap"
+                    >
+                      📖 일기 초안 채우기
+                    </button>
+                  </div>
+                  {m12Packet && (
+                    <div className="p-2.5 rounded-xl bg-[#FAF8F3] border border-stone-200 space-y-1.5 text-[11px]">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-black text-stone-900">{m12Packet.childName} 진료 준비 ({m12Packet.period.startDate}~{m12Packet.period.endDate})</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const txt = [
+                              `[진료 준비 자료] ${m12Packet.childName} (${m12Packet.period.startDate}~${m12Packet.period.endDate})`,
+                              ...m12Packet.items.map((x) => `- ${x.date} (${x.recordedBy}/${x.factType}) ${x.text}`),
+                              ...(m12Packet.questions.length > 0 ? ["[보호자 질문]", ...m12Packet.questions.map((q) => `- ${q}`)] : [])
+                            ].join("\n");
+                            copyTextSafe(txt, "🩺 진료 준비 자료를 복사했습니다.");
+                          }}
+                          className="px-2 py-0.5 rounded bg-[#3F624D] text-white font-bold whitespace-nowrap"
+                        >
+                          📋 복사
+                        </button>
+                      </div>
+                      <div className="text-[10px] text-stone-500">{m12Packet.disclaimer}</div>
+                      <div className="max-h-36 overflow-y-auto space-y-1">
+                        {m12Packet.items.slice(0, 10).map((it) => (
+                          <div key={it.id} className="text-stone-700">• [{it.date} · {it.recordedBy}] {it.text}</div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+            </div>
           </div>
         );
       })()}
@@ -56843,7 +57098,7 @@ time: "", location: "",
                       type="button"
                       disabled={privateCalCsvBusy || privateCalCsvPreview.freshCount === 0}
                       onClick={handleImportPrivateCalCsvToCloud}
-                      className="w-full py-2.5 rounded-xl bg-stone-900 hover:bg-stone-800 disabled:opacity-45 text-white text-[12.5px] font-black transition"
+                      className="w-full py-2.5 rounded-xl bg-[#3F624D] hover:bg-[#324E3D] disabled:opacity-45 text-white text-[12.5px] font-black transition"
                     >
                       {privateCalCsvBusy
                         ? "☁️ 클라우드 저장 중..."
@@ -57466,7 +57721,7 @@ time: "", location: "",
                   type="button"
                   disabled={isGeocodingBucket}
                   onClick={() => handleSearchBucketPlaces(bucketSearchQuery)}
-                  className="px-3.5 py-2 rounded-xl bg-stone-900 hover:bg-stone-800 disabled:opacity-50 text-white text-[12px] font-extrabold whitespace-nowrap shrink-0"
+                  className="px-3.5 py-2 rounded-xl bg-[#3F624D] hover:bg-[#324E3D] disabled:opacity-50 text-white text-[12px] font-extrabold whitespace-nowrap shrink-0"
                 >
                   {isGeocodingBucket ? "검색중..." : "🔍 검색"}
                 </button>
@@ -60689,6 +60944,40 @@ time: "", location: "",
                 </button>
               )}
             </div>
+            <div className="flex items-center gap-1">
+              {[
+                { lbl: "-1일", d: -1, m: 0 },
+                { lbl: "+1일", d: 1, m: 0 },
+                { lbl: "+3일", d: 3, m: 0 },
+                { lbl: "+1주", d: 7, m: 0 },
+                { lbl: "+1달", d: 0, m: 1 }
+              ].map((adj) => (
+                <button
+                  key={adj.lbl}
+                  type="button"
+                  onClick={() => {
+                    const baseDate = fridgeForm.expiryDate || getTodayStr();
+                    setIsExpiryManuallyEdited(true);
+                    setFridgeForm({ ...fridgeForm, expiryDate: addMonthsToDateStr(baseDate, adj.m, adj.d) });
+                  }}
+                  className="flex-1 py-1 rounded-lg bg-[#FAF8F3] hover:bg-[#EEF3EE] text-[#35503C] border border-[#C9D8CC]/70 text-[10px] font-extrabold whitespace-nowrap transition"
+                >
+                  {adj.lbl}
+                </button>
+              ))}
+              {fridgeForm.expiryDate && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsExpiryManuallyEdited(true);
+                    setFridgeForm({ ...fridgeForm, expiryDate: "" });
+                  }}
+                  className="px-2 py-1 rounded-lg bg-stone-100 hover:bg-stone-200 text-stone-500 text-[10px] font-bold whitespace-nowrap shrink-0"
+                >
+                  기한없음
+                </button>
+              )}
+            </div>
 
 
             {fridgeConflictData && (
@@ -61802,26 +62091,94 @@ time: "", location: "",
                 ))}
               </div>
 
-              {/* 새 분류 추가 입력 */}
-              <div className="flex items-center gap-1.5">
-                <input
-                  type="text"
-                  value={newCategoryInput}
-                  onChange={(e) => setNewCategoryInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") handleAddCustomCategory(categoryManageKind, newCategoryInput);
-                  }}
-                  placeholder={kindMeta.placeholder}
-                  className="flex-1 min-w-0 h-8 px-2.5 rounded-lg border border-stone-200 text-[11px] font-bold bg-stone-50"
-                />
-                <button
-                  type="button"
-                  onClick={() => handleAddCustomCategory(categoryManageKind, newCategoryInput)}
-                  className="h-8 px-2.5 rounded-lg bg-[#3F624D] hover:bg-[#324E3D] text-white text-[11px] font-extrabold whitespace-nowrap shrink-0"
-                >
-                  + 추가
-                </button>
-              </div>
+              {/* 새 분류/프리셋 추가 입력 (소비기한·보증·약기한은 숫자+단위 초간편 입력 제공) */}
+              {(categoryManageKind === "fridge_expiry_presets" || categoryManageKind === "house_warranty_presets" || categoryManageKind === "house_med_expiry_presets") ? (
+                <div className="space-y-1.5 shrink-0">
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="number"
+                      min="1"
+                      max="99"
+                      inputMode="numeric"
+                      value={presetNumDraft}
+                      onChange={(e) => setPresetNumDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          const n = Math.max(1, Number(presetNumDraft) || 1);
+                          const prefix = categoryManageKind === "house_warranty_presets" ? "구매+" : "";
+                          const suffix = categoryManageKind === "house_med_expiry_presets" ? "뒤" : "";
+                          handleAddCustomCategory(categoryManageKind, `${prefix}${n}${presetUnitDraft}${suffix}`);
+                        }
+                      }}
+                      placeholder="숫자"
+                      className="w-16 h-8 px-2 rounded-lg border border-stone-200 text-[12px] font-black text-center bg-stone-50"
+                    />
+                    <div className="flex-1 grid grid-cols-4 gap-1">
+                      {["일", "주", "달", "년"].map((u) => (
+                        <button
+                          key={u}
+                          type="button"
+                          onClick={() => setPresetUnitDraft(u)}
+                          className={`h-8 rounded-lg text-[11px] font-extrabold border transition whitespace-nowrap ${
+                            presetUnitDraft === u
+                              ? "bg-[#3F624D] text-white border-[#3F624D]"
+                              : "bg-stone-50 text-stone-600 border-stone-200 hover:bg-stone-100"
+                          }`}
+                        >
+                          {u}
+                        </button>
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const n = Math.max(1, Number(presetNumDraft) || 1);
+                        const prefix = categoryManageKind === "house_warranty_presets" ? "구매+" : "";
+                        const suffix = categoryManageKind === "house_med_expiry_presets" ? "뒤" : "";
+                        handleAddCustomCategory(categoryManageKind, `${prefix}${n}${presetUnitDraft}${suffix}`);
+                      }}
+                      className="h-8 px-2.5 rounded-lg bg-[#3F624D] hover:bg-[#324E3D] text-white text-[11px] font-extrabold whitespace-nowrap shrink-0"
+                    >
+                      + 추가
+                    </button>
+                  </div>
+                  {categoryManageKind === "fridge_expiry_presets" && (
+                    <div className="flex items-center gap-1 flex-wrap">
+                      <span className="text-[10px] font-bold text-stone-400">빠른추천:</span>
+                      {["2주", "6달", "1년", "10일", "2달"].filter((s) => !curList.some((c) => formatPresetTokenDisplay(categoryManageKind, c).label === s)).map((sug) => (
+                        <button
+                          key={sug}
+                          type="button"
+                          onClick={() => handleAddCustomCategory(categoryManageKind, sug)}
+                          className="px-2 py-0.5 rounded-md bg-[#EEF3EE] hover:bg-[#DFE9E0] text-[#35503C] border border-[#C9D8CC] text-[10px] font-extrabold whitespace-nowrap"
+                        >
+                          + {sug}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={newCategoryInput}
+                    onChange={(e) => setNewCategoryInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") handleAddCustomCategory(categoryManageKind, newCategoryInput);
+                    }}
+                    placeholder={kindMeta.placeholder}
+                    className="flex-1 min-w-0 h-8 px-2.5 rounded-lg border border-stone-200 text-[11px] font-bold bg-stone-50"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleAddCustomCategory(categoryManageKind, newCategoryInput)}
+                    className="h-8 px-2.5 rounded-lg bg-[#3F624D] hover:bg-[#324E3D] text-white text-[11px] font-extrabold whitespace-nowrap shrink-0"
+                  >
+                    + 추가
+                  </button>
+                </div>
+              )}
 
               {/* 현재 분류 목록 (순서 이동 · 이름 수정 · 삭제) */}
               <div className="flex-1 overflow-y-auto space-y-1.5 pr-0.5">
@@ -61862,8 +62219,11 @@ time: "", location: "",
                         </div>
                       ) : (
                         <>
-                          <span className="text-[11px] font-extrabold text-stone-800 truncate flex-1 min-w-0">
-                            {categoryManageKind === "fridge" ? `${getFridgeCategoryIcon(cat)} ` : ""}{cat}
+                          <span className="text-[11px] font-extrabold text-stone-800 truncate flex-1 min-w-0 flex items-center gap-1.5">
+                            <span className="truncate">{categoryManageKind === "fridge" ? `${getFridgeCategoryIcon(cat)} ` : ""}{formatPresetTokenDisplay(categoryManageKind, cat).label}</span>
+                            {formatPresetTokenDisplay(categoryManageKind, cat).hint && (
+                              <span className="text-[10px] font-bold text-stone-400 whitespace-nowrap shrink-0">({formatPresetTokenDisplay(categoryManageKind, cat).hint})</span>
+                            )}
                           </span>
                           <div className="flex items-center gap-0.5 shrink-0">
                             <button
@@ -61888,7 +62248,7 @@ time: "", location: "",
                               type="button"
                               onClick={() => {
                                 setEditingCategoryOrig(cat);
-                                setEditingCategoryDraft(cat);
+                                setEditingCategoryDraft(formatPresetTokenDisplay(categoryManageKind, cat).label);
                               }}
                               className="h-5 px-1.5 rounded bg-white hover:bg-stone-100 border border-stone-200 text-[10px] font-bold text-stone-700 whitespace-nowrap"
                               title="이름 수정"
@@ -65087,7 +65447,7 @@ time: "", location: "",
               href="https://weather.naver.com/today/09140104"
               target="_blank"
               rel="noopener noreferrer"
-              className="w-full py-2.5 rounded-xl bg-stone-900 hover:bg-stone-800 text-white text-[13.5px] font-extrabold flex items-center justify-center gap-1.5"
+              className="w-full py-2.5 rounded-xl bg-[#3F624D] hover:bg-[#324E3D] text-white text-[13.5px] font-extrabold flex items-center justify-center gap-1.5"
             >
               🔗 네이버 날씨에서 더 자세히 보기
             </a>
@@ -67339,7 +67699,7 @@ time: "", location: "",
                 <button
                   type="button"
                   onClick={logoutToGuest}
-                  className="w-full py-2.5 rounded-xl bg-stone-900 hover:bg-stone-800 text-white text-[13.5px] font-extrabold whitespace-nowrap"
+                  className="w-full py-2.5 rounded-xl bg-[#3F624D] hover:bg-[#324E3D] text-white text-[13.5px] font-extrabold whitespace-nowrap"
                 >
                   🔒 로그아웃
                 </button>
@@ -68070,10 +68430,61 @@ time: "", location: "",
               />
             </div>
 
-            <div className="space-y-1">
-              <label className="text-[12px] font-black text-stone-700 block">
-                📅 소비기한 빠른 설정 {quickFridgeItem.expiryDate ? <span className="text-stone-400 font-bold">({quickFridgeItem.expiryDate})</span> : null}
-              </label>
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-1.5">
+                <label className="text-[12px] font-black text-stone-700 whitespace-nowrap">
+                  📅 소비기한 수정
+                </label>
+                <div className="flex items-center gap-1">
+                  {quickFridgeItem.expiryDate && (
+                    <button
+                      type="button"
+                      onClick={() => handleQuickUpdateFridgeExpiry(quickFridgeItem, "", "기한 미확인")}
+                      className="px-1.5 py-0.5 rounded-md bg-stone-100 hover:bg-stone-200 text-stone-500 text-[10px] font-bold whitespace-nowrap"
+                    >
+                      기한없음
+                    </button>
+                  )}
+                  {isEditorUnlocked && (
+                    <button
+                      type="button"
+                      onClick={() => openCategoryManager("fridge_expiry_presets")}
+                      className="px-1.5 py-0.5 rounded-md bg-stone-100 hover:bg-[#EEF3EE] text-stone-600 text-[10px] font-extrabold whitespace-nowrap"
+                      title="소비기한 빠른설정 자유편집"
+                    >
+                      ⚙️ 설정
+                    </button>
+                  )}
+                </div>
+              </div>
+              <input
+                type="date"
+                value={quickFridgeItem.expiryDate || ""}
+                onChange={(e) => handleQuickUpdateFridgeExpiry(quickFridgeItem, e.target.value)}
+                className="w-full px-3 py-1.5 rounded-xl border border-stone-200 bg-stone-50 text-[12.5px] font-bold"
+              />
+              <div className="grid grid-cols-5 gap-1">
+                {[
+                  { lbl: "-1일", d: -1, m: 0 },
+                  { lbl: "+1일", d: 1, m: 0 },
+                  { lbl: "+3일", d: 3, m: 0 },
+                  { lbl: "+1주", d: 7, m: 0 },
+                  { lbl: "+1달", d: 0, m: 1 }
+                ].map((adj) => (
+                  <button
+                    key={adj.lbl}
+                    type="button"
+                    onClick={() => {
+                      const baseDate = quickFridgeItem.expiryDate || getTodayStr();
+                      const nextExp = addMonthsToDateStr(baseDate, adj.m, adj.d);
+                      handleQuickUpdateFridgeExpiry(quickFridgeItem, nextExp, adj.lbl);
+                    }}
+                    className="py-1 rounded-lg bg-[#FAF8F3] hover:bg-[#EEF3EE] text-[#35503C] border border-[#C9D8CC]/80 text-[10.5px] font-extrabold whitespace-nowrap transition"
+                  >
+                    {adj.lbl}
+                  </button>
+                ))}
+              </div>
               <div className={`grid gap-1 ${fridgeExpiryPresets.length === 4 ? "grid-cols-4" : "grid-cols-5"}`}>
                 {(fridgeExpiryPresets.length > 0 ? fridgeExpiryPresets : [
                   { label: "1일", addM: 0, addD: 1 },
@@ -71302,7 +71713,7 @@ time: "", location: "",
               <button
                 type="button"
                 onClick={handleSaveHouseItem}
-                className="flex-1 py-2.5 rounded-xl bg-stone-900 hover:bg-stone-800 text-white text-[13px] font-extrabold whitespace-nowrap"
+                className="flex-1 py-2.5 rounded-xl bg-[#3F624D] hover:bg-[#324E3D] text-white text-[13px] font-extrabold whitespace-nowrap"
               >
                 💾 저장
               </button>
@@ -71669,7 +72080,7 @@ time: "", location: "",
                     type="button"
                     disabled={previewBlocks.length === 0}
                     onClick={() => handleApplyMarkdownPaste(activePg, pagePasteText, pagePasteMode, pagePasteColor)}
-                    className="py-2.5 rounded-xl bg-stone-900 hover:bg-stone-800 disabled:opacity-40 text-white text-[13.5px] font-extrabold whitespace-nowrap"
+                    className="py-2.5 rounded-xl bg-[#3F624D] hover:bg-[#324E3D] disabled:opacity-40 text-white text-[13.5px] font-extrabold whitespace-nowrap"
                   >
                     ✨ 양식으로 반영 ({previewBlocks.length})
                   </button>
@@ -71986,7 +72397,7 @@ time: "", location: "",
                     <button
                       type="button"
                       onClick={handleSaveTaskModal}
-                      className="px-4 py-2 rounded-xl bg-stone-900 hover:bg-stone-800 text-white text-[13px] font-extrabold whitespace-nowrap"
+                      className="px-4 py-2 rounded-xl bg-[#3F624D] hover:bg-[#324E3D] text-white text-[13px] font-extrabold whitespace-nowrap"
                     >
                       저장
                     </button>

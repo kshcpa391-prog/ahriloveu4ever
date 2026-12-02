@@ -1712,7 +1712,7 @@ export const compressDataUrlForFirestore = (dataUrl, maxSide = 720, quality = 0.
   });
 
 
-export const APP_CODE_VERSION = "v14.91";
+export const APP_CODE_VERSION = "v14.93";
 
 
 export const formatRoutineTimeLabel = (hhmm) => {
@@ -1729,7 +1729,7 @@ export const isRoutineTimeOverdue = (hhmm) => {
   const cur = getKstNowParts().hhmm;
   return cur > String(hhmm).trim();
 };
-export const APP_BUILD_DATE = "2026-12-02 03:00";
+export const APP_BUILD_DATE = "2026-12-02 11:00";
 export const UI_TOKENS = {
   ivoryBg: "bg-[#FAF8F3]",
   beigeSurface: "bg-[#F3EEE4]",
@@ -1799,6 +1799,29 @@ export const formatTime12Ko = (ms) => {
 
 
 export const INITIAL_PATCH_NOTES = [
+  {
+    id: "patch-v14.93",
+    version: "v14.93",
+    date: "2026-12-02",
+    title: "🌤️ 홈 날씨 카드 색감 조화 개편 + 🎯 체성분 목표 달성률(%)·마일스톤·페이스 동기부여 트래커 신설 + ☁️ 체성분 뷰 설정 Firebase 이관 & 잘림·시각 피로도 개선",
+    items: [
+      "🌤️ [홈 화면 날씨 배경색 조화 개편] 미세먼지 나쁨·비 예보 시 날씨 카드 전체가 분홍(bg-rose-50)이나 하늘색으로 칠해져 홈 화면 다른 카드와 이질적이던 배경을 앱 공통 화이트·웜아이보리 카드(bg-white border-stone-200/80)로 통일하고, 미세먼지 등급(좋음/보통/나쁨/매우나쁨)은 인라인 소형 배지로 깔끔하게 강조하도록 개선했습니다.",
+      "🎯 [체성분 몸무게·체지방 목표 달성률 & 동기부여 트래커 신설] 목표 체중·체지방률을 입력하면 ① 시작 대비 현재 달성률(%) 대형 표시와 그라데이션 진행 바(25%·50%·75%·100% 마일스톤 핀) ② 구간별 맞춤 응원 메시지 ③ 다음 앞자리/중간 돌파 마일스톤(예: 70kg 돌파까지 2.60kg)·역대 최저 경신 배지·실제 기간 기반 주당 평균 페이스 및 예상 목표 도달일(7일 이상 기록 시) ④ 1탭 [📋 달성 공유] 및 [🍽️ 식단]·[💊 셀프케어] 연계를 제공합니다.",
+      "🧹📱☁️ [시각 피로도·잘림 해소 & Firebase 이관] ① 5줄을 차지하던 체성분 17종 지표 칩을 핵심 4종(몸무게·체지방률·골격근량·BMI) + [+ 상세 13 ▾] 접기/펼치기로 정리했습니다. ② 체성분 KPI 카드에서 잘리던 '전체 첫 기록 ...'→'첫 기록 대비' 및 '2026-11-29 1...'→'11/29 18:20' 표기를 개선했습니다. ③ 체성분 선택 지표·조회 기간·상세지표 펼침 설정을 본인 계정 Firebase(users/{uid}/private_space/data)에 실시간 동기화하도록 이관했습니다. (기존 패치노트 530건 100% 보존)"
+    ]
+  },
+  {
+    id: "patch-v14.92",
+    version: "v14.92",
+    date: "2026-12-02",
+    title: "📅 소비기한 수정·빠른설정 초간편 개편 + 🧹 일정·육아 상단 이질 헤더 하단 소형 버튼화 + ⚡ 일정 추가·수정·삭제·완료 0ms 낙관적 고속화 & 잘림·색상·버그 일괄 정비",
+    items: [
+      "📅 [소비기한 수정·빠른설정 초간편 개편] ① 소비기한 빠른설정 관리(및 보증기간·상비약 기한·일정기간)에서 '1일|0|1' 같은 원시 기호 대신 '1일 (+1일)'처럼 읽기 쉽게 표시하고, [숫자 + 일/주/달/년] 선택기·원탭 추천칩(2주·6달·1년) 및 자연어 입력('12달'·'6개월'·'1년') 자동 정규화를 지원합니다. ② 냉장고 퀵시트와 등록·수정 모달에 날짜 직접 선택기·[기한없음]·상대 날짜 조정(-1일/+1일/+3일/+1주/+1달)·[⚙️ 설정] 바로가기를 추가했습니다.",
+      "🧹 [일정·육아 상단 이질 헤더 제거 & 하단 소형 버튼화] 일정 탭 맨 위(일정 준비 목록·루틴 예외)와 육아 탭 맨 위(유축 모유 잔량 배치·진료 준비 자료)에 있던 대형 초록 아코디언 헤더를 각 탭 맨 아래의 아주 작은 무채색 유틸 버튼으로 이동·축소해 화면 구도를 깔끔하게 정돈했고, 다른 탭의 보조 워크플로우 헤더도 동일한 컴팩트 스타일로 통일했습니다.",
+      "⚡ [일정 추가·수정·삭제·완료 반응속도 대폭 개선] ① 가족·개인 일정 추가·수정·삭제·완료·미루기·빠른등록을 모두 0ms 낙관적 UI(즉시 화면 반영 + 백그라운드 Firestore 동기화·실패 시 자동 롤백)로 전환했습니다. ② 1,800건 이상 조르테 개인일정을 매번 동기 직렬화해 메인 스레드를 멈추게 하던 localStorage.setItem 12곳을 비동기 유휴 코얼레싱(scheduleLocalCacheWrite)으로 전면 교체했습니다.",
+      "🐛🎨📱 [버그·잘림·줄바꿈·색상 통일 & 가이드 통합] ① 달력 팝업 빠른 가족일정 등록의 isTodo 플래그 누락 및 소비기한 '기한없음' 초기화 불가 버그를 수정했습니다. ② 육아일기 날짜 입력칸('2026. 12. 02') 모바일 잘림과 달력 월 헤더 버튼 2줄 꺾임을 해소했습니다. ③ 잔여 이질 검정(bg-stone-900) 주요 버튼을 앱 공통 세이지그린(#3F624D)으로 통일하고 사용 가이드를 중복 없이 갱신했습니다. (기존 패치노트 529건 100% 보존)"
+    ]
+  },
   {
     id: "patch-v14.91",
     version: "v14.91",
@@ -8507,6 +8530,143 @@ export const BODY_METRIC_DEFS = [
   { id: "whr", label: "복부비만율", unit: "", digits: 2, lowerIsGood: true }
 ];
 
+export const computeBodyGoalProgress = (sortedLogs = [], goalValue, metricId = "weight") => {
+  const goalNum = goalValue !== "" && goalValue !== null && goalValue !== undefined && Number.isFinite(Number(goalValue)) && Number(goalValue) > 0
+    ? Number(goalValue)
+    : null;
+  if (goalNum === null) return null;
+  const pts = (Array.isArray(sortedLogs) ? sortedLogs : [])
+    .map((r) => {
+      const val = Number(r?.[metricId]);
+      const ts = Number(r?.timestampMs) || (r?.date ? new Date(`${String(r.date).slice(0, 10)}T00:00:00`).getTime() : NaN);
+      return { val, ts, date: String(r?.date || r?.measuredAt || "").slice(0, 10), measuredAt: String(r?.measuredAt || r?.date || "") };
+    })
+    .filter((p) => Number.isFinite(p.val) && p.val > 0);
+  if (pts.length === 0) return null;
+
+  const first = pts[0];
+  const latest = pts[pts.length - 1];
+  const startVal = first.val;
+  const currentVal = latest.val;
+  const isLossGoal = goalNum < startVal;
+  const isSameStart = Math.abs(startVal - goalNum) < 0.001;
+  const totalSpan = Math.abs(startVal - goalNum);
+  const achieved = isLossGoal ? (startVal - currentVal) : (currentVal - startVal);
+  const isGoalReached = isSameStart
+    ? Math.abs(currentVal - goalNum) <= 0.1
+    : isLossGoal
+    ? currentVal <= goalNum
+    : currentVal >= goalNum;
+  const remaining = isGoalReached ? 0 : Math.abs(currentVal - goalNum);
+  const progressPct = isGoalReached
+    ? 100
+    : totalSpan <= 0
+    ? 0
+    : Math.min(99, Math.max(0, Math.round((achieved / totalSpan) * 100)));
+
+  const vals = pts.map((p) => p.val);
+  const minVal = Math.min(...vals);
+  const maxVal = Math.max(...vals);
+  const isAllTimeBest = pts.length >= 2 && (isLossGoal ? currentVal <= minVal + 0.001 : currentVal >= maxVal - 0.001);
+
+  // 다음 심리적 마일스톤 (몸무게 감량 시 5kg 단위 앞자리 돌파 또는 정수 단위)
+  let nextMilestone = null;
+  if (!isGoalReached && metricId === "weight" && isLossGoal) {
+    const step5 = Math.floor((currentVal - 0.01) / 5) * 5;
+    if (step5 > goalNum && currentVal - step5 <= 5) {
+      nextMilestone = { target: step5, remain: Number((currentVal - step5).toFixed(2)), label: `${step5}kg 돌파` };
+    } else {
+      const step1 = Math.floor(currentVal - 0.01);
+      if (step1 > goalNum) {
+        nextMilestone = { target: step1, remain: Number((currentVal - step1).toFixed(2)), label: `${step1}kg 진입` };
+      } else {
+        nextMilestone = { target: goalNum, remain: Number(remaining.toFixed(2)), label: `최종 목표 ${goalNum}kg` };
+      }
+    }
+  } else if (!isGoalReached && metricId === "bodyFatPct" && isLossGoal) {
+    const step1 = Math.floor(currentVal - 0.01);
+    if (step1 > goalNum) {
+      nextMilestone = { target: step1, remain: Number((currentVal - step1).toFixed(2)), label: `${step1}% 진입` };
+    } else {
+      nextMilestone = { target: goalNum, remain: Number(remaining.toFixed(2)), label: `최종 목표 ${goalNum}%` };
+    }
+  }
+
+  // 실제 경과 기간 기반 평균 주당 페이스 & 예상 도달일 (경과 7일 이상 + 목표 방향 진행 시에만 산출)
+  const elapsedDays = Number.isFinite(first.ts) && Number.isFinite(latest.ts) && latest.ts > first.ts
+    ? (latest.ts - first.ts) / 86400000
+    : 0;
+  let weeklyRate = null;
+  let estWeeks = null;
+  let estReachDate = "";
+  if (elapsedDays >= 7 && achieved > 0 && !isGoalReached) {
+    const dailyRate = achieved / elapsedDays;
+    weeklyRate = Number((dailyRate * 7).toFixed(2));
+    const estDays = Math.round(remaining / dailyRate);
+    if (estDays > 0 && estDays <= 730 && latest.date) {
+      estWeeks = Math.max(1, Math.round(estDays / 7));
+      estReachDate = getOffsetDateStr(latest.date, estDays);
+    }
+  }
+
+  // 최근 7일 변화량
+  let recent7dDelta = null;
+  if (pts.length >= 2 && Number.isFinite(latest.ts)) {
+    const target7Ms = latest.ts - 7 * 86400000;
+    let closest = null;
+    let bestDiff = Infinity;
+    for (let i = 0; i < pts.length - 1; i++) {
+      if (!Number.isFinite(pts[i].ts)) continue;
+      const d = Math.abs(pts[i].ts - target7Ms);
+      if (d <= 4 * 86400000 && d < bestDiff) {
+        bestDiff = d;
+        closest = pts[i];
+      }
+    }
+    if (closest) {
+      recent7dDelta = Number((currentVal - closest.val).toFixed(2));
+    }
+  }
+
+  let motivationLine = "좋은 시작이에요! 오늘의 기록이 목표를 향한 첫 걸음입니다.";
+  if (isGoalReached) {
+    motivationLine = "🎉 목표를 달성했어요! 지금 컨디션을 멋지게 유지해 보세요!";
+  } else if (progressPct >= 80) {
+    motivationLine = "🔥 거의 다 왔어요! 마지막 스퍼트만 남았습니다!";
+  } else if (progressPct >= 50) {
+    motivationLine = "💪 벌써 절반을 넘었어요! 이 기세 그대로 목표까지!";
+  } else if (progressPct >= 25) {
+    motivationLine = "🌿 꾸준히 잘 내려가고 있어요! 멋진 페이스입니다!";
+  } else if (achieved > 0) {
+    motivationLine = "🚀 순조로운 출발이에요! 첫 25% 마일스톤을 향해 가볼까요?";
+  } else {
+    motivationLine = "✨ 다시 리듬을 잡아볼 타이밍! 오늘부터 한 걸음씩 시작해요.";
+  }
+
+  return {
+    metricId,
+    startVal,
+    startDate: first.date,
+    currentVal,
+    currentDate: latest.date,
+    goalVal: goalNum,
+    isLossGoal,
+    achieved: Number(achieved.toFixed(2)),
+    remaining: Number(remaining.toFixed(2)),
+    progressPct,
+    isGoalReached,
+    isAllTimeBest,
+    nextMilestone,
+    weeklyRate,
+    estWeeks,
+    estReachDate,
+    recent7dDelta,
+    elapsedDays: Math.round(elapsedDays),
+    motivationLine,
+    milestones: [25, 50, 75, 100].map((m) => ({ pct: m, reached: progressPct >= m }))
+  };
+};
+
 export const BODY_CSV_29_COLUMNS = [
   { header: "측정일시", key: "measuredAt", type: "datetime" },
   { header: "기기명", key: "device", type: "string" },
@@ -9395,15 +9555,71 @@ export const parseExpiryPresetToken = (raw) => {
     if (!lbl || (addM === 0 && addD === 0)) return null;
     return { label: lbl, addM, addD };
   }
-  const mYear = s.match(/(\d+)\s*년/);
-  if (mYear) return { label: s, addM: (Number(mYear[1]) || 1) * 12, addD: 0 };
-  const mMon = s.match(/(\d+)\s*(?:달|개월)/);
-  if (mMon) return { label: s, addM: Number(mMon[1]) || 1, addD: 0 };
-  const mWeek = s.match(/(\d+)\s*주/);
-  if (mWeek) return { label: s, addM: 0, addD: (Number(mWeek[1]) || 1) * 7 };
-  const mDay = s.match(/(\d+)\s*일/);
-  if (mDay) return { label: s, addM: 0, addD: Number(mDay[1]) || 1 };
+  const mYear = s.match(/(\d+)\s*(?:년|y\b)/i);
+  if (mYear) {
+    const n = Math.max(1, Number(mYear[1]) || 1);
+    return { label: s, addM: n * 12, addD: 0 };
+  }
+  const mMon = s.match(/(\d+)\s*(?:달|개월|m\b)/i);
+  if (mMon) {
+    const n = Math.max(1, Number(mMon[1]) || 1);
+    return { label: s, addM: n, addD: 0 };
+  }
+  const mWeek = s.match(/(\d+)\s*(?:주|w\b)/i);
+  if (mWeek) {
+    const n = Math.max(1, Number(mWeek[1]) || 1);
+    return { label: s, addM: 0, addD: n * 7 };
+  }
+  const mDay = s.match(/(\d+)\s*(?:일|d\b)/i);
+  if (mDay) {
+    const n = Math.max(1, Number(mDay[1]) || 1);
+    return { label: s, addM: 0, addD: n };
+  }
   return null;
+};
+
+export const normalizePresetTokenInput = (kind, rawInput) => {
+  const s = String(rawInput || "").trim();
+  if (!s) return { ok: false, value: "", label: "", error: "값을 입력해 주세요." };
+  if (kind === "fridge_expiry_presets" || kind === "house_warranty_presets" || kind === "house_med_expiry_presets") {
+    const p = parseExpiryPresetToken(s);
+    if (!p) {
+      return { ok: false, value: "", label: "", error: "예: 3일, 2주, 6달, 1년처럼 숫자와 단위(일/주/달/년)를 입력해 주세요." };
+    }
+    return { ok: true, value: `${p.label}|${p.addM}|${p.addD}`, label: p.label };
+  }
+  if (kind === "schedule_duration_presets") {
+    const p = parseScheduleDurationPresetToken(s);
+    if (!p) {
+      return { ok: false, value: "", label: "", error: "예: 하루, 2일간, 1주처럼 기간을 입력해 주세요." };
+    }
+    return { ok: true, value: `${p.label}|${p.add}`, label: p.label };
+  }
+  return { ok: true, value: s, label: s };
+};
+
+export const formatPresetTokenDisplay = (kind, rawToken) => {
+  const s = String(rawToken || "").trim();
+  if (kind === "fridge_expiry_presets" || kind === "house_warranty_presets" || kind === "house_med_expiry_presets") {
+    const p = parseExpiryPresetToken(s);
+    if (p) {
+      const parts = [];
+      if (p.addM > 0) parts.push(`${p.addM}개월`);
+      if (p.addD > 0) parts.push(`${p.addD}일`);
+      return { label: p.label, hint: parts.length > 0 ? `+${parts.join(" ")}` : "" };
+    }
+  }
+  if (kind === "schedule_duration_presets") {
+    const p = parseScheduleDurationPresetToken(s);
+    if (p) {
+      return { label: p.label, hint: p.add === 0 ? "당일" : `${p.add + 1}일` };
+    }
+  }
+  if (kind === "baby_temp_presets" && s.includes("|")) {
+    const [temp, lbl] = s.split("|").map((x) => x.trim());
+    return { label: `${temp}°C`, hint: lbl || "" };
+  }
+  return { label: s, hint: "" };
 };
 
 export const APP_FEATURE_GUIDES = [
@@ -9479,7 +9695,7 @@ export const APP_FEATURE_GUIDES = [
     steps: [
       "상단 [전체 / 🥬 식재료 / 🍲 만든음식] 탭으로 원재료와 소분 반찬을 분리 관리하고, 📋 리스트 뷰와 🧊 칸별 뷰를 전환해 볼 수 있어요.",
       "칸별 뷰에서 재료 칩을 길게 눌러 드래그하거나 [☑️ 다중 이동]으로 여러 재료를 한 번에 다른 칸으로 옮길 수 있어요.",
-      "상단 [📖 D-2 임박 레시피] 바에서 임박 재료로 바로 만들 수 있는 레시피를 확인하고, 재료 등록·입고·퀵시트에서 📥 입고일(오늘·어제 등)과 소비기한 [1일·3일·1주·1달·3달], 정렬(임박순·입고최신/오래된순)을 빠르게 관리해요.",
+      "상단 [📖 D-2 임박 레시피] 바에서 임박 재료로 바로 만들 수 있는 레시피를 확인하고, 퀵시트·등록창에서 날짜 직접 선택·상대 조정(-1일/+1일/+1주/+1달)·맞춤 프리셋([숫자+단위] 자유편집)으로 소비기한을 손쉽게 수정해요.",
       "[🧾 영수증 AI 스캔]에서 카메라로 바로 촬영하거나 앨범 이미지를 올려 품목·수량·금액·보관위치를 자동 분석하고 일괄 입고·식비 기록까지 처리해요."
     ],
     tips: "소비기한 D-3 이하 임박 재료를 버리지 않고 '다먹음' 처리하면 월간 식비 가계부의 [임박 재료 구출 저금통]에 아낀 금액이 누적돼요."
@@ -9598,7 +9814,7 @@ export const APP_FEATURE_GUIDES = [
       "1탭 [📋 복사]와 [🗓️ 내 일정] 연계로 개인 일정·다이어리로 바로 옮길 수 있어요.",
       "💊 영양제·운동 셀프케어 & 🎬 운동 동영상: 나만의 루틴(유형 추가·이름수정 가능)을 매일 1탭 체크하고, 자주 보는 운동 유튜브 링크를 등록해 1탭 실행·운동 타이머·완료 체크까지 바로 연계해요.",
       "각 영양제·운동 항목의 [⏰ 알람] 버튼으로 모닝콜·알람에 복용 알림을 바로 예약할 수 있어요.",
-      "⚖️ 체성분 추이: Atflee 스마트 체중계 CSV를 업로드하거나 직접 입력하면 몸무게·체지방률·골격근량·BMI·기초대사량 그래프 추이와 목표 대비 변화량을 바로 확인할 수 있어요."
+      "⚖️ 체성분 추이: Atflee 스마트 체중계 CSV를 업로드하거나 직접 입력하면 몸무게·체지방률 목표 달성률(%)·마일스톤·예상 도달일 동기부여 트래커와 추이 그래프를 바로 확인할 수 있어요."
     ],
     tips: "나만의 공간 데이터는 현재 로그인한 본인 계정(users/{uid})에만 격리되어 다른 가족 계정에는 보이지 않습니다."
   },
