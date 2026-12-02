@@ -859,18 +859,36 @@ const SHARED_NOTE_EDITOR_CSS = `
   -webkit-user-select: none;
 }
 .sn-editor .sn-embed-img {
-  width: 68px;
-  height: 68px;
+  position: relative;
+  width: 84px;
+  height: 84px;
   border-radius: 10px;
   overflow: hidden;
   border: 1.5px solid #d6d3d1;
   background: #fafaf9;
+  cursor: zoom-in;
+}
+.sn-editor .sn-embed-img::after {
+  content: "🔍";
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  width: 18px;
+  height: 18px;
+  border-radius: 9999px;
+  background: rgba(0, 0, 0, 0.58);
+  color: #ffffff;
+  font-size: 10px;
+  line-height: 18px;
+  text-align: center;
+  pointer-events: none;
 }
 .sn-editor .sn-embed-img img {
   width: 100%;
   height: 100%;
   object-fit: cover;
   display: block;
+  pointer-events: none;
 }
 .sn-editor .sn-embed-file {
   padding: 4px 9px;
@@ -1711,7 +1729,22 @@ const SharedNoteRichEditor = React.memo(({
       const attObj = (Array.isArray(page?.attachments) ? page.attachments : []).find((a) => a.id === attId);
       if (kind === "image") {
         const imgUrl = attObj?.url || attObj?.dataUrl || embedCard.querySelector("img")?.getAttribute("src") || "";
-        if (imgUrl && onOpenImageLightbox) onOpenImageLightbox(imgUrl);
+        const imgTitle = attObj?.name || embedCard.getAttribute("data-name") || "공유노트 사진";
+        const allPageImgs = (Array.isArray(page?.attachments) ? page.attachments : [])
+          .filter((a) => {
+            const u = a?.url || a?.dataUrl || "";
+            return Boolean(u) && (String(a?.mimeType || "").startsWith("image/") || /^data:image\//i.test(u) || /\.(png|jpe?g|gif|webp|bmp)(\?|$)/i.test(String(a?.name || u)));
+          })
+          .map((a) => ({ url: a.url || a.dataUrl, title: a.name || "공유노트 사진" }));
+        const hitIdx = allPageImgs.findIndex((x) => x.url === imgUrl);
+        if (imgUrl && onOpenImageLightbox) {
+          onOpenImageLightbox({
+            url: imgUrl,
+            title: imgTitle,
+            gallery: allPageImgs.length > 0 ? allPageImgs : [{ url: imgUrl, title: imgTitle }],
+            index: hitIdx >= 0 ? hitIdx : 0
+          });
+        }
       } else if (kind === "file") {
         const fileHref = attObj?.url || attObj?.dataUrl || "";
         if (fileHref) {
@@ -2015,7 +2048,7 @@ const SharedNoteRichEditor = React.memo(({
                       type="button"
                       onClick={() => applyInlineStyle({ toggleBold: true })}
                       className={`px-2.5 py-1 rounded-lg border text-[12px] font-black whitespace-nowrap ${
-                        activeFmt.bold ? "bg-stone-900 text-white border-stone-900" : "bg-white text-stone-800 border-stone-200"
+                        activeFmt.bold ? "bg-[#3F624D] text-white border-[#3F624D]" : "bg-white text-stone-800 border-stone-200"
                       }`}
                     >
                       B
@@ -2024,7 +2057,7 @@ const SharedNoteRichEditor = React.memo(({
                       type="button"
                       onClick={() => setFormatSubTab((s) => (s === "size" ? "" : "size"))}
                       className={`px-2 py-1 rounded-lg border text-[11.5px] font-extrabold whitespace-nowrap ${
-                        formatSubTab === "size" ? "bg-stone-900 text-white border-stone-900" : "bg-white text-stone-700 border-stone-200"
+                        formatSubTab === "size" ? "bg-[#3F624D] text-white border-[#3F624D]" : "bg-white text-stone-700 border-stone-200"
                       }`}
                     >
                       {activeFmt.sizePx}px ▾
@@ -2033,7 +2066,7 @@ const SharedNoteRichEditor = React.memo(({
                       type="button"
                       onClick={() => setFormatSubTab((s) => (s === "textColor" ? "" : "textColor"))}
                       className={`px-2 py-1 rounded-lg border text-[11.5px] font-extrabold whitespace-nowrap flex items-center gap-1 ${
-                        formatSubTab === "textColor" ? "bg-stone-900 text-white border-stone-900" : "bg-white text-stone-700 border-stone-200"
+                        formatSubTab === "textColor" ? "bg-[#3F624D] text-white border-[#3F624D]" : "bg-white text-stone-700 border-stone-200"
                       }`}
                     >
                       <span className="w-2.5 h-2.5 rounded-full border border-stone-300" style={{ backgroundColor: activeTextColorHex }} />
@@ -2043,7 +2076,7 @@ const SharedNoteRichEditor = React.memo(({
                       type="button"
                       onClick={() => setFormatSubTab((s) => (s === "bgColor" ? "" : "bgColor"))}
                       className={`px-2 py-1 rounded-lg border text-[11.5px] font-extrabold whitespace-nowrap flex items-center gap-1 ${
-                        formatSubTab === "bgColor" ? "bg-stone-900 text-white border-stone-900" : "bg-white text-stone-700 border-stone-200"
+                        formatSubTab === "bgColor" ? "bg-[#3F624D] text-white border-[#3F624D]" : "bg-white text-stone-700 border-stone-200"
                       }`}
                     >
                       <span className="w-2.5 h-2.5 rounded border border-stone-300" style={{ backgroundColor: activeBgHex === "transparent" ? "#ffffff" : activeBgHex }} />
@@ -3111,9 +3144,25 @@ const CloudAttachmentChips = React.memo(({ attachments = [], onPreviewImage = nu
             <button
               key={imgKey}
               type="button"
-              onClick={() => onPreviewImage && onPreviewImage({ title: att.name || "첨부 사진", url: href })}
-              className="relative group rounded-lg overflow-hidden border border-stone-200 bg-stone-50 shrink-0"
-              title={`${att.name || "사진"} 크게 보기`}
+              onClick={() => {
+                if (!onPreviewImage) return;
+                const imgGallery = list
+                  .filter((a) => {
+                    const u = a.url || a.dataUrl || "";
+                    const hFlag = Boolean(/image\/hei[cf]/i.test(String(a.mimeType || "")) || /\.hei[cf](\?|$)/i.test(String(a.name || u || "")));
+                    return !hFlag && Boolean(String(a.mimeType || "").startsWith("image/") || /^data:image\//i.test(u));
+                  })
+                  .map((a) => ({ title: a.name || "첨부 사진", url: a.url || a.dataUrl }));
+                const gIdx = imgGallery.findIndex((g) => g.url === href);
+                onPreviewImage({
+                  title: att.name || "첨부 사진",
+                  url: href,
+                  gallery: imgGallery.length > 0 ? imgGallery : [{ title: att.name || "첨부 사진", url: href }],
+                  index: gIdx >= 0 ? gIdx : 0
+                });
+              }}
+              className="relative group rounded-lg overflow-hidden border border-stone-200 bg-stone-50 shrink-0 cursor-zoom-in"
+              title={`${att.name || "사진"} 확대 보기`}
             >
               <img
                 src={href}
@@ -3143,6 +3192,368 @@ const CloudAttachmentChips = React.memo(({ attachments = [], onPreviewImage = nu
           </a>
         );
       })}
+    </div>
+  );
+});
+
+
+// 통합 인터랙티브 사진 확대 뷰어 (핀치 줌 · 더블탭 · +/- · 드래그 패닝 · 90° 회전 · 다중 사진 넘기기 · 저장)
+const InteractivePhotoLightboxModal = React.memo(({ lightboxState, onClose }) => {
+  const gallery = useMemo(() => {
+    if (!lightboxState) return [];
+    if (Array.isArray(lightboxState.gallery) && lightboxState.gallery.length > 0) {
+      return lightboxState.gallery.filter((x) => x && x.url);
+    }
+    return lightboxState.url ? [{ url: lightboxState.url, title: lightboxState.title || "사진 확대 보기" }] : [];
+  }, [lightboxState]);
+
+  const [curIdx, setCurIdx] = useState(0);
+  const [scale, setScale] = useState(1);
+  const [pos, setPos] = useState({ x: 0, y: 0 });
+  const [rotation, setRotation] = useState(0);
+  const [imgFailed, setImgFailed] = useState(false);
+
+  const stageRef = useRef(null);
+  const dragRef = useRef({ active: false, startX: 0, startY: 0, origX: 0, origY: 0 });
+  const pinchRef = useRef({ active: false, startDist: 0, startScale: 1 });
+  const swipeRef = useRef({ active: false, startX: 0, startY: 0 });
+  const lastTapRef = useRef(0);
+
+  const resetTransform = useCallback(() => {
+    setScale(1);
+    setPos({ x: 0, y: 0 });
+    setRotation(0);
+  }, []);
+
+  useEffect(() => {
+    if (!lightboxState) return;
+    const initIdx = Math.max(0, Math.min(Math.max(0, gallery.length - 1), Number(lightboxState.index) || 0));
+    setCurIdx(initIdx);
+    resetTransform();
+    setImgFailed(false);
+  }, [lightboxState, gallery.length, resetTransform]);
+
+  const currentItem = gallery[curIdx] || (lightboxState?.url ? { url: lightboxState.url, title: lightboxState.title || "사진 확대 보기" } : null);
+
+  const clampPos = useCallback((nx, ny, targetScale) => {
+    if (targetScale <= 1) return { x: 0, y: 0 };
+    const rect = stageRef.current?.getBoundingClientRect();
+    const maxX = rect ? (rect.width * (targetScale - 1)) / 2 + 80 : 320 * targetScale;
+    const maxY = rect ? (rect.height * (targetScale - 1)) / 2 + 80 : 320 * targetScale;
+    return {
+      x: Math.max(-maxX, Math.min(maxX, nx)),
+      y: Math.max(-maxY, Math.min(maxY, ny))
+    };
+  }, []);
+
+  const applyScale = useCallback((nextScale) => {
+    const clamped = Math.max(1, Math.min(5, Math.round(nextScale * 100) / 100));
+    setScale(clamped);
+    setPos((prev) => (clamped <= 1 ? { x: 0, y: 0 } : clampPos(prev.x, prev.y, clamped)));
+  }, [clampPos]);
+
+  const goPrev = useCallback(() => {
+    if (gallery.length <= 1) return;
+    setCurIdx((i) => (i - 1 + gallery.length) % gallery.length);
+    resetTransform();
+    setImgFailed(false);
+  }, [gallery.length, resetTransform]);
+
+  const goNext = useCallback(() => {
+    if (gallery.length <= 1) return;
+    setCurIdx((i) => (i + 1) % gallery.length);
+    resetTransform();
+    setImgFailed(false);
+  }, [gallery.length, resetTransform]);
+
+  useEffect(() => {
+    if (!lightboxState) return;
+    const onKeyDown = (e) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onClose();
+      } else if (e.key === "+" || e.key === "=") {
+        e.preventDefault();
+        applyScale(scale + 0.5);
+      } else if (e.key === "-") {
+        e.preventDefault();
+        applyScale(scale - 0.5);
+      } else if (e.key === "0") {
+        e.preventDefault();
+        resetTransform();
+      } else if (e.key === "r" || e.key === "R") {
+        e.preventDefault();
+        setRotation((rot) => (rot + 90) % 360);
+      } else if (e.key === "ArrowLeft" && gallery.length > 1) {
+        e.preventDefault();
+        goPrev();
+      } else if (e.key === "ArrowRight" && gallery.length > 1) {
+        e.preventDefault();
+        goNext();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [lightboxState, onClose, applyScale, scale, resetTransform, gallery.length, goPrev, goNext]);
+
+  if (!lightboxState || !currentItem) return null;
+
+  const handleWheel = (e) => {
+    e.preventDefault();
+    const delta = e.deltaY < 0 ? 0.35 : -0.35;
+    applyScale(scale + delta);
+  };
+
+  const handleDoubleAction = (e) => {
+    e.stopPropagation();
+    if (scale > 1.1) {
+      setScale(1);
+      setPos({ x: 0, y: 0 });
+    } else {
+      applyScale(2.5);
+    }
+  };
+
+  const handleTouchStart = (e) => {
+    if (e.touches.length === 2) {
+      const dx = e.touches[0].clientX - e.touches[1].clientX;
+      const dy = e.touches[0].clientY - e.touches[1].clientY;
+      pinchRef.current = { active: true, startDist: Math.hypot(dx, dy) || 1, startScale: scale };
+      dragRef.current.active = false;
+      swipeRef.current.active = false;
+      return;
+    }
+    if (e.touches.length === 1) {
+      const now = Date.now();
+      if (now - lastTapRef.current < 280) {
+        lastTapRef.current = 0;
+        handleDoubleAction(e);
+        return;
+      }
+      lastTapRef.current = now;
+      const t = e.touches[0];
+      if (scale > 1) {
+        dragRef.current = { active: true, startX: t.clientX, startY: t.clientY, origX: pos.x, origY: pos.y };
+        swipeRef.current.active = false;
+      } else if (gallery.length > 1) {
+        swipeRef.current = { active: true, startX: t.clientX, startY: t.clientY };
+      }
+    }
+  };
+
+  const handleTouchMove = (e) => {
+    if (pinchRef.current.active && e.touches.length === 2) {
+      const dx = e.touches[0].clientX - e.touches[1].clientX;
+      const dy = e.touches[0].clientY - e.touches[1].clientY;
+      const dist = Math.hypot(dx, dy) || 1;
+      const ratio = dist / pinchRef.current.startDist;
+      applyScale(pinchRef.current.startScale * ratio);
+      return;
+    }
+    if (dragRef.current.active && e.touches.length === 1 && scale > 1) {
+      const t = e.touches[0];
+      const nx = dragRef.current.origX + (t.clientX - dragRef.current.startX);
+      const ny = dragRef.current.origY + (t.clientY - dragRef.current.startY);
+      setPos(clampPos(nx, ny, scale));
+    }
+  };
+
+  const handleTouchEnd = (e) => {
+    if (pinchRef.current.active && e.touches.length < 2) {
+      pinchRef.current.active = false;
+    }
+    if (dragRef.current.active && e.touches.length === 0) {
+      dragRef.current.active = false;
+    }
+    if (swipeRef.current.active && e.changedTouches.length === 1 && scale <= 1) {
+      const t = e.changedTouches[0];
+      const dx = t.clientX - swipeRef.current.startX;
+      const dy = t.clientY - swipeRef.current.startY;
+      swipeRef.current.active = false;
+      if (Math.abs(dx) > 55 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+        if (dx > 0) goPrev();
+        else goNext();
+      }
+    }
+  };
+
+  const handleMouseDown = (e) => {
+    if (scale <= 1 || e.button !== 0) return;
+    e.preventDefault();
+    dragRef.current = { active: true, startX: e.clientX, startY: e.clientY, origX: pos.x, origY: pos.y };
+  };
+
+  const handleMouseMove = (e) => {
+    if (!dragRef.current.active || scale <= 1) return;
+    const nx = dragRef.current.origX + (e.clientX - dragRef.current.startX);
+    const ny = dragRef.current.origY + (e.clientY - dragRef.current.startY);
+    setPos(clampPos(nx, ny, scale));
+  };
+
+  const handleMouseUp = () => {
+    dragRef.current.active = false;
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-[80] bg-black/92 backdrop-blur-sm flex flex-col select-none touch-none"
+      onClick={() => { if (scale <= 1) onClose(); }}
+      onMouseMove={handleMouseMove}
+      onMouseUp={handleMouseUp}
+      onMouseLeave={handleMouseUp}
+    >
+      {/* 상단 바 */}
+      <div
+        className="w-full px-3.5 pt-3 pb-2 flex items-center justify-between gap-2 text-white shrink-0 z-10"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="min-w-0 flex-1 flex items-center gap-2">
+          <span className="text-[13px] font-black truncate">{currentItem.title || "사진 확대 보기"}</span>
+          {gallery.length > 1 && (
+            <span className="px-2 py-0.5 rounded-full bg-white/15 text-[11px] font-extrabold whitespace-nowrap shrink-0">
+              {curIdx + 1} / {gallery.length}
+            </span>
+          )}
+        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          className="w-9 h-9 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center shrink-0"
+          aria-label="닫기"
+        >
+          <X className="w-5 h-5" />
+        </button>
+      </div>
+
+      {/* 중앙 확대 스테이지 */}
+      <div
+        ref={stageRef}
+        className="relative flex-1 min-h-0 w-full flex items-center justify-center overflow-hidden px-3"
+        onWheel={handleWheel}
+        onTouchStart={handleTouchStart}
+        onTouchMove={handleTouchMove}
+        onTouchEnd={handleTouchEnd}
+        onMouseDown={handleMouseDown}
+      >
+        {gallery.length > 1 && (
+          <>
+            <button
+              type="button"
+              onClick={(e) => { e.stopPropagation(); goPrev(); }}
+              className="absolute left-2.5 top-1/2 -translate-y-1/2 z-20 w-9 h-9 rounded-full bg-black/55 hover:bg-black/75 border border-white/20 text-white text-[16px] font-black flex items-center justify-center"
+              aria-label="이전 사진"
+            >
+              ‹
+            </button>
+            <button
+              type="button"
+              onClick={(e) => { e.stopPropagation(); goNext(); }}
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 z-20 w-9 h-9 rounded-full bg-black/55 hover:bg-black/75 border border-white/20 text-white text-[16px] font-black flex items-center justify-center"
+              aria-label="다음 사진"
+            >
+              ›
+            </button>
+          </>
+        )}
+
+        {imgFailed ? (
+          <div
+            className="bg-white/10 border border-white/20 rounded-2xl p-5 text-center text-white space-y-2.5 max-w-xs"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <p className="text-[13px] font-bold">이미지를 불러오지 못했습니다.</p>
+            <a
+              href={currentItem.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center justify-center px-3.5 py-2 rounded-xl bg-[#3F624D] hover:bg-[#35503C] text-white text-[12px] font-extrabold whitespace-nowrap"
+            >
+              원본 링크 열기
+            </a>
+          </div>
+        ) : (
+          <img
+            src={currentItem.url}
+            alt={currentItem.title || "확대 사진"}
+            draggable={false}
+            onError={() => setImgFailed(true)}
+            onClick={(e) => e.stopPropagation()}
+            onDoubleClick={handleDoubleAction}
+            style={{
+              transform: `translate3d(${pos.x}px, ${pos.y}px, 0) scale(${scale}) rotate(${rotation}deg)`,
+              transition: dragRef.current.active || pinchRef.current.active ? "none" : "transform 160ms ease-out",
+              cursor: scale > 1 ? "grab" : "zoom-in"
+            }}
+            className="max-w-full max-h-[76vh] rounded-xl object-contain shadow-2xl will-change-transform"
+          />
+        )}
+      </div>
+
+      {/* 하단 확대·회전·저장 컨트롤 바 */}
+      <div
+        className="w-full px-3 pb-4 pt-2 flex flex-col items-center gap-1.5 shrink-0 z-10"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="inline-flex items-center gap-1 bg-white/12 border border-white/15 rounded-full px-2 py-1 text-white backdrop-blur-md">
+          <button
+            type="button"
+            onClick={() => applyScale(scale - 0.5)}
+            disabled={scale <= 1}
+            className="w-8 h-8 rounded-full hover:bg-white/15 disabled:opacity-35 text-[15px] font-black flex items-center justify-center whitespace-nowrap"
+            title="축소 (-)"
+          >
+            −
+          </button>
+          <button
+            type="button"
+            onClick={resetTransform}
+            className="px-2 h-8 rounded-full hover:bg-white/15 text-[11.5px] font-extrabold whitespace-nowrap min-w-[48px]"
+            title="원래 크기 (0)"
+          >
+            {Math.round(scale * 100)}%
+          </button>
+          <button
+            type="button"
+            onClick={() => applyScale(scale + 0.5)}
+            disabled={scale >= 5}
+            className="w-8 h-8 rounded-full hover:bg-white/15 disabled:opacity-35 text-[15px] font-black flex items-center justify-center whitespace-nowrap"
+            title="확대 (+)"
+          >
+            +
+          </button>
+          <button
+            type="button"
+            onClick={() => (scale >= 2 ? resetTransform() : applyScale(2.5))}
+            className={`px-2.5 h-8 rounded-full text-[11px] font-extrabold whitespace-nowrap transition ${
+              scale >= 2 ? "bg-[#3F624D] text-white" : "hover:bg-white/15 text-white"
+            }`}
+            title="2.5배 확대/초기화"
+          >
+            {scale >= 2 ? "1×" : "2.5×"}
+          </button>
+          <button
+            type="button"
+            onClick={() => setRotation((r) => (r + 90) % 360)}
+            className="w-8 h-8 rounded-full hover:bg-white/15 text-[13px] font-extrabold flex items-center justify-center whitespace-nowrap"
+            title="90° 회전 (R)"
+          >
+            ↻
+          </button>
+          <a
+            href={currentItem.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            download={currentItem.title || "photo.jpg"}
+            className="px-2.5 h-8 rounded-full bg-[#3F624D] hover:bg-[#35503C] text-white text-[11px] font-extrabold flex items-center justify-center whitespace-nowrap"
+            title="원본 저장/열기"
+          >
+            ⬇ 저장
+          </a>
+        </div>
+        <span className="text-[10.5px] text-white/60 whitespace-nowrap">
+          두 손가락 핀치 · 더블탭 확대 · 확대 후 드래그 이동
+        </span>
+      </div>
     </div>
   );
 });
@@ -3224,8 +3635,25 @@ const CloudAttachmentEditor = React.memo(({
                 {isImg && href && !failedImgIds[att.id || idx] ? (
                   <button
                     type="button"
-                    onClick={() => onPreviewImage && onPreviewImage({ title: att.name || "첨부 사진", url: href })}
-                    className="shrink-0 rounded overflow-hidden border border-stone-100"
+                    onClick={() => {
+                      if (!onPreviewImage) return;
+                      const imgGallery = list
+                        .filter((a) => {
+                          const u = a.url || a.dataUrl || "";
+                          const hFlag = Boolean(/image\/hei[cf]/i.test(String(a.mimeType || "")) || /\.hei[cf](\?|$)/i.test(String(a.name || u || "")));
+                          return !hFlag && u && Boolean(String(a.mimeType || "").startsWith("image/") || /^data:image\//i.test(u));
+                        })
+                        .map((a) => ({ title: a.name || "첨부 사진", url: a.url || a.dataUrl }));
+                      const gIdx = imgGallery.findIndex((g) => g.url === href);
+                      onPreviewImage({
+                        title: att.name || "첨부 사진",
+                        url: href,
+                        gallery: imgGallery.length > 0 ? imgGallery : [{ title: att.name || "첨부 사진", url: href }],
+                        index: gIdx >= 0 ? gIdx : 0
+                      });
+                    }}
+                    className="relative shrink-0 rounded overflow-hidden border border-stone-100 cursor-zoom-in"
+                    title={`${att.name || "첨부 사진"} 확대 보기`}
                   >
                     <img
                       src={href}
@@ -6048,7 +6476,9 @@ function MainApp() {
   const [expenseSearchQuery, setExpenseSearchQuery] = useState("");
   const [expenseCatFilter, setExpenseCatFilter] = useState("전체");
   const [expenseLedgerExpanded, setExpenseLedgerExpanded] = useState(false);
-  const [noticeHideDone, setNoticeHideDone] = useState(false);
+  const [noticeHideDone, setNoticeHideDone] = useState(() => {
+    try { return localStorage.getItem("kim_notice_hide_done_v1") === "true"; } catch (e) { return false; }
+  });
   const [noticeSearchQuery, setNoticeSearchQuery] = useState("");
   const [bucketList, setBucketList] = useState([]);
   const [bucketForm, setBucketForm] = useState({
@@ -6072,7 +6502,13 @@ function MainApp() {
   const [bucketCatFilter, setBucketCatFilter] = useState("전체");
   const [bucketWeatherOnly, setBucketWeatherOnly] = useState(false);
   const [bucketMemberFilter, setBucketMemberFilter] = useState("전체");
-  const [bucketStatusFilter, setBucketStatusFilter] = useState("all");
+  const [bucketStatusFilter, setBucketStatusFilter] = useState(() => {
+    try {
+      const v = localStorage.getItem("kim_bucket_status_v1");
+      if (v === "all" || v === "todo" || v === "done") return v;
+    } catch (e) {}
+    return "all";
+  });
   const [selectedBucketMapItem, setSelectedBucketMapItem] = useState(null);
   const [houseStorageRooms, setHouseStorageRooms] = useState(() => {
     try {
@@ -6122,6 +6558,7 @@ function MainApp() {
           budget_presets: Array.isArray(saved.budget_presets) && saved.budget_presets.length > 0 ? saved.budget_presets.map((s) => String(s || "").trim()).filter(Boolean) : [...DEFAULT_BUDGET_PRESETS],
           expense_categories: Array.isArray(saved.expense_categories) && saved.expense_categories.length > 0 ? saved.expense_categories.map((s) => String(s || "").trim()).filter(Boolean) : [...DEFAULT_EXPENSE_CATEGORIES],
           page_emojis: Array.isArray(saved.page_emojis) && saved.page_emojis.length > 0 ? saved.page_emojis.map((s) => String(s || "").trim()).filter(Boolean) : [...PAGE_EMOJI_PRESETS],
+          quick_shortcut_icons: Array.isArray(saved.quick_shortcut_icons) && saved.quick_shortcut_icons.length > 0 ? saved.quick_shortcut_icons.map((s) => String(s || "").trim()).filter(Boolean) : [...QUICK_SHORTCUT_ICON_PRESETS],
           condolence_amounts: Array.isArray(saved.condolence_amounts) && saved.condolence_amounts.length > 0 ? saved.condolence_amounts.map((s) => String(s || "").trim()).filter(Boolean) : [...DEFAULT_CONDOLENCE_AMOUNTS],
           baby_feed_amounts: Array.isArray(saved.baby_feed_amounts) && saved.baby_feed_amounts.length > 0 ? saved.baby_feed_amounts.map((s) => String(s || "").trim()).filter(Boolean) : [...DEFAULT_BABY_FEED_AMOUNTS],
           baby_diaper_types: Array.isArray(saved.baby_diaper_types) && saved.baby_diaper_types.length > 0 ? saved.baby_diaper_types.map((s) => String(s || "").trim()).filter(Boolean) : [...DEFAULT_BABY_DIAPER_TYPES],
@@ -6169,6 +6606,7 @@ function MainApp() {
       budget_presets: [...DEFAULT_BUDGET_PRESETS],
       expense_categories: [...DEFAULT_EXPENSE_CATEGORIES],
       page_emojis: [...PAGE_EMOJI_PRESETS],
+      quick_shortcut_icons: [...QUICK_SHORTCUT_ICON_PRESETS],
       condolence_amounts: [...DEFAULT_CONDOLENCE_AMOUNTS],
       baby_feed_amounts: [...DEFAULT_BABY_FEED_AMOUNTS],
       baby_diaper_types: [...DEFAULT_BABY_DIAPER_TYPES],
@@ -6214,6 +6652,7 @@ function MainApp() {
   const budgetPresets = customCategories.budget_presets || DEFAULT_BUDGET_PRESETS;
   const expenseCategories = customCategories.expense_categories || DEFAULT_EXPENSE_CATEGORIES;
   const pageEmojiPresets = customCategories.page_emojis || PAGE_EMOJI_PRESETS;
+  const quickShortcutIconPresets = customCategories.quick_shortcut_icons || QUICK_SHORTCUT_ICON_PRESETS;
   const condolenceAmounts = customCategories.condolence_amounts || DEFAULT_CONDOLENCE_AMOUNTS;
   const babyFeedAmounts = customCategories.baby_feed_amounts || DEFAULT_BABY_FEED_AMOUNTS;
   const babyDiaperTypes = customCategories.baby_diaper_types || DEFAULT_BABY_DIAPER_TYPES;
@@ -7244,6 +7683,8 @@ function MainApp() {
       localStorage.setItem("kim_car_record_sort_v1", carRecordSort);
       localStorage.setItem("kim_schedule_cal_scope_v1", scheduleCalScope);
       localStorage.setItem("kim_activity_type_filter_v1", activityTypeFilter);
+      localStorage.setItem("kim_notice_hide_done_v1", String(noticeHideDone));
+      localStorage.setItem("kim_bucket_status_v1", bucketStatusFilter);
     } catch (e) {}
     if (!uiExtraPrefsInitRef.current) {
       uiExtraPrefsInitRef.current = true;
@@ -7254,12 +7695,12 @@ function MainApp() {
     const tid = setTimeout(() => {
       setDoc(
         getDocRef("family_meta_v4", "home_layout"),
-        { bucketViewMode, monthlyCalViewMode, hideEmptyMealSlots, fridgeSort, recipeSort, routineShowFuture, todoIncludeOtherCats, growthChartPercentiles, condolenceSort, carRecordSort, scheduleCalScope, activityTypeFilter, updatedAtMs: Date.now() },
+        { bucketViewMode, monthlyCalViewMode, hideEmptyMealSlots, fridgeSort, recipeSort, routineShowFuture, todoIncludeOtherCats, growthChartPercentiles, condolenceSort, carRecordSort, scheduleCalScope, activityTypeFilter, noticeHideDone, bucketStatusFilter, updatedAtMs: Date.now() },
         { merge: true }
       ).catch(() => {});
     }, 450);
     return () => clearTimeout(tid);
-  }, [bucketViewMode, monthlyCalViewMode, hideEmptyMealSlots, fridgeSort, recipeSort, routineShowFuture, todoIncludeOtherCats, growthChartPercentiles, condolenceSort, carRecordSort, scheduleCalScope, activityTypeFilter, user]);
+  }, [bucketViewMode, monthlyCalViewMode, hideEmptyMealSlots, fridgeSort, recipeSort, routineShowFuture, todoIncludeOtherCats, growthChartPercentiles, condolenceSort, carRecordSort, scheduleCalScope, activityTypeFilter, noticeHideDone, bucketStatusFilter, user]);
   const [currentDayKey, setCurrentDayKey] = useState(() => getTodayStr());
   useEffect(() => {
     const syncDayKey = () => {
@@ -8157,7 +8598,7 @@ function MainApp() {
           let uploadMime = file.type || "application/octet-stream";
           if (isImgFile) {
             try {
-              const { previewUrl, base64, mimeType } = await fileToBase64(file, { maxSide: 1280, quality: 0.78 });
+              const { previewUrl, base64, mimeType } = await fileToBase64(file, { maxSide: scopeRaw === "pages" ? 1800 : 1440, quality: 0.82 });
               const dUrl = previewUrl || (base64 ? `data:${mimeType || "image/jpeg"};base64,${base64}` : "");
               if (dUrl) {
                 const resp = await fetch(dUrl);
@@ -8183,13 +8624,19 @@ function MainApp() {
             }
             return await getDownloadURL(sRef);
           })();
-          const toPromise = new Promise((_, rej) =>
-            setTimeout(() => {
+          let timeoutId = null;
+          const toPromise = new Promise((_, rej) => {
+            timeoutId = setTimeout(() => {
               timedOut = true;
               rej(new Error("클라우드 업로드 시간 초과"));
-            }, 12000)
-          );
-          const downloadUrl = await Promise.race([upPromise, toPromise]);
+            }, 12000);
+          });
+          let downloadUrl = "";
+          try {
+            downloadUrl = await Promise.race([upPromise, toPromise]);
+          } finally {
+            if (timeoutId) clearTimeout(timeoutId);
+          }
           if (downloadUrl) {
             nextList.push({
               id: attId,
@@ -12415,6 +12862,14 @@ function MainApp() {
             setActivityTypeFilter(d.activityTypeFilter);
             try { localStorage.setItem("kim_activity_type_filter_v1", d.activityTypeFilter); } catch (e) {}
           }
+          if (typeof d?.noticeHideDone === "boolean") {
+            setNoticeHideDone(d.noticeHideDone);
+            try { localStorage.setItem("kim_notice_hide_done_v1", String(d.noticeHideDone)); } catch (e) {}
+          }
+          if (["all", "todo", "done"].includes(d?.bucketStatusFilter)) {
+            setBucketStatusFilter(d.bucketStatusFilter);
+            try { localStorage.setItem("kim_bucket_status_v1", d.bucketStatusFilter); } catch (e) {}
+          }
           if (["none", "category", "group", "person", "year"].includes(d?.condolenceSubtotalTab)) {
             setCondolenceSubtotalTab(d.condolenceSubtotalTab);
             try { localStorage.setItem("kim_condolence_subtotal_tab_v1", d.condolenceSubtotalTab); } catch (e) {}
@@ -12638,6 +13093,7 @@ function MainApp() {
               budget_presets: Array.isArray(d.budget_presets) && d.budget_presets.length > 0 ? d.budget_presets.map((s) => String(s || "").trim()).filter(Boolean) : [...DEFAULT_BUDGET_PRESETS],
               expense_categories: Array.isArray(d.expense_categories) && d.expense_categories.length > 0 ? d.expense_categories.map((s) => String(s || "").trim()).filter(Boolean) : [...DEFAULT_EXPENSE_CATEGORIES],
           page_emojis: Array.isArray(d.page_emojis) && d.page_emojis.length > 0 ? d.page_emojis.map((s) => String(s || "").trim()).filter(Boolean) : [...PAGE_EMOJI_PRESETS],
+            quick_shortcut_icons: Array.isArray(d.quick_shortcut_icons) && d.quick_shortcut_icons.length > 0 ? d.quick_shortcut_icons.map((s) => String(s || "").trim()).filter(Boolean) : [...QUICK_SHORTCUT_ICON_PRESETS],
               condolence_amounts: Array.isArray(d.condolence_amounts) && d.condolence_amounts.length > 0 ? d.condolence_amounts.map((s) => String(s || "").trim()).filter(Boolean) : [...DEFAULT_CONDOLENCE_AMOUNTS],
               baby_feed_amounts: Array.isArray(d.baby_feed_amounts) && d.baby_feed_amounts.length > 0 ? d.baby_feed_amounts.map((s) => String(s || "").trim()).filter(Boolean) : [...DEFAULT_BABY_FEED_AMOUNTS],
               baby_diaper_types: Array.isArray(d.baby_diaper_types) && d.baby_diaper_types.length > 0 ? d.baby_diaper_types.map((s) => String(s || "").trim()).filter(Boolean) : [...DEFAULT_BABY_DIAPER_TYPES],
@@ -13634,6 +14090,8 @@ function MainApp() {
         carRecordSort,
       scheduleCalScope,
       activityTypeFilter,
+      noticeHideDone,
+      bucketStatusFilter,
         smartNotifPrefs,
         notifSilentMode,
         customAlarms,
@@ -13955,6 +14413,7 @@ function MainApp() {
           budget_presets: Array.isArray(payload.customCategories.budget_presets) && payload.customCategories.budget_presets.length > 0 ? payload.customCategories.budget_presets.map((s) => String(s || "").trim()).filter(Boolean) : [...DEFAULT_BUDGET_PRESETS],
           expense_categories: Array.isArray(payload.customCategories.expense_categories) && payload.customCategories.expense_categories.length > 0 ? payload.customCategories.expense_categories.map((s) => String(s || "").trim()).filter(Boolean) : [...DEFAULT_EXPENSE_CATEGORIES],
           page_emojis: Array.isArray(payload.customCategories.page_emojis) && payload.customCategories.page_emojis.length > 0 ? payload.customCategories.page_emojis.map((s) => String(s || "").trim()).filter(Boolean) : [...PAGE_EMOJI_PRESETS],
+          quick_shortcut_icons: Array.isArray(payload.customCategories.quick_shortcut_icons) && payload.customCategories.quick_shortcut_icons.length > 0 ? payload.customCategories.quick_shortcut_icons.map((s) => String(s || "").trim()).filter(Boolean) : [...QUICK_SHORTCUT_ICON_PRESETS],
           condolence_amounts: Array.isArray(payload.customCategories.condolence_amounts) && payload.customCategories.condolence_amounts.length > 0 ? payload.customCategories.condolence_amounts.map((s) => String(s || "").trim()).filter(Boolean) : [...DEFAULT_CONDOLENCE_AMOUNTS],
           baby_feed_amounts: Array.isArray(payload.customCategories.baby_feed_amounts) && payload.customCategories.baby_feed_amounts.length > 0 ? payload.customCategories.baby_feed_amounts.map((s) => String(s || "").trim()).filter(Boolean) : [...DEFAULT_BABY_FEED_AMOUNTS],
           baby_diaper_types: Array.isArray(payload.customCategories.baby_diaper_types) && payload.customCategories.baby_diaper_types.length > 0 ? payload.customCategories.baby_diaper_types.map((s) => String(s || "").trim()).filter(Boolean) : [...DEFAULT_BABY_DIAPER_TYPES],
@@ -14094,6 +14553,16 @@ function MainApp() {
         setActivityTypeFilter(payload.activityTypeFilter);
         try { localStorage.setItem("kim_activity_type_filter_v1", payload.activityTypeFilter); } catch (e) {}
         restoredHomeLayoutPatch.activityTypeFilter = payload.activityTypeFilter;
+      }
+      if (typeof payload.noticeHideDone === "boolean") {
+        setNoticeHideDone(payload.noticeHideDone);
+        try { localStorage.setItem("kim_notice_hide_done_v1", String(payload.noticeHideDone)); } catch (e) {}
+        restoredHomeLayoutPatch.noticeHideDone = payload.noticeHideDone;
+      }
+      if (["all", "todo", "done"].includes(payload.bucketStatusFilter)) {
+        setBucketStatusFilter(payload.bucketStatusFilter);
+        try { localStorage.setItem("kim_bucket_status_v1", payload.bucketStatusFilter); } catch (e) {}
+        restoredHomeLayoutPatch.bucketStatusFilter = payload.bucketStatusFilter;
       }
       if (payload.fridgeDuplicatePolicy === "ask" || payload.fridgeDuplicatePolicy === "auto_merge" || payload.fridgeDuplicatePolicy === "warn_only") {
         setFridgeDuplicatePolicy(payload.fridgeDuplicatePolicy);
@@ -14363,6 +14832,7 @@ function MainApp() {
                 budget_presets: Array.isArray(payload.customCategories.budget_presets) && payload.customCategories.budget_presets.length > 0 ? payload.customCategories.budget_presets : [...DEFAULT_BUDGET_PRESETS],
                 expense_categories: Array.isArray(payload.customCategories.expense_categories) && payload.customCategories.expense_categories.length > 0 ? payload.customCategories.expense_categories : [...DEFAULT_EXPENSE_CATEGORIES],
                 page_emojis: Array.isArray(payload.customCategories.page_emojis) && payload.customCategories.page_emojis.length > 0 ? payload.customCategories.page_emojis : [...PAGE_EMOJI_PRESETS],
+                quick_shortcut_icons: Array.isArray(payload.customCategories.quick_shortcut_icons) && payload.customCategories.quick_shortcut_icons.length > 0 ? payload.customCategories.quick_shortcut_icons : [...QUICK_SHORTCUT_ICON_PRESETS],
                 condolence_amounts: Array.isArray(payload.customCategories.condolence_amounts) && payload.customCategories.condolence_amounts.length > 0 ? payload.customCategories.condolence_amounts : [...DEFAULT_CONDOLENCE_AMOUNTS],
                 baby_feed_amounts: Array.isArray(payload.customCategories.baby_feed_amounts) && payload.customCategories.baby_feed_amounts.length > 0 ? payload.customCategories.baby_feed_amounts : [...DEFAULT_BABY_FEED_AMOUNTS],
                 baby_diaper_types: Array.isArray(payload.customCategories.baby_diaper_types) && payload.customCategories.baby_diaper_types.length > 0 ? payload.customCategories.baby_diaper_types : [...DEFAULT_BABY_DIAPER_TYPES],
@@ -23192,6 +23662,7 @@ ${item.memo}` : `${item.title} 다녀옴!`,
     if (kind === "meal_source_types" || kind === "export_meal_goals") return "daily";
     if (kind === "budget_presets" || kind === "expense_categories") return "monthly";
     if (kind === "page_emojis") return "pages";
+    if (kind === "quick_shortcut_icons") return "home";
     if (kind === "ai_meal_styles" || kind === "ai_meal_targets") return "ai";
     if (kind === "timer_presets" || kind === "stopwatch_presets" || kind === "quick_alarm_presets") return "alarm";
     if (kind === "baby_memo_tags" || kind === "baby_health_tags" || kind === "baby_diary_moods" || kind === "baby_temp_presets" || kind === "baby_feed_amounts" || kind === "baby_diaper_types" || kind === "baby_sleep_types") return "baby";
@@ -23824,6 +24295,8 @@ ${item.memo}` : `${item.title} 다녀옴!`,
         ? [...DEFAULT_EXPENSE_CATEGORIES]
         : kind === "page_emojis"
         ? [...PAGE_EMOJI_PRESETS]
+        : kind === "quick_shortcut_icons"
+        ? [...QUICK_SHORTCUT_ICON_PRESETS]
         : kind === "condolence_amounts"
         ? [...DEFAULT_CONDOLENCE_AMOUNTS]
         : kind === "baby_feed_amounts"
@@ -35903,7 +36376,7 @@ time: "", location: "",
                         }
                       }}
                       placeholder="새 시간대 (예: 새벽·오전)"
-                      className="flex-1 min-w-[110px] px-2.5 py-1.5 rounded-lg border border-[#C9D8CC] bg-white text-[12.5px] font-bold"
+                      className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-[#C9D8CC] bg-white text-[12.5px] font-bold"
                     />
                     <input
                       type="time"
@@ -37150,7 +37623,7 @@ time: "", location: "",
                       value={m09PrepDraft.title}
                       onChange={(e) => setM09PrepDraft((p) => ({ ...p, title: e.target.value }))}
                       placeholder="준비물/할 일 (예: 아기수첩)"
-                      className="h-8 px-2.5 rounded-lg border border-stone-200 text-[11.5px] font-semibold flex-1 min-w-[110px]"
+                      className="h-8 px-2.5 rounded-lg border border-stone-200 text-[11.5px] font-semibold flex-1 min-w-0"
                     />
                     <input
                       type="number"
@@ -38368,7 +38841,7 @@ time: "", location: "",
                     placeholder="구매처 (예: 마켓컬리·이마트)"
                     value={newTripDraft.vendor}
                     onChange={(e) => setNewTripDraft((p) => ({ ...p, vendor: e.target.value }))}
-                    className="h-8 px-2.5 rounded-lg border border-stone-200 text-[11.5px] font-semibold flex-1 min-w-[110px]"
+                    className="h-8 px-2.5 rounded-lg border border-stone-200 text-[11.5px] font-semibold flex-1 min-w-0"
                   />
                   <button
                     type="button"
@@ -39904,7 +40377,7 @@ time: "", location: "",
                   onClick={handleGenerate3DayPlan}
                   disabled={isPlanLoading}
                   className={`w-full py-3 rounded-2xl text-white text-[13.5px] font-black flex items-center justify-center gap-1.5 shadow-sm ${
-                    isPlanLoading ? "bg-stone-400" : "bg-stone-900 hover:bg-amber-600"
+                    isPlanLoading ? "bg-stone-400" : "bg-[#3F624D] hover:bg-[#35503C]"
                   }`}
                 >
                   <Sparkles className="w-4 h-4" />
@@ -40452,13 +40925,25 @@ time: "", location: "",
 
 
             {platingPreviewUrl && (
-              <div className="rounded-2xl overflow-hidden border border-stone-200 bg-stone-100">
+              <button
+                type="button"
+                onClick={() => {
+                  const g = [
+                    { title: "플레이팅 분석 사진", url: platingPreviewUrl },
+                    ...(platingExampleImageUrl ? [{ title: "✨ AI 추천 플레이팅 예시", url: platingExampleImageUrl }] : [])
+                  ];
+                  setDiaryLightboxUrl({ title: "플레이팅 분석 사진", url: platingPreviewUrl, gallery: g, index: 0 });
+                }}
+                className="relative block w-full rounded-2xl overflow-hidden border border-stone-200 bg-stone-100 cursor-zoom-in"
+                title="눌러서 크게 확대"
+              >
                 <img loading="lazy" decoding="async"
                   src={platingPreviewUrl}
                   alt="플레이팅 분석 사진"
                   className="w-full max-h-52 object-cover"
                 />
-              </div>
+                <span className="absolute bottom-2 right-2 px-2 py-0.5 rounded-full bg-black/60 text-white text-[10.5px] font-extrabold pointer-events-none">🔍 확대</span>
+              </button>
             )}
 
 
@@ -40562,11 +41047,25 @@ time: "", location: "",
                     <div className="text-[11.5px] font-extrabold text-rose-800">
                       ✨ AI 추천 플레이팅 예시 이미지
                     </div>
-                    <img loading="lazy" decoding="async"
-                      src={platingExampleImageUrl}
-                      alt="AI 플레이팅 예시"
-                      className="w-full rounded-xl border border-rose-200 object-cover"
-                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const g = [
+                          ...(platingPreviewUrl ? [{ title: "플레이팅 분석 사진", url: platingPreviewUrl }] : []),
+                          { title: "✨ AI 추천 플레이팅 예시", url: platingExampleImageUrl }
+                        ];
+                        setDiaryLightboxUrl({ title: "✨ AI 추천 플레이팅 예시", url: platingExampleImageUrl, gallery: g, index: g.length - 1 });
+                      }}
+                      className="relative block w-full rounded-xl overflow-hidden border border-rose-200 cursor-zoom-in"
+                      title="눌러서 크게 확대"
+                    >
+                      <img loading="lazy" decoding="async"
+                        src={platingExampleImageUrl}
+                        alt="AI 플레이팅 예시"
+                        className="w-full object-cover"
+                      />
+                      <span className="absolute bottom-2 right-2 px-2 py-0.5 rounded-full bg-black/60 text-white text-[10.5px] font-extrabold pointer-events-none">🔍 확대</span>
+                    </button>
                   </div>
                 )}
               </div>
@@ -41066,7 +41565,7 @@ time: "", location: "",
                         setBucketCatFilter("전체");
                         setBucketWeatherOnly(false);
                       }}
-                      className="px-3.5 py-1.5 rounded-full bg-stone-900 text-white text-[12px] font-extrabold whitespace-nowrap"
+                      className="px-3.5 py-1.5 rounded-full bg-[#3F624D] hover:bg-[#35503C] text-white text-[12px] font-extrabold whitespace-nowrap"
                     >
                       🔄 필터 초기화
                     </button>
@@ -41944,7 +42443,7 @@ time: "", location: "",
                           value={carVehicleForm.name}
                           onChange={(e) => setCarVehicleForm((p) => ({ ...p, name: e.target.value }))}
                           placeholder="차량 별칭 (예: 패밀리카)"
-                          className="flex-1 min-w-[110px] px-2.5 py-1.5 rounded-xl border border-stone-200 bg-[#FAF8F3] text-[12px] font-bold"
+                          className="flex-1 min-w-0 px-2.5 py-1.5 rounded-xl border border-stone-200 bg-[#FAF8F3] text-[12px] font-bold"
                         />
                         <input
                           type="text"
@@ -42062,12 +42561,15 @@ time: "", location: "",
                           {curPark.memo && <div className="text-[11.5px] font-semibold text-stone-600 break-words">{curPark.memo}</div>}
                         </div>
                         {curPark.photoUrl && (
-                          <img
-                            src={curPark.photoUrl}
-                            alt="주차 위치 사진"
-                            onClick={() => setZoomedRecipePhoto({ title: "주차 위치", url: curPark.photoUrl })}
-                            className="w-14 h-14 rounded-xl object-cover border border-[#C9D8CC] shrink-0 cursor-pointer"
-                          />
+                          <button
+                            type="button"
+                            onClick={() => setZoomedRecipePhoto({ title: `🚗 주차 위치${curPark.floor ? ` (${curPark.floor}${curPark.pillar ? ` ${curPark.pillar}` : ""})` : ""}`, url: curPark.photoUrl })}
+                            className="relative w-14 h-14 rounded-xl overflow-hidden border border-[#C9D8CC] shrink-0 cursor-zoom-in"
+                            title="주차 사진 확대 보기"
+                          >
+                            <img src={curPark.photoUrl} alt="주차 위치 사진" className="w-full h-full object-cover" />
+                            <span className="absolute bottom-0.5 right-0.5 w-4 h-4 rounded-full bg-black/55 text-white text-[9px] flex items-center justify-center pointer-events-none">🔍</span>
+                          </button>
                         )}
                       </div>
                     ) : (
@@ -42278,7 +42780,15 @@ time: "", location: "",
 
                         {carParkingDraft.photoUrl && (
                           <div className="flex items-center gap-2 p-2 rounded-xl bg-[#FAF8F3] border border-stone-200">
-                            <img src={carParkingDraft.photoUrl} alt="주차 사진 미리보기" className="w-16 h-16 rounded-lg object-cover border border-stone-200 shrink-0" />
+                            <button
+                              type="button"
+                              onClick={() => setZoomedRecipePhoto({ title: "주차 사진 미리보기", url: carParkingDraft.photoUrl })}
+                              className="relative w-16 h-16 rounded-lg overflow-hidden border border-stone-200 shrink-0 cursor-zoom-in"
+                              title="주차 사진 확대 보기"
+                            >
+                              <img src={carParkingDraft.photoUrl} alt="주차 사진 미리보기" className="w-full h-full object-cover" />
+                              <span className="absolute bottom-0.5 right-0.5 w-4 h-4 rounded-full bg-black/55 text-white text-[9px] flex items-center justify-center pointer-events-none">🔍</span>
+                            </button>
                             <div className="flex items-center gap-1.5 flex-wrap">
                               <label className="px-2 py-1 rounded-lg bg-white border border-stone-200 text-stone-700 text-[11px] font-extrabold cursor-pointer">
                                 🔄 교체
@@ -43274,15 +43784,15 @@ time: "", location: "",
                     >
                       <div className="flex items-start gap-2.5">
                         {it.photoUrl && (
-                          <img
-                            loading="lazy"
-                            decoding="async"
-                            src={it.photoUrl}
-                            alt={it.title}
-                            onClick={() => setDiaryLightboxUrl(it.photoUrl)}
-                            className="w-14 h-14 rounded-xl object-cover border border-stone-200 shrink-0 cursor-pointer"
+                          <button
+                            type="button"
+                            onClick={() => setDiaryLightboxUrl({ title: it.title || "살림 사진", url: it.photoUrl })}
+                            className="relative w-14 h-14 rounded-xl overflow-hidden border border-stone-200 shrink-0 cursor-zoom-in"
                             title="눌러서 사진 확대"
-                          />
+                          >
+                            <img loading="lazy" decoding="async" src={it.photoUrl} alt={it.title} className="w-full h-full object-cover" />
+                            <span className="absolute bottom-0.5 right-0.5 w-4 h-4 rounded-full bg-black/55 text-white text-[9px] flex items-center justify-center pointer-events-none">🔍</span>
+                          </button>
                         )}
                         <div className="flex-1 min-w-0 space-y-1">
                           <div className="flex items-center gap-1.5 flex-wrap">
@@ -45360,7 +45870,7 @@ time: "", location: "",
                         value={newSelfCareLabel}
                         onChange={(e) => setNewSelfCareLabel(e.target.value)}
                         placeholder="항목명 (예: 철분제, 러닝)"
-                        className="flex-1 min-w-[110px] px-2.5 py-1.5 rounded-xl border border-stone-200 bg-[#FAF8F3] text-[12px] font-bold"
+                        className="flex-1 min-w-0 px-2.5 py-1.5 rounded-xl border border-stone-200 bg-[#FAF8F3] text-[12px] font-bold"
                       />
                       <input
                         type="text"
@@ -48149,7 +48659,7 @@ time: "", location: "",
                       setCondolencePinInput("");
                       showToast("🔒 경조사비 메뉴를 잠갔습니다.");
                     }}
-                    className="h-7 px-2 rounded-lg bg-stone-900 hover:bg-stone-800 text-white text-[11px] font-extrabold whitespace-nowrap"
+                    className="h-7 px-2 rounded-lg bg-[#3F624D] hover:bg-[#35503C] text-white text-[11px] font-extrabold whitespace-nowrap"
                     title="즉시 잠그기"
                   >
                     🔒
@@ -49590,17 +50100,17 @@ time: "", location: "",
                       const handlePageAttachFiles = async (fileList) => {
                         if (!requireEditorAccess("pages") || !fileList || fileList.length === 0) return [];
                         const prevIds = new Set(pageAttachments.map((a) => a.id));
-                        const res = await readAttachmentsFromFiles(fileList, pageAttachments, 350000, { scope: "pages" });
+                        const res = await readAttachmentsFromFiles(fileList, pageAttachments, 350000, { scope: "pages", maxFiles: 10 });
                         if (res.skippedLarge > 0) {
-                          showToast("⚠️ 350KB 초과 일반 파일은 제외되었습니다. (사진은 자동 압축)");
+                          showToast("⚠️ 용량 초과 파일(오프라인 350KB / 클라우드 10MB)은 제외되었습니다.");
                         }
                         if (res.addedCount > 0) {
                           await savePageToCloud({ ...currentPage, attachments: res.nextList, updatedAtMs: Date.now() });
                           recordActivity("노트", "첨부", `${currentPage.title} (${res.addedCount}건)`);
                           showToast(`📎 ${res.addedCount}개 파일·사진을 첨부했습니다!`);
                           return res.nextList.filter((a) => !prevIds.has(a.id));
-                        } else if (pageAttachments.length >= 5) {
-                          showToast("⚠️ 한 페이지에 최대 5개까지 첨부할 수 있습니다.");
+                        } else if (pageAttachments.length >= 10) {
+                          showToast("⚠️ 한 페이지에 최대 10개까지 첨부할 수 있습니다.");
                         }
                         return [];
                       };
@@ -50102,9 +50612,9 @@ time: "", location: "",
                             <div className="rounded-xl border border-stone-200/80 bg-stone-50/60 p-2.5 space-y-2">
                               <div className="flex items-center justify-between gap-2">
                                 <span className="text-[11px] font-extrabold text-stone-500 whitespace-nowrap">
-                                  📎 사진 · 파일 ({pageAttachments.length}/5)
+                                  📎 사진 · 파일 ({pageAttachments.length}/10)
                                 </span>
-                                {canEditTab("pages") && pageAttachments.length < 5 && (
+                                {canEditTab("pages") && pageAttachments.length < 10 && (
                                   <label className="px-2 py-1 rounded-lg bg-white hover:bg-stone-100 border border-stone-200 text-stone-700 text-[11px] font-extrabold cursor-pointer whitespace-nowrap">
                                     📷 추가
                                     <input
@@ -50126,11 +50636,30 @@ time: "", location: "",
                                 <div className="grid grid-cols-3 gap-2">
                                   {imgAttachments.map((att) => {
                                     const imgSrc = att.url || att.dataUrl || "";
+                                    const pageImgGallery = imgAttachments
+                                      .map((a) => ({ url: a.url || a.dataUrl || "", title: a.name || "공유노트 사진" }))
+                                      .filter((x) => x.url);
                                     return (
                                       <div key={att.id} className="relative rounded-xl overflow-hidden border border-stone-200 bg-white aspect-square">
-                                        <button type="button" onClick={() => imgSrc && setDiaryLightboxUrl(imgSrc)} className="w-full h-full block">
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            imgSrc &&
+                                            setDiaryLightboxUrl({
+                                              url: imgSrc,
+                                              title: att.name || "공유노트 사진",
+                                              gallery: pageImgGallery,
+                                              index: Math.max(0, pageImgGallery.findIndex((g) => g.url === imgSrc))
+                                            })
+                                          }
+                                          className="w-full h-full block cursor-zoom-in"
+                                          title={`${att.name || "첨부 사진"} 확대 보기`}
+                                        >
                                           {imgSrc ? (
-                                            <img src={imgSrc} alt={att.name || "첨부 사진"} loading="lazy" decoding="async" className="w-full h-full object-cover" />
+                                            <>
+                                              <img src={imgSrc} alt={att.name || "첨부 사진"} loading="lazy" decoding="async" className="w-full h-full object-cover" />
+                                              <span className="absolute top-1 left-1 w-5 h-5 rounded-full bg-black/55 text-white text-[10px] flex items-center justify-center pointer-events-none">🔍</span>
+                                            </>
                                           ) : (
                                             <span className="w-full h-full flex items-center justify-center text-[11px] text-stone-400">이미지 없음</span>
                                           )}
@@ -51616,17 +52145,18 @@ time: "", location: "",
                                         </button>
                                       )}
                                       {act.photoUrl && (
-                                        <img
-                                          loading="lazy"
-                                          decoding="async"
-                                          src={act.photoUrl}
-                                          alt="활동 사진"
+                                        <button
+                                          type="button"
                                           onClick={(ev) => {
                                             ev.stopPropagation();
-                                            setDiaryLightboxUrl(act.photoUrl);
+                                            setDiaryLightboxUrl({ title: `${act.type || "활동"} 사진`, url: act.photoUrl });
                                           }}
-                                          className="w-8 h-8 rounded-lg object-cover border border-stone-200"
-                                        />
+                                          className="relative w-8 h-8 rounded-lg overflow-hidden border border-stone-200 cursor-zoom-in shrink-0"
+                                          title="사진 확대 보기"
+                                        >
+                                          <img loading="lazy" decoding="async" src={act.photoUrl} alt="활동 사진" className="w-full h-full object-cover" />
+                                          <span className="absolute bottom-0 right-0 px-0.5 bg-black/55 text-white text-[8px] leading-tight pointer-events-none">🔍</span>
+                                        </button>
                                       )}
                                       <ChevronRight className="w-4 h-4 text-stone-300" />
                                     </div>
@@ -53571,7 +54101,22 @@ time: "", location: "",
                         <div className="grid grid-cols-2 gap-2">
                         {diaryForm.photos.map((pItem, pIdx) => (
                           <div key={pIdx} className="relative rounded-xl overflow-hidden border border-stone-200 bg-stone-50">
-                            <img src={pItem.url} alt={`첨부 ${pIdx + 1}`} loading="lazy" className="w-full h-32 object-cover" />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDiaryLightboxUrl({
+                                  title: `육아일기 첨부 ${pIdx + 1}`,
+                                  url: pItem.url,
+                                  gallery: diaryForm.photos.map((x, i) => ({ title: `육아일기 첨부 ${i + 1}`, url: x.url })),
+                                  index: pIdx
+                                })
+                              }
+                              className="w-full h-32 block cursor-zoom-in"
+                              title="사진 확대 보기"
+                            >
+                              <img src={pItem.url} alt={`첨부 ${pIdx + 1}`} loading="lazy" className="w-full h-32 object-cover" />
+                              <span className="absolute bottom-1 right-1 w-5 h-5 rounded-full bg-black/55 text-white text-[10px] flex items-center justify-center pointer-events-none">🔍</span>
+                            </button>
                             <div className="absolute top-1 left-1 flex items-center gap-0.5">
                               {pIdx > 0 && (
                                 <button
@@ -53948,19 +54493,28 @@ time: "", location: "",
                             )}
                             {getDiaryEntryPhotos(entry).length > 0 && (
                               <div className={getDiaryEntryPhotos(entry).length >= 2 ? "grid grid-cols-2 gap-1.5" : "space-y-1.5"}>
-                                {getDiaryEntryPhotos(entry).map((pUrl, pIdx) => (
+                                {getDiaryEntryPhotos(entry).map((pUrl, pIdx, arr) => (
                                   <div
                                     key={pIdx}
-                                    onClick={() => setDiaryLightboxUrl(pUrl)}
-                                    className="rounded-xl overflow-hidden border border-stone-200 bg-white cursor-pointer hover:opacity-95 transition"
+                                    onClick={() =>
+                                      setDiaryLightboxUrl({
+                                        title: `${entry.title || "육아일기"} (${pIdx + 1}/${arr.length})`,
+                                        url: pUrl,
+                                        gallery: arr.map((u, i) => ({ title: `${entry.title || "육아일기"} (${i + 1}/${arr.length})`, url: u })),
+                                        index: pIdx
+                                      })
+                                    }
+                                    className="relative rounded-xl overflow-hidden border border-stone-200 bg-white cursor-zoom-in hover:opacity-95 transition"
+                                    title="눌러서 크게 확대"
                                   >
                                     <img
                                       loading="lazy"
                                       decoding="async"
                                       src={pUrl}
                                       alt={`${entry.title || "육아일기 사진"} ${pIdx + 1}`}
-                                      className={`w-full object-cover ${getDiaryEntryPhotos(entry).length >= 2 ? "h-40" : "max-h-72"}`}
+                                      className={`w-full object-cover ${arr.length >= 2 ? "h-40" : "max-h-72"}`}
                                     />
+                                    <span className="absolute bottom-1.5 right-1.5 w-5 h-5 rounded-full bg-black/55 text-white text-[10px] flex items-center justify-center pointer-events-none">🔍</span>
                                   </div>
                                 ))}
                               </div>
@@ -56361,7 +56915,7 @@ time: "", location: "",
                           </button>
                         </div>
                         <div className="flex items-center gap-1 flex-wrap">
-                          {QUICK_SHORTCUT_ICON_PRESETS.map((ic) => (
+                          {quickShortcutIconPresets.map((ic) => (
                             <button
                               key={ic}
                               type="button"
@@ -56601,7 +57155,7 @@ time: "", location: "",
                     </button>
                   </div>
                   <div className="flex items-center gap-1 flex-wrap">
-                    {QUICK_SHORTCUT_ICON_PRESETS.map((ic) => (
+                    {quickShortcutIconPresets.map((ic) => (
                       <button
                         key={ic}
                         type="button"
@@ -58838,8 +59392,11 @@ time: "", location: "",
                       decoding="async"
                       src={scanPreviewUrl}
                       alt="식단표 미리보기"
-                      className="w-full h-36 object-cover"
+                      onClick={() => setDiaryLightboxUrl({ title: "식단표 스캔 원본", url: scanPreviewUrl })}
+                      className="w-full h-36 object-cover cursor-zoom-in"
+                      title="눌러서 식단표 크게 확대"
                     />
+                    <span className="absolute bottom-1.5 right-1.5 px-2 py-0.5 rounded-full bg-black/60 text-white text-[10px] font-extrabold pointer-events-none">🔍 확대</span>
                   </div>
                 )}
 
@@ -59434,13 +59991,21 @@ time: "", location: "",
 
             <div className="flex-1 overflow-y-auto space-y-2.5 min-h-0 pr-0.5">
               {shoppingPhotoPreviewUrl && (
-                <img
-                  loading="lazy"
-                  decoding="async"
-                  src={shoppingPhotoPreviewUrl}
-                  alt="장보기 메모 미리보기"
-                  className="w-full max-h-40 object-contain bg-stone-50 rounded-xl border border-stone-200"
-                />
+                <button
+                  type="button"
+                  onClick={() => setDiaryLightboxUrl({ title: "장보기 메모 스캔 원본", url: shoppingPhotoPreviewUrl })}
+                  className="relative block w-full bg-stone-50 rounded-xl border border-stone-200 overflow-hidden cursor-zoom-in"
+                  title="눌러서 메모 사진 크게 확대"
+                >
+                  <img
+                    loading="lazy"
+                    decoding="async"
+                    src={shoppingPhotoPreviewUrl}
+                    alt="장보기 메모 미리보기"
+                    className="w-full max-h-40 object-contain"
+                  />
+                  <span className="absolute bottom-1.5 right-1.5 px-2 py-0.5 rounded-full bg-black/60 text-white text-[10px] font-extrabold pointer-events-none">🔍 확대</span>
+                </button>
               )}
 
               {scannedShoppingItems.length > 0 && (
@@ -59666,11 +60231,19 @@ time: "", location: "",
 
 
             {receiptPreviewUrl && (
-              <img loading="lazy" decoding="async"
-                src={receiptPreviewUrl}
-                alt="영수증 미리보기"
-                className="w-full h-28 object-cover rounded-xl border border-stone-200"
-              />
+              <button
+                type="button"
+                onClick={() => setDiaryLightboxUrl({ title: "마트 영수증 스캔 원본", url: receiptPreviewUrl })}
+                className="relative block w-full rounded-xl overflow-hidden border border-stone-200 cursor-zoom-in"
+                title="눌러서 영수증 크게 확대"
+              >
+                <img loading="lazy" decoding="async"
+                  src={receiptPreviewUrl}
+                  alt="영수증 미리보기"
+                  className="w-full h-28 object-cover"
+                />
+                <span className="absolute bottom-1.5 right-1.5 px-2 py-0.5 rounded-full bg-black/60 text-white text-[10px] font-extrabold pointer-events-none">🔍 영수증 확대</span>
+              </button>
             )}
 
 
@@ -61950,6 +62523,7 @@ time: "", location: "",
           budget_presets: { title: "💰 식비 예산 프리셋", placeholder: "예: 90만 또는 950000" },
           expense_categories: { title: "💳 지출 분류", placeholder: "새 지출 분류 (예: 외식/배달, 카페/간식, 육아용품)" },
           page_emojis: { title: "🗂️ 공유노트 아이콘", placeholder: "이모지 1개 입력 (예: 📚, 🏕️, 🎯)" },
+          quick_shortcut_icons: { title: "🔗 빠른링크 아이콘", placeholder: "이모지 1개 입력 (예: 🏥, 🎬, 🛍️)" },
           condolence_cat: { title: "💌 경조사 카테고리", placeholder: "새 경조사 분류 (예: 칠순/팔순, 집들이, 승진)" },
           condolence_group: { title: "👥 경조사 그룹", placeholder: "새 경조사 그룹 (예: 동호회, 대학동기, 거래처)" },
           condolence_pay: { title: "💳 경조사 결제수단", placeholder: "새 결제수단 (예: 카카오페이, 토스, 상품권, 화환)" },
@@ -62065,6 +62639,7 @@ time: "", location: "",
                   { id: "budget_presets", label: "💰 예산프리셋", cnt: budgetPresets.length },
                   { id: "expense_categories", label: "💳 지출분류", cnt: expenseCategories.length },
                   { id: "page_emojis", label: "🗂️ 노트아이콘", cnt: pageEmojiPresets.length },
+                  { id: "quick_shortcut_icons", label: "🔗 링크아이콘", cnt: quickShortcutIconPresets.length },
                   ...(isSuhyeokAdmin && isCondolenceUnlocked ? [
                     { id: "condolence_cat", label: "💌 경조분류", cnt: condolenceCategories.length },
                     { id: "condolence_group", label: "👥 경조그룹", cnt: condolenceGroups.length },
@@ -64128,17 +64703,30 @@ time: "", location: "",
                             const mediaUrl = att.url || att.dataUrl || "";
                             const isImg = String(att.mimeType || "").startsWith("image/") || /^data:image\//.test(mediaUrl);
                             return isImg && mediaUrl ? (
-                              <a
+                              <button
                                 key={att.id || idx}
-                                href={mediaUrl}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                download={att.name || "image.jpg"}
-                                className="block rounded-lg overflow-hidden border border-stone-200 bg-white"
-                                title={`${att.name || "이미지"} 보기/저장`}
+                                type="button"
+                                onClick={() => {
+                                  const noteImgs = (note.attachments || [])
+                                    .filter((a) => {
+                                      const u = a?.url || a?.dataUrl || "";
+                                      return u && (String(a?.mimeType || "").startsWith("image/") || /^data:image\//.test(u));
+                                    })
+                                    .map((a) => ({ title: a.name || "쪽지 첨부 사진", url: a.url || a.dataUrl }));
+                                  const gIdx = noteImgs.findIndex((g) => g.url === mediaUrl);
+                                  setDiaryLightboxUrl({
+                                    title: att.name || "쪽지 첨부 사진",
+                                    url: mediaUrl,
+                                    gallery: noteImgs.length > 0 ? noteImgs : [{ title: att.name || "쪽지 첨부 사진", url: mediaUrl }],
+                                    index: gIdx >= 0 ? gIdx : 0
+                                  });
+                                }}
+                                className="relative block rounded-lg overflow-hidden border border-stone-200 bg-white cursor-zoom-in"
+                                title={`${att.name || "이미지"} 확대 보기`}
                               >
                                 <img src={mediaUrl} alt={att.name || "첨부 이미지"} loading="lazy" decoding="async" className="w-16 h-16 object-cover" />
-                              </a>
+                                <span className="absolute bottom-0.5 right-0.5 w-4 h-4 rounded-full bg-black/55 text-white text-[9px] flex items-center justify-center pointer-events-none">🔍</span>
+                              </button>
                             ) : (
                               <a
                                 key={att.id || idx}
@@ -65456,26 +66044,26 @@ time: "", location: "",
       )}
 
 
-      {diaryLightboxUrl && (
-        <div
-          className="fixed inset-0 bg-black/85 z-50 flex items-center justify-center p-4"
-          onClick={() => setDiaryLightboxUrl("")}
-        >
-          <button
-            type="button"
-            onClick={() => setDiaryLightboxUrl("")}
-            className="absolute top-4 right-4 w-9 h-9 rounded-full bg-white/20 text-white flex items-center justify-center"
-            aria-label="닫기"
-          >
-            <X className="w-5 h-5" />
-          </button>
-          <img
-            loading="lazy" decoding="async" src={diaryLightboxUrl}
-            alt="원본 사진 확대 보기"
-            onClick={(e) => e.stopPropagation()}
-            className="max-w-full max-h-[88vh] rounded-2xl object-contain shadow-2xl"
-          />
-        </div>
+      {(diaryLightboxUrl || zoomedRecipePhoto) && (
+        <InteractivePhotoLightboxModal
+          lightboxState={(() => {
+            const src = zoomedRecipePhoto || diaryLightboxUrl;
+            if (!src) return null;
+            if (typeof src === "string") {
+              return { url: src, title: "사진 확대 보기", gallery: [{ url: src, title: "사진 확대 보기" }], index: 0 };
+            }
+            return {
+              url: src.url || "",
+              title: src.title || "사진 확대 보기",
+              gallery: Array.isArray(src.gallery) && src.gallery.length > 0 ? src.gallery : [{ url: src.url || "", title: src.title || "사진 확대 보기" }],
+              index: Number(src.index) || 0
+            };
+          })()}
+          onClose={() => {
+            setDiaryLightboxUrl("");
+            setZoomedRecipePhoto(null);
+          }}
+        />
       )}
 
 
@@ -65970,11 +66558,15 @@ time: "", location: "",
                   </button>
                 </div>
                 {activityEditModal.photoUrl && (
-                  <img loading="lazy" decoding="async"
-                    src={activityEditModal.photoUrl}
-                    alt="미리보기"
-                    className="w-16 h-16 rounded-xl object-cover border border-stone-200"
-                  />
+                  <button
+                    type="button"
+                    onClick={() => setDiaryLightboxUrl({ title: `${activityEditModal.type || "육아"} 사진`, url: activityEditModal.photoUrl })}
+                    className="relative w-16 h-16 rounded-xl overflow-hidden border border-stone-200 cursor-zoom-in"
+                    title="사진 확대 보기"
+                  >
+                    <img loading="lazy" decoding="async" src={activityEditModal.photoUrl} alt="미리보기" className="w-full h-full object-cover" />
+                    <span className="absolute bottom-0.5 right-0.5 w-4 h-4 rounded-full bg-black/55 text-white text-[9px] flex items-center justify-center pointer-events-none">🔍</span>
+                  </button>
                 )}
                 <div className="flex flex-wrap items-center gap-1.5">
                   {babyMemoTags.map((tag) => (
@@ -66256,8 +66848,23 @@ time: "", location: "",
                 <X className="w-5 h-5 text-stone-400" />
               </button>
             </div>
-            <div className="flex-1 overflow-y-auto rounded-2xl border border-stone-200 bg-[#FAF8F3]">
-              <img loading="lazy" decoding="async" src={diaryExportPreviewUrl} alt="육아일기 내보내기" className="w-full h-auto block" />
+            <div className="relative flex-1 overflow-y-auto rounded-2xl border border-stone-200 bg-[#FAF8F3]">
+              <img
+                loading="lazy"
+                decoding="async"
+                src={diaryExportPreviewUrl}
+                alt="육아일기 내보내기"
+                onClick={() => setDiaryLightboxUrl({ title: "육아일기 한 장 이미지", url: diaryExportPreviewUrl })}
+                className="w-full h-auto block cursor-zoom-in"
+                title="눌러서 크게 확대"
+              />
+              <button
+                type="button"
+                onClick={() => setDiaryLightboxUrl({ title: "육아일기 한 장 이미지", url: diaryExportPreviewUrl })}
+                className="sticky bottom-2 float-right mr-2 px-2.5 py-1 rounded-full bg-black/65 text-white text-[11px] font-extrabold whitespace-nowrap"
+              >
+                🔍 크게 확대
+              </button>
             </div>
             <div className="flex items-center justify-between gap-2">
               <span className="text-[11.5px] font-bold text-stone-500">
@@ -66499,14 +67106,28 @@ time: "", location: "",
                           {photos.length > 0 && (
                             <div className={photos.length === 1 ? "pt-1" : "grid grid-cols-2 gap-1.5 pt-1"}>
                               {photos.map((pUrl, idx) => (
-                                <img
+                                <button
                                   key={idx}
-                                  src={pUrl}
-                                  alt={`${d.title || "일기 사진"} ${idx + 1}`}
-                                  loading="lazy"
-                                  onClick={() => setDiaryLightboxUrl(pUrl)}
-                                  className={`w-full object-cover rounded-xl border border-stone-100 cursor-pointer hover:opacity-95 transition ${photos.length === 1 ? "max-h-60" : "h-32"}`}
-                                />
+                                  type="button"
+                                  onClick={() =>
+                                    setDiaryLightboxUrl({
+                                      title: `${d.title || "성장 매거진"} (${idx + 1}/${photos.length})`,
+                                      url: pUrl,
+                                      gallery: photos.map((u, i) => ({ title: `${d.title || "성장 매거진"} (${i + 1}/${photos.length})`, url: u })),
+                                      index: idx
+                                    })
+                                  }
+                                  className="relative block w-full rounded-xl overflow-hidden border border-stone-100 cursor-zoom-in hover:opacity-95 transition"
+                                  title="눌러서 크게 확대"
+                                >
+                                  <img
+                                    src={pUrl}
+                                    alt={`${d.title || "일기 사진"} ${idx + 1}`}
+                                    loading="lazy"
+                                    className={`w-full object-cover ${photos.length === 1 ? "max-h-60" : "h-32"}`}
+                                  />
+                                  <span className="absolute bottom-1 right-1 w-5 h-5 rounded-full bg-black/55 text-white text-[10px] flex items-center justify-center pointer-events-none">🔍</span>
+                                </button>
                               ))}
                             </div>
                           )}
@@ -68024,7 +68645,15 @@ time: "", location: "",
                 )}
               </div>
               {recipeForm.photoDataUrl && (
-                <img loading="lazy" decoding="async" src={recipeForm.photoDataUrl} alt="미리보기" className="w-full h-36 object-cover rounded-xl border border-stone-200" />
+                <button
+                  type="button"
+                  onClick={() => setZoomedRecipePhoto({ title: recipeForm.title || "레시피 사진 미리보기", url: recipeForm.photoDataUrl })}
+                  className="relative block w-full rounded-xl overflow-hidden border border-stone-200 cursor-zoom-in"
+                  title="눌러서 크게 확대"
+                >
+                  <img loading="lazy" decoding="async" src={recipeForm.photoDataUrl} alt="미리보기" className="w-full h-36 object-cover" />
+                  <span className="absolute bottom-1.5 right-1.5 px-2 py-0.5 rounded-full bg-black/60 text-white text-[10px] font-extrabold pointer-events-none">🔍 확대</span>
+                </button>
               )}
             </div>
 
@@ -68271,30 +68900,7 @@ time: "", location: "",
       )}
 
 
-      {zoomedRecipePhoto && (
-        <div
-          className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex flex-col items-center justify-center p-4"
-          onClick={() => setZoomedRecipePhoto(null)}
-        >
-          <div className="w-full max-w-md flex items-center justify-between text-white mb-2 px-1">
-            <span className="text-[13.5px] font-black truncate">{zoomedRecipePhoto.title}</span>
-            <button
-              type="button"
-              onClick={() => setZoomedRecipePhoto(null)}
-              className="p-1.5 rounded-full bg-white/15 hover:bg-white/25 text-white"
-            >
-              <X className="w-5 h-5" />
-            </button>
-          </div>
-          <img
-            loading="lazy" decoding="async" src={zoomedRecipePhoto.url}
-            alt={zoomedRecipePhoto.title}
-            className="max-w-full max-h-[78vh] rounded-2xl object-contain shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          />
-          <span className="text-[12.5px] text-white/70 mt-2">바깥 영역을 누르면 닫힙니다</span>
-        </div>
-      )}
+
       {quickFridgeItem && (
         <div
           className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-end sm:items-center justify-center p-3"
@@ -71686,11 +72292,15 @@ time: "", location: "",
               </button>
               {houseForm.photoUrl && (
                 <div className="flex items-center gap-1.5">
-                  <img
-                    loading="lazy" decoding="async" src={houseForm.photoUrl}
-                    alt="미리보기"
-                    className="w-9 h-9 rounded-lg object-cover border border-stone-200"
-                  />
+                  <button
+                    type="button"
+                    onClick={() => setDiaryLightboxUrl({ title: houseForm.title || "살림 사진 미리보기", url: houseForm.photoUrl })}
+                    className="relative w-9 h-9 rounded-lg overflow-hidden border border-stone-200 cursor-zoom-in shrink-0"
+                    title="사진 확대 보기"
+                  >
+                    <img loading="lazy" decoding="async" src={houseForm.photoUrl} alt="미리보기" className="w-full h-full object-cover" />
+                    <span className="absolute bottom-0 right-0 px-0.5 bg-black/55 text-white text-[8px] leading-tight pointer-events-none">🔍</span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => setHouseForm((p) => ({ ...p, photoUrl: "" }))}
@@ -72222,14 +72832,27 @@ time: "", location: "",
                     {(taskModalDraft.attachments || []).map((att) => (
                       <div key={att.id} className="p-2 rounded-xl border border-stone-200 bg-stone-50/70 flex items-center gap-2.5">
                         {att.isImage ? (
-                          <img
-                            loading="lazy"
-                            decoding="async"
-                            src={att.url}
-                            alt={att.name}
-                            onClick={() => setDiaryLightboxUrl(att.url)}
-                            className="w-12 h-12 rounded-lg object-cover border border-stone-200 cursor-pointer shrink-0"
-                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const tblImgs = (tableRowDetailModal.attachments || [])
+                                .filter((a) => a && a.isImage && (a.url || a.dataUrl))
+                                .map((a) => ({ title: a.name || "표 첨부 사진", url: a.url || a.dataUrl }));
+                              const curSrc = att.url || att.dataUrl || "";
+                              const gIdx = tblImgs.findIndex((g) => g.url === curSrc);
+                              setDiaryLightboxUrl({
+                                title: att.name || "표 첨부 사진",
+                                url: curSrc,
+                                gallery: tblImgs.length > 0 ? tblImgs : [{ title: att.name || "표 첨부 사진", url: curSrc }],
+                                index: gIdx >= 0 ? gIdx : 0
+                              });
+                            }}
+                            className="relative w-12 h-12 rounded-lg overflow-hidden border border-stone-200 cursor-zoom-in shrink-0"
+                            title={`${att.name || "표 첨부 사진"} 확대 보기`}
+                          >
+                            <img loading="lazy" decoding="async" src={att.url || att.dataUrl} alt={att.name} className="w-full h-full object-cover" />
+                            <span className="absolute bottom-0.5 right-0.5 w-4 h-4 rounded-full bg-black/55 text-white text-[9px] flex items-center justify-center pointer-events-none">🔍</span>
+                          </button>
                         ) : (
                           <div className="w-10 h-10 rounded-lg bg-white border border-stone-200 flex items-center justify-center text-[16px] shrink-0">
                             📄
