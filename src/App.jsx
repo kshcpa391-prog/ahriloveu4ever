@@ -3499,7 +3499,7 @@ const InteractivePhotoLightboxModal = React.memo(({ lightboxState, onClose }) =>
             type="button"
             onClick={() => applyScale(scale - 0.5)}
             disabled={scale <= 1}
-            className="w-8 h-8 rounded-full hover:bg-white/15 disabled:opacity-35 text-[15px] font-black flex items-center justify-center whitespace-nowrap"
+            className="w-8 h-8 rounded-full hover:bg-white/15 disabled:opacity-35 text-[14px] font-black flex items-center justify-center whitespace-nowrap"
             title="축소 (-)"
           >
             −
@@ -3516,7 +3516,7 @@ const InteractivePhotoLightboxModal = React.memo(({ lightboxState, onClose }) =>
             type="button"
             onClick={() => applyScale(scale + 0.5)}
             disabled={scale >= 5}
-            className="w-8 h-8 rounded-full hover:bg-white/15 disabled:opacity-35 text-[15px] font-black flex items-center justify-center whitespace-nowrap"
+            className="w-8 h-8 rounded-full hover:bg-white/15 disabled:opacity-35 text-[14px] font-black flex items-center justify-center whitespace-nowrap"
             title="확대 (+)"
           >
             +
@@ -5181,13 +5181,13 @@ function MainApp() {
   });
   const [homeTimeModeOverride, setHomeTimeModeOverride] = useState("auto");
   const [liveMinuteTick, setLiveMinuteTick] = useState(() => {
-    const d = new Date();
-    return d.getHours() * 60 + d.getMinutes();
+    const k = getKstNowParts();
+    return k.hour * 60 + k.minute;
   });
   useEffect(() => {
     const syncMinute = () => {
-      const d = new Date();
-      const m = d.getHours() * 60 + d.getMinutes();
+      const k = getKstNowParts();
+      const m = k.hour * 60 + k.minute;
       setLiveMinuteTick((prev) => (prev === m ? prev : m));
     };
     const timer = setInterval(syncMinute, 30000);
@@ -5899,7 +5899,9 @@ function MainApp() {
   const [diaryImportModal, setDiaryImportModal] = useState(null);
   const [diaryMonthFilter, setDiaryMonthFilter] = useState("all");
   const [magazineMonth, setMagazineMonth] = useState(null);
-  const [diaryPhotoOnlyFilter, setDiaryPhotoOnlyFilter] = useState(false);
+  const [diaryPhotoOnlyFilter, setDiaryPhotoOnlyFilter] = useState(() => {
+    try { return localStorage.getItem("kim_diary_photo_only_v1") === "true"; } catch (e) { return false; }
+  });
   const [highlightedDiaryId, setHighlightedDiaryId] = useState("");
   const [pendingDiaryPhotoFile, setPendingDiaryPhotoFile] = useState(null);
   const diaryPhotoInputRef = useRef(null);
@@ -6500,7 +6502,9 @@ function MainApp() {
     return "map";
   });
   const [bucketCatFilter, setBucketCatFilter] = useState("전체");
-  const [bucketWeatherOnly, setBucketWeatherOnly] = useState(false);
+  const [bucketWeatherOnly, setBucketWeatherOnly] = useState(() => {
+    try { return localStorage.getItem("kim_bucket_weather_only_v1") === "true"; } catch (e) { return false; }
+  });
   const [bucketMemberFilter, setBucketMemberFilter] = useState("전체");
   const [bucketStatusFilter, setBucketStatusFilter] = useState(() => {
     try {
@@ -6559,6 +6563,7 @@ function MainApp() {
           expense_categories: Array.isArray(saved.expense_categories) && saved.expense_categories.length > 0 ? saved.expense_categories.map((s) => String(s || "").trim()).filter(Boolean) : [...DEFAULT_EXPENSE_CATEGORIES],
           page_emojis: Array.isArray(saved.page_emojis) && saved.page_emojis.length > 0 ? saved.page_emojis.map((s) => String(s || "").trim()).filter(Boolean) : [...PAGE_EMOJI_PRESETS],
           quick_shortcut_icons: Array.isArray(saved.quick_shortcut_icons) && saved.quick_shortcut_icons.length > 0 ? saved.quick_shortcut_icons.map((s) => String(s || "").trim()).filter(Boolean) : [...QUICK_SHORTCUT_ICON_PRESETS],
+          baby_dream_icons: Array.isArray(saved.baby_dream_icons) && saved.baby_dream_icons.length > 0 ? saved.baby_dream_icons.map((s) => String(s || "").trim()).filter(Boolean) : [...BABY_DREAM_ICON_PRESETS],
           condolence_amounts: Array.isArray(saved.condolence_amounts) && saved.condolence_amounts.length > 0 ? saved.condolence_amounts.map((s) => String(s || "").trim()).filter(Boolean) : [...DEFAULT_CONDOLENCE_AMOUNTS],
           baby_feed_amounts: Array.isArray(saved.baby_feed_amounts) && saved.baby_feed_amounts.length > 0 ? saved.baby_feed_amounts.map((s) => String(s || "").trim()).filter(Boolean) : [...DEFAULT_BABY_FEED_AMOUNTS],
           baby_diaper_types: Array.isArray(saved.baby_diaper_types) && saved.baby_diaper_types.length > 0 ? saved.baby_diaper_types.map((s) => String(s || "").trim()).filter(Boolean) : [...DEFAULT_BABY_DIAPER_TYPES],
@@ -6607,6 +6612,7 @@ function MainApp() {
       expense_categories: [...DEFAULT_EXPENSE_CATEGORIES],
       page_emojis: [...PAGE_EMOJI_PRESETS],
       quick_shortcut_icons: [...QUICK_SHORTCUT_ICON_PRESETS],
+      baby_dream_icons: [...BABY_DREAM_ICON_PRESETS],
       condolence_amounts: [...DEFAULT_CONDOLENCE_AMOUNTS],
       baby_feed_amounts: [...DEFAULT_BABY_FEED_AMOUNTS],
       baby_diaper_types: [...DEFAULT_BABY_DIAPER_TYPES],
@@ -6653,6 +6659,7 @@ function MainApp() {
   const expenseCategories = customCategories.expense_categories || DEFAULT_EXPENSE_CATEGORIES;
   const pageEmojiPresets = customCategories.page_emojis || PAGE_EMOJI_PRESETS;
   const quickShortcutIconPresets = customCategories.quick_shortcut_icons || QUICK_SHORTCUT_ICON_PRESETS;
+  const babyDreamIconPresets = customCategories.baby_dream_icons || BABY_DREAM_ICON_PRESETS;
   const condolenceAmounts = customCategories.condolence_amounts || DEFAULT_CONDOLENCE_AMOUNTS;
   const babyFeedAmounts = customCategories.baby_feed_amounts || DEFAULT_BABY_FEED_AMOUNTS;
   const babyDiaperTypes = customCategories.baby_diaper_types || DEFAULT_BABY_DIAPER_TYPES;
@@ -7685,6 +7692,8 @@ function MainApp() {
       localStorage.setItem("kim_activity_type_filter_v1", activityTypeFilter);
       localStorage.setItem("kim_notice_hide_done_v1", String(noticeHideDone));
       localStorage.setItem("kim_bucket_status_v1", bucketStatusFilter);
+      localStorage.setItem("kim_diary_photo_only_v1", String(diaryPhotoOnlyFilter));
+      localStorage.setItem("kim_bucket_weather_only_v1", String(bucketWeatherOnly));
     } catch (e) {}
     if (!uiExtraPrefsInitRef.current) {
       uiExtraPrefsInitRef.current = true;
@@ -7695,12 +7704,12 @@ function MainApp() {
     const tid = setTimeout(() => {
       setDoc(
         getDocRef("family_meta_v4", "home_layout"),
-        { bucketViewMode, monthlyCalViewMode, hideEmptyMealSlots, fridgeSort, recipeSort, routineShowFuture, todoIncludeOtherCats, growthChartPercentiles, condolenceSort, carRecordSort, scheduleCalScope, activityTypeFilter, noticeHideDone, bucketStatusFilter, updatedAtMs: Date.now() },
+        { bucketViewMode, monthlyCalViewMode, hideEmptyMealSlots, fridgeSort, recipeSort, routineShowFuture, todoIncludeOtherCats, growthChartPercentiles, condolenceSort, carRecordSort, scheduleCalScope, activityTypeFilter, noticeHideDone, bucketStatusFilter, diaryPhotoOnlyFilter, bucketWeatherOnly, updatedAtMs: Date.now() },
         { merge: true }
       ).catch(() => {});
     }, 450);
     return () => clearTimeout(tid);
-  }, [bucketViewMode, monthlyCalViewMode, hideEmptyMealSlots, fridgeSort, recipeSort, routineShowFuture, todoIncludeOtherCats, growthChartPercentiles, condolenceSort, carRecordSort, scheduleCalScope, activityTypeFilter, noticeHideDone, bucketStatusFilter, user]);
+  }, [bucketViewMode, monthlyCalViewMode, hideEmptyMealSlots, fridgeSort, recipeSort, routineShowFuture, todoIncludeOtherCats, growthChartPercentiles, condolenceSort, carRecordSort, scheduleCalScope, activityTypeFilter, noticeHideDone, bucketStatusFilter, diaryPhotoOnlyFilter, bucketWeatherOnly, user]);
   const [currentDayKey, setCurrentDayKey] = useState(() => getTodayStr());
   useEffect(() => {
     const syncDayKey = () => {
@@ -9594,8 +9603,10 @@ function MainApp() {
             elapsedSec: p.mode === "stopwatch" ? 0 : (Number(p.elapsedSec) || 0),
             startedAtMs: null,
             targetEndMs: null,
-            cookStartTimeStr: p.cookStartTimeStr || "",
-            cookEndTimeStr: p.cookEndTimeStr || "",
+            cookStartTimeStr: p.mode === "stopwatch" ? "" : (p.cookStartTimeStr || ""),
+            cookEndTimeStr: p.mode === "stopwatch" ? "" : (p.cookEndTimeStr || ""),
+            completed: false,
+            pausedAtMs: null,
             records: Array.isArray(p.records) ? p.records.slice(0, 10) : []
           };
         }
@@ -10129,8 +10140,7 @@ function MainApp() {
       return;
     }
     const tMs = Date.now() + m * 60000;
-    const d = new Date(tMs);
-    const hhmmStr = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+    const hhmmStr = getKstNowParts(new Date(tMs)).hhmm;
     const lbl = alarmQuickMemoDraft.trim() || `${m >= 60 && m % 60 === 0 ? `${m / 60}시간` : `${m}분`} 후 알람`;
     const vol = Math.max(0, Math.min(100, Number(alarmVolDraft) || 0));
     saveAlarmDefaultVolume(vol);
@@ -10160,8 +10170,7 @@ function MainApp() {
   const handleSnoozeRingingAlarm = (snoozeMinutes = 5) => {
     stopAlarmAudio();
     const tMs = Date.now() + snoozeMinutes * 60000;
-    const d = new Date(tMs);
-    const hhmmStr = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+    const hhmmStr = getKstNowParts(new Date(tMs)).hhmm;
     const baseLabel = completedAlertAlarmMeta?.label || timerCompletedAlert || "알람";
     saveCustomAlarms((prev) => [
       {
@@ -10246,8 +10255,8 @@ function MainApp() {
   const stopActiveStopwatchFromNotif = (actionMode = "stop") => {
     const isPauseOnly = actionMode === "pause" || actionMode === "pause_stopwatch";
     const now = Date.now();
-    const d = new Date(now);
-    const nowHHMMSS = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}:${String(d.getSeconds()).padStart(2, "0")}`;
+    const kstNowP = getKstNowParts(new Date(now));
+    const nowHHMMSS = `${String(kstNowP.hour).padStart(2, "0")}:${String(kstNowP.minute).padStart(2, "0")}:${String(kstNowP.second).padStart(2, "0")}`;
     let affected = false;
     setKitchenTimer((p) => {
       if (!p.running) return p;
@@ -10263,6 +10272,8 @@ function MainApp() {
         running: false,
         startedAtMs: null,
         targetEndMs: null,
+        pausedAtMs: isPauseOnly ? now : null,
+        completed: false,
         elapsedSec: isPauseOnly ? calcEl : (p.mode === "stopwatch" ? 0 : calcEl),
         remainingSec: isPauseOnly ? calcRem : (p.mode === "stopwatch" ? p.remainingSec : 0),
         cookStartTimeStr: isPauseOnly ? p.cookStartTimeStr : "",
@@ -11367,7 +11378,7 @@ function MainApp() {
           <button
             type="button"
             onClick={() => setIsEditorUnlockModalOpen(true)}
-            className="px-4 py-2 rounded-xl bg-stone-900 hover:bg-stone-800 text-white text-[13.5px] font-extrabold whitespace-nowrap"
+            className="px-4 py-2 rounded-xl bg-[#3F624D] hover:bg-[#35503C] text-white text-[13.5px] font-extrabold whitespace-nowrap"
           >
             👤 내 계정 정보
           </button>
@@ -12870,6 +12881,14 @@ function MainApp() {
             setBucketStatusFilter(d.bucketStatusFilter);
             try { localStorage.setItem("kim_bucket_status_v1", d.bucketStatusFilter); } catch (e) {}
           }
+          if (typeof d?.diaryPhotoOnlyFilter === "boolean") {
+            setDiaryPhotoOnlyFilter(d.diaryPhotoOnlyFilter);
+            try { localStorage.setItem("kim_diary_photo_only_v1", String(d.diaryPhotoOnlyFilter)); } catch (e) {}
+          }
+          if (typeof d?.bucketWeatherOnly === "boolean") {
+            setBucketWeatherOnly(d.bucketWeatherOnly);
+            try { localStorage.setItem("kim_bucket_weather_only_v1", String(d.bucketWeatherOnly)); } catch (e) {}
+          }
           if (["none", "category", "group", "person", "year"].includes(d?.condolenceSubtotalTab)) {
             setCondolenceSubtotalTab(d.condolenceSubtotalTab);
             try { localStorage.setItem("kim_condolence_subtotal_tab_v1", d.condolenceSubtotalTab); } catch (e) {}
@@ -13094,6 +13113,7 @@ function MainApp() {
               expense_categories: Array.isArray(d.expense_categories) && d.expense_categories.length > 0 ? d.expense_categories.map((s) => String(s || "").trim()).filter(Boolean) : [...DEFAULT_EXPENSE_CATEGORIES],
           page_emojis: Array.isArray(d.page_emojis) && d.page_emojis.length > 0 ? d.page_emojis.map((s) => String(s || "").trim()).filter(Boolean) : [...PAGE_EMOJI_PRESETS],
             quick_shortcut_icons: Array.isArray(d.quick_shortcut_icons) && d.quick_shortcut_icons.length > 0 ? d.quick_shortcut_icons.map((s) => String(s || "").trim()).filter(Boolean) : [...QUICK_SHORTCUT_ICON_PRESETS],
+            baby_dream_icons: Array.isArray(d.baby_dream_icons) && d.baby_dream_icons.length > 0 ? d.baby_dream_icons.map((s) => String(s || "").trim()).filter(Boolean) : [...BABY_DREAM_ICON_PRESETS],
               condolence_amounts: Array.isArray(d.condolence_amounts) && d.condolence_amounts.length > 0 ? d.condolence_amounts.map((s) => String(s || "").trim()).filter(Boolean) : [...DEFAULT_CONDOLENCE_AMOUNTS],
               baby_feed_amounts: Array.isArray(d.baby_feed_amounts) && d.baby_feed_amounts.length > 0 ? d.baby_feed_amounts.map((s) => String(s || "").trim()).filter(Boolean) : [...DEFAULT_BABY_FEED_AMOUNTS],
               baby_diaper_types: Array.isArray(d.baby_diaper_types) && d.baby_diaper_types.length > 0 ? d.baby_diaper_types.map((s) => String(s || "").trim()).filter(Boolean) : [...DEFAULT_BABY_DIAPER_TYPES],
@@ -13253,14 +13273,25 @@ function MainApp() {
               } else if (nextRunning && lt.mode === "stopwatch" && Number(lt.startedAtMs) > 0) {
                 nextEl = Math.max(0, Math.floor((nowMs - Number(lt.startedAtMs)) / 1000));
               }
+              let nextCookStart = lt.cookStartTimeStr || "";
+              let nextCookEnd = lt.cookEndTimeStr || "";
+              if (lt.mode === "stopwatch") {
+                if (!nextRunning && nextEl === 0) {
+                  nextCookStart = "";
+                  nextCookEnd = "";
+                } else if (nextRunning && Number(lt.startedAtMs) > 0 && !nextCookStart) {
+                  const kp = getKstNowParts(new Date(Number(lt.startedAtMs)));
+                  nextCookStart = `${String(kp.hour).padStart(2, "0")}:${String(kp.minute).padStart(2, "0")}:${String(kp.second).padStart(2, "0")}`;
+                }
+              }
               lastSyncedLiveTimerSigRef.current = JSON.stringify({
                 mode: lt.mode === "stopwatch" ? "stopwatch" : lt.mode === "alarm" ? "alarm" : "countdown",
                 label: lt.label || "타이머",
                 running: nextRunning,
                 startedAtMs: lt.startedAtMs || null,
                 targetEndMs: nextTargetEnd,
-                cookStartTimeStr: lt.cookStartTimeStr || "",
-                cookEndTimeStr: lt.cookEndTimeStr || "",
+                cookStartTimeStr: nextCookStart,
+                cookEndTimeStr: nextCookEnd,
                 remSnapshot: nextRunning ? null : nextRem,
                 elSnapshot: nextRunning ? null : nextEl
               });
@@ -13273,8 +13304,8 @@ function MainApp() {
                 elapsedSec: nextEl,
                 startedAtMs: lt.startedAtMs || null,
                 targetEndMs: nextTargetEnd,
-                cookStartTimeStr: lt.cookStartTimeStr || "",
-                cookEndTimeStr: lt.cookEndTimeStr || ""
+                cookStartTimeStr: nextCookStart,
+                cookEndTimeStr: nextCookEnd
               }));
             }
           }
@@ -14092,6 +14123,8 @@ function MainApp() {
       activityTypeFilter,
       noticeHideDone,
       bucketStatusFilter,
+      diaryPhotoOnlyFilter,
+      bucketWeatherOnly,
         smartNotifPrefs,
         notifSilentMode,
         customAlarms,
@@ -14414,6 +14447,7 @@ function MainApp() {
           expense_categories: Array.isArray(payload.customCategories.expense_categories) && payload.customCategories.expense_categories.length > 0 ? payload.customCategories.expense_categories.map((s) => String(s || "").trim()).filter(Boolean) : [...DEFAULT_EXPENSE_CATEGORIES],
           page_emojis: Array.isArray(payload.customCategories.page_emojis) && payload.customCategories.page_emojis.length > 0 ? payload.customCategories.page_emojis.map((s) => String(s || "").trim()).filter(Boolean) : [...PAGE_EMOJI_PRESETS],
           quick_shortcut_icons: Array.isArray(payload.customCategories.quick_shortcut_icons) && payload.customCategories.quick_shortcut_icons.length > 0 ? payload.customCategories.quick_shortcut_icons.map((s) => String(s || "").trim()).filter(Boolean) : [...QUICK_SHORTCUT_ICON_PRESETS],
+          baby_dream_icons: Array.isArray(payload.customCategories.baby_dream_icons) && payload.customCategories.baby_dream_icons.length > 0 ? payload.customCategories.baby_dream_icons.map((s) => String(s || "").trim()).filter(Boolean) : [...BABY_DREAM_ICON_PRESETS],
           condolence_amounts: Array.isArray(payload.customCategories.condolence_amounts) && payload.customCategories.condolence_amounts.length > 0 ? payload.customCategories.condolence_amounts.map((s) => String(s || "").trim()).filter(Boolean) : [...DEFAULT_CONDOLENCE_AMOUNTS],
           baby_feed_amounts: Array.isArray(payload.customCategories.baby_feed_amounts) && payload.customCategories.baby_feed_amounts.length > 0 ? payload.customCategories.baby_feed_amounts.map((s) => String(s || "").trim()).filter(Boolean) : [...DEFAULT_BABY_FEED_AMOUNTS],
           baby_diaper_types: Array.isArray(payload.customCategories.baby_diaper_types) && payload.customCategories.baby_diaper_types.length > 0 ? payload.customCategories.baby_diaper_types.map((s) => String(s || "").trim()).filter(Boolean) : [...DEFAULT_BABY_DIAPER_TYPES],
@@ -14563,6 +14597,16 @@ function MainApp() {
         setBucketStatusFilter(payload.bucketStatusFilter);
         try { localStorage.setItem("kim_bucket_status_v1", payload.bucketStatusFilter); } catch (e) {}
         restoredHomeLayoutPatch.bucketStatusFilter = payload.bucketStatusFilter;
+      }
+      if (typeof payload.diaryPhotoOnlyFilter === "boolean") {
+        setDiaryPhotoOnlyFilter(payload.diaryPhotoOnlyFilter);
+        try { localStorage.setItem("kim_diary_photo_only_v1", String(payload.diaryPhotoOnlyFilter)); } catch (e) {}
+        restoredHomeLayoutPatch.diaryPhotoOnlyFilter = payload.diaryPhotoOnlyFilter;
+      }
+      if (typeof payload.bucketWeatherOnly === "boolean") {
+        setBucketWeatherOnly(payload.bucketWeatherOnly);
+        try { localStorage.setItem("kim_bucket_weather_only_v1", String(payload.bucketWeatherOnly)); } catch (e) {}
+        restoredHomeLayoutPatch.bucketWeatherOnly = payload.bucketWeatherOnly;
       }
       if (payload.fridgeDuplicatePolicy === "ask" || payload.fridgeDuplicatePolicy === "auto_merge" || payload.fridgeDuplicatePolicy === "warn_only") {
         setFridgeDuplicatePolicy(payload.fridgeDuplicatePolicy);
@@ -14833,6 +14877,7 @@ function MainApp() {
                 expense_categories: Array.isArray(payload.customCategories.expense_categories) && payload.customCategories.expense_categories.length > 0 ? payload.customCategories.expense_categories : [...DEFAULT_EXPENSE_CATEGORIES],
                 page_emojis: Array.isArray(payload.customCategories.page_emojis) && payload.customCategories.page_emojis.length > 0 ? payload.customCategories.page_emojis : [...PAGE_EMOJI_PRESETS],
                 quick_shortcut_icons: Array.isArray(payload.customCategories.quick_shortcut_icons) && payload.customCategories.quick_shortcut_icons.length > 0 ? payload.customCategories.quick_shortcut_icons : [...QUICK_SHORTCUT_ICON_PRESETS],
+                baby_dream_icons: Array.isArray(payload.customCategories.baby_dream_icons) && payload.customCategories.baby_dream_icons.length > 0 ? payload.customCategories.baby_dream_icons : [...BABY_DREAM_ICON_PRESETS],
                 condolence_amounts: Array.isArray(payload.customCategories.condolence_amounts) && payload.customCategories.condolence_amounts.length > 0 ? payload.customCategories.condolence_amounts : [...DEFAULT_CONDOLENCE_AMOUNTS],
                 baby_feed_amounts: Array.isArray(payload.customCategories.baby_feed_amounts) && payload.customCategories.baby_feed_amounts.length > 0 ? payload.customCategories.baby_feed_amounts : [...DEFAULT_BABY_FEED_AMOUNTS],
                 baby_diaper_types: Array.isArray(payload.customCategories.baby_diaper_types) && payload.customCategories.baby_diaper_types.length > 0 ? payload.customCategories.baby_diaper_types : [...DEFAULT_BABY_DIAPER_TYPES],
@@ -20448,7 +20493,7 @@ const priceStr = exportIncludePrice && safeItPrice > 0 ? `${safeItPrice.toLocale
     }
 
 
-    const hr = new Date(nowMs).getHours();
+    const hr = getKstNowParts(new Date(nowMs)).hour;
     const defaultSub =
       typeId === "수면"
         ? subTypeOverride || (hr >= 7 && hr < 19 ? "낮잠" : "밤잠")
@@ -23663,6 +23708,7 @@ ${item.memo}` : `${item.title} 다녀옴!`,
     if (kind === "budget_presets" || kind === "expense_categories") return "monthly";
     if (kind === "page_emojis") return "pages";
     if (kind === "quick_shortcut_icons") return "home";
+    if (kind === "baby_dream_icons") return "baby";
     if (kind === "ai_meal_styles" || kind === "ai_meal_targets") return "ai";
     if (kind === "timer_presets" || kind === "stopwatch_presets" || kind === "quick_alarm_presets") return "alarm";
     if (kind === "baby_memo_tags" || kind === "baby_health_tags" || kind === "baby_diary_moods" || kind === "baby_temp_presets" || kind === "baby_feed_amounts" || kind === "baby_diaper_types" || kind === "baby_sleep_types") return "baby";
@@ -24297,6 +24343,8 @@ ${item.memo}` : `${item.title} 다녀옴!`,
         ? [...PAGE_EMOJI_PRESETS]
         : kind === "quick_shortcut_icons"
         ? [...QUICK_SHORTCUT_ICON_PRESETS]
+        : kind === "baby_dream_icons"
+        ? [...BABY_DREAM_ICON_PRESETS]
         : kind === "condolence_amounts"
         ? [...DEFAULT_CONDOLENCE_AMOUNTS]
         : kind === "baby_feed_amounts"
@@ -32394,7 +32442,7 @@ time: "", location: "",
                     onClick={() => setHideEmptyMealSlots((v) => !v)}
                     className={`px-2 py-0.5 rounded-full text-[11px] font-extrabold border whitespace-nowrap ${
                       hideEmptyMealSlots
-                        ? "bg-stone-900 text-white border-stone-900"
+                        ? "bg-[#3F624D] text-white border-[#3F624D]"
                         : "bg-stone-50 text-stone-600 border-stone-200"
                     }`}
                   >
@@ -33105,7 +33153,7 @@ time: "", location: "",
                       onClick={() => setMonthlyMember(m.id)}
                       className={`py-1.5 px-1 rounded-xl border flex items-center justify-center gap-1 text-[12px] font-extrabold whitespace-nowrap transition ${
                         monthlyMember === m.id
-                          ? "bg-stone-900 text-white border-stone-900 shadow-sm"
+                          ? "bg-[#3F624D] text-white border-[#3F624D] shadow-sm"
                           : "bg-white text-stone-700 border-stone-200 hover:bg-stone-50"
                       }`}
                     >
@@ -33125,7 +33173,7 @@ time: "", location: "",
                         onClick={() => setMonthlySlotFilter(sl)}
                         className={`px-2 py-1 rounded-full text-[11px] font-extrabold border whitespace-nowrap transition ${
                           monthlySlotFilter === sl
-                            ? "bg-stone-900 text-white border-stone-900"
+                            ? "bg-[#3F624D] text-white border-[#3F624D]"
                             : "bg-white text-stone-600 border-stone-200"
                         }`}
                       >
@@ -33215,7 +33263,7 @@ time: "", location: "",
                               onClick={() => setSelectedDate(dateStr)}
                               className={`p-1 rounded-xl border text-left min-h-[68px] transition flex flex-col justify-start gap-0.5 overflow-hidden ${
                                 isSel
-                                  ? "bg-stone-900 text-white border-stone-900 shadow-sm"
+                                  ? "bg-[#3F624D] text-white border-[#3F624D] shadow-sm"
                                   : isToday
                                   ? "bg-amber-50/40 text-stone-800 border-amber-300"
                                   : "bg-stone-50/70 text-stone-700 border-stone-200/80 hover:border-stone-300"
@@ -33375,7 +33423,7 @@ time: "", location: "",
                               });
                               setIsMealModalOpen(true);
                             }}
-                            className="px-2 py-1 rounded-full bg-stone-900 hover:bg-stone-800 text-white text-[10.5px] font-extrabold whitespace-nowrap"
+                            className="px-2 py-1 rounded-full bg-[#3F624D] hover:bg-[#35503C] text-white text-[10.5px] font-extrabold whitespace-nowrap"
                           >
                             + 식단
                           </button>
@@ -36146,7 +36194,7 @@ time: "", location: "",
                     onClick={() => setIsRoutineRangeEditOpen((v) => !v)}
                     className={`px-2 py-1 rounded-lg text-[11px] font-extrabold border whitespace-nowrap ${
                       isRoutineRangeEditOpen
-                        ? "bg-stone-900 text-white border-stone-900"
+                        ? "bg-[#3F624D] text-white border-[#3F624D]"
                         : "bg-stone-50 text-stone-700 border-stone-200"
                     }`}
                   >
@@ -39660,7 +39708,7 @@ time: "", location: "",
                   onClick={() => setNoticeHideDone((v) => !v)}
                   className={`px-2 py-0.5 rounded-full text-[11px] font-extrabold border whitespace-nowrap ${
                     noticeHideDone
-                      ? "bg-stone-900 text-white border-stone-900"
+                      ? "bg-[#3F624D] text-white border-[#3F624D]"
                       : "bg-stone-50 text-stone-600 border-stone-200"
                   }`}
                 >
@@ -40165,7 +40213,7 @@ time: "", location: "",
               onClick={() => setAiSubMode("recipe")}
               className={`whitespace-nowrap py-2 px-2.5 rounded-xl text-[13px] font-extrabold transition ${
                 aiSubMode === "recipe"
-                  ? "bg-stone-900 text-white shadow-sm"
+                  ? "bg-[#3F624D] text-white shadow-sm"
                   : "text-stone-600 hover:text-stone-900"
               }`}
             >
@@ -40176,7 +40224,7 @@ time: "", location: "",
               onClick={() => setAiSubMode("plan3d")}
               className={`whitespace-nowrap py-2 px-2.5 rounded-xl text-[13px] font-extrabold transition ${
                 aiSubMode === "plan3d"
-                  ? "bg-stone-900 text-white shadow-sm"
+                  ? "bg-[#3F624D] text-white shadow-sm"
                   : "text-stone-600 hover:text-stone-900"
               }`}
             >
@@ -40209,7 +40257,7 @@ time: "", location: "",
                         onClick={() => setPlanTarget(opt.id)}
                         className={`py-2 px-1.5 rounded-xl text-[13.5px] font-extrabold border transition ${
                           planTarget === opt.id
-                            ? "bg-stone-900 text-white border-stone-900"
+                            ? "bg-[#3F624D] text-white border-[#3F624D]"
                             : "bg-stone-50 text-stone-700 border-stone-200"
                         }`}
                       >
@@ -40325,7 +40373,7 @@ time: "", location: "",
                                     }
                                     className={`px-2 py-1 rounded-lg text-[12.5px] font-extrabold border ${
                                       on
-                                        ? "bg-stone-900 text-white border-stone-900"
+                                        ? "bg-[#3F624D] text-white border-[#3F624D]"
                                         : "bg-white text-stone-500 border-stone-200"
                                     }`}
                                   >
@@ -40585,7 +40633,7 @@ time: "", location: "",
                               onClick={() => setPlanConflictMode("skip")}
                               className={`whitespace-nowrap px-2 py-0.5 rounded-md border ${
                                 planConflictMode === "skip"
-                                  ? "bg-stone-900 text-white border-stone-900"
+                                  ? "bg-[#3F624D] text-white border-[#3F624D]"
                                   : "bg-white text-stone-600 border-stone-200"
                               }`}
                             >
@@ -40596,7 +40644,7 @@ time: "", location: "",
                               onClick={() => setPlanConflictMode("append")}
                               className={`whitespace-nowrap px-2 py-0.5 rounded-md border ${
                                 planConflictMode === "append"
-                                  ? "bg-stone-900 text-white border-stone-900"
+                                  ? "bg-[#3F624D] text-white border-[#3F624D]"
                                   : "bg-white text-stone-600 border-stone-200"
                               }`}
                             >
@@ -40612,7 +40660,7 @@ time: "", location: "",
                         className={`w-full py-3 rounded-2xl text-white text-[13.5px] font-black ${
                           isSavingPlan || planSnapshotMeta?.applied
                             ? "bg-stone-400 cursor-not-allowed"
-                            : "bg-stone-900 hover:bg-stone-800"
+                            : "bg-[#3F624D] hover:bg-[#35503C]"
                         }`}
                       >
                         {planSnapshotMeta?.applied
@@ -40695,7 +40743,7 @@ time: "", location: "",
                       }
                       className={`px-2.5 py-1.5 rounded-xl text-[13.5px] font-bold border transition ${
                         isSel
-                          ? "bg-stone-900 text-white border-stone-900 shadow-sm"
+                          ? "bg-[#3F624D] text-white border-[#3F624D] shadow-sm"
                           : "bg-stone-50 text-stone-700 border-stone-200 hover:bg-stone-100"
                       }`}
                     >
@@ -41352,7 +41400,7 @@ time: "", location: "",
                     onClick={() => setBucketWeatherOnly((v) => !v)}
                     className={`px-2 py-1 rounded-xl text-[11px] font-extrabold border whitespace-nowrap ${
                       bucketWeatherOnly
-                        ? "bg-stone-900 text-white border-stone-900"
+                        ? "bg-[#3F624D] text-white border-[#3F624D]"
                         : "bg-[#FAF8F3] text-stone-600 border-stone-200"
                     }`}
                   >
@@ -42568,7 +42616,7 @@ time: "", location: "",
                             title="주차 사진 확대 보기"
                           >
                             <img src={curPark.photoUrl} alt="주차 위치 사진" className="w-full h-full object-cover" />
-                            <span className="absolute bottom-0.5 right-0.5 w-4 h-4 rounded-full bg-black/55 text-white text-[9px] flex items-center justify-center pointer-events-none">🔍</span>
+                            <span className="absolute bottom-0.5 right-0.5 w-4 h-4 rounded-full bg-black/55 text-white text-[10px] flex items-center justify-center pointer-events-none">🔍</span>
                           </button>
                         )}
                       </div>
@@ -42787,7 +42835,7 @@ time: "", location: "",
                               title="주차 사진 확대 보기"
                             >
                               <img src={carParkingDraft.photoUrl} alt="주차 사진 미리보기" className="w-full h-full object-cover" />
-                              <span className="absolute bottom-0.5 right-0.5 w-4 h-4 rounded-full bg-black/55 text-white text-[9px] flex items-center justify-center pointer-events-none">🔍</span>
+                              <span className="absolute bottom-0.5 right-0.5 w-4 h-4 rounded-full bg-black/55 text-white text-[10px] flex items-center justify-center pointer-events-none">🔍</span>
                             </button>
                             <div className="flex items-center gap-1.5 flex-wrap">
                               <label className="px-2 py-1 rounded-lg bg-white border border-stone-200 text-stone-700 text-[11px] font-extrabold cursor-pointer">
@@ -43791,7 +43839,7 @@ time: "", location: "",
                             title="눌러서 사진 확대"
                           >
                             <img loading="lazy" decoding="async" src={it.photoUrl} alt={it.title} className="w-full h-full object-cover" />
-                            <span className="absolute bottom-0.5 right-0.5 w-4 h-4 rounded-full bg-black/55 text-white text-[9px] flex items-center justify-center pointer-events-none">🔍</span>
+                            <span className="absolute bottom-0.5 right-0.5 w-4 h-4 rounded-full bg-black/55 text-white text-[10px] flex items-center justify-center pointer-events-none">🔍</span>
                           </button>
                         )}
                         <div className="flex-1 min-w-0 space-y-1">
@@ -47071,7 +47119,7 @@ time: "", location: "",
 
         const quickTargetDate = new Date(nowMs + Math.max(0, quickAlarmAddMin) * 60000);
         const quickTarget12 = formatAlarm12h(
-          `${String(quickTargetDate.getHours()).padStart(2, "0")}:${String(quickTargetDate.getMinutes()).padStart(2, "0")}`
+          getKstNowParts(quickTargetDate).hhmm
         );
 
         const canEditAlarm = canEditTab("alarm");
@@ -48605,7 +48653,7 @@ time: "", location: "",
                     }}
                     className={`h-7 px-2 rounded-lg border text-[11px] font-extrabold whitespace-nowrap ${
                       condolenceBulkMode
-                        ? "bg-stone-900 text-white border-stone-900"
+                        ? "bg-[#3F624D] text-white border-[#3F624D]"
                         : "bg-stone-50 hover:bg-stone-100 border-stone-200 text-stone-700"
                     }`}
                   >
@@ -48920,7 +48968,7 @@ time: "", location: "",
                         onClick={() => setCondolenceGroupFilter(grp)}
                         className={`px-2 py-0.5 rounded-lg text-[11px] font-extrabold whitespace-nowrap border transition ${
                           active
-                            ? "bg-stone-900 text-white border-stone-900"
+                            ? "bg-[#3F624D] text-white border-[#3F624D]"
                             : "bg-stone-50 text-stone-700 border-stone-200 hover:bg-stone-100"
                         }`}
                       >
@@ -51523,7 +51571,7 @@ time: "", location: "",
                     }}
                     className={`p-3 rounded-2xl border text-left transition cursor-pointer ${
                       isSel
-                        ? "bg-stone-900 text-white border-stone-900 shadow-md"
+                        ? "bg-[#3F624D] text-white border-[#3F624D] shadow-md"
                         : "bg-white text-stone-800 border-stone-200 hover:bg-stone-50"
                     }`}
                   >
@@ -51772,7 +51820,7 @@ time: "", location: "",
                             <button
                               type="button"
                               onClick={() => handleStopBabyActivityTimer(act)}
-                              className="px-2.5 py-1 rounded-xl bg-stone-900 text-white text-[12.5px] font-extrabold whitespace-nowrap"
+                              className="px-2.5 py-1 rounded-xl bg-[#3F624D] text-white text-[12.5px] font-extrabold whitespace-nowrap"
                             >
                               {["모유", "분유", "유축수유"].includes(act.type) ? "⏹️ 지금 다 먹었어요!" : "⏹️ 종료·저장"}
                             </button>
@@ -51925,7 +51973,7 @@ time: "", location: "",
                               onClick={() => setActivityTypeFilter(tf.id)}
                               className={`px-2 py-1 rounded-full text-[11px] font-extrabold border whitespace-nowrap shrink-0 ${
                                 activityTypeFilter === tf.id
-                                  ? "bg-stone-900 text-white border-stone-900"
+                                  ? "bg-[#3F624D] text-white border-[#3F624D]"
                                   : "bg-white text-stone-600 border-stone-200"
                               }`}
                             >
@@ -52006,7 +52054,7 @@ time: "", location: "",
                               setActivityDateFilter("all");
                               setActivityTypeFilter("all");
                             }}
-                            className="px-3 py-1.5 rounded-full bg-stone-900 text-white text-[12px] font-bold whitespace-nowrap"
+                            className="px-3 py-1.5 rounded-full bg-[#3F624D] text-white text-[12px] font-bold whitespace-nowrap"
                           >
                             🔄 필터 초기화
                           </button>
@@ -52155,7 +52203,7 @@ time: "", location: "",
                                           title="사진 확대 보기"
                                         >
                                           <img loading="lazy" decoding="async" src={act.photoUrl} alt="활동 사진" className="w-full h-full object-cover" />
-                                          <span className="absolute bottom-0 right-0 px-0.5 bg-black/55 text-white text-[8px] leading-tight pointer-events-none">🔍</span>
+                                          <span className="absolute bottom-0 right-0 px-0.5 bg-black/55 text-white text-[10px] leading-tight pointer-events-none">🔍</span>
                                         </button>
                                       )}
                                       <ChevronRight className="w-4 h-4 text-stone-300" />
@@ -54203,7 +54251,7 @@ time: "", location: "",
                             onClick={() => setDiaryChildFilter((prev) => (prev === "all" ? "active" : "all"))}
                             className={`px-2.5 py-1 rounded-full text-[11px] font-extrabold border whitespace-nowrap ${
                               diaryChildFilter === "all"
-                                ? "bg-stone-900 text-white border-stone-900"
+                                ? "bg-[#3F624D] text-white border-[#3F624D]"
                                 : "bg-white text-stone-700 border-stone-200"
                             }`}
                           >
@@ -54261,7 +54309,7 @@ time: "", location: "",
                             <button
                               type="button"
                               onClick={() => setMagazineMonth(curYmStr)}
-                              className="px-2.5 py-1 rounded-full bg-stone-900 text-white text-[11px] font-extrabold whitespace-nowrap shrink-0"
+                              className="px-2.5 py-1 rounded-full bg-[#3F624D] text-white text-[11px] font-extrabold whitespace-nowrap shrink-0"
                             >
                               열어보기
                             </button>
@@ -54755,9 +54803,9 @@ time: "", location: "",
         const ss = String(displaySec % 60).padStart(2, "0");
         const timeText = hh > 0 ? `${hh}:${mm}:${ss}` : `${mm}:${ss}`;
 
-        const toNowHHMMSS = () => {
-          const d = new Date();
-          return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}:${String(d.getSeconds()).padStart(2, "0")}`;
+        const toNowHHMMSS = (msInput = Date.now()) => {
+          const kp = getKstNowParts(new Date(Number(msInput) || Date.now()));
+          return `${String(kp.hour).padStart(2, "0")}:${String(kp.minute).padStart(2, "0")}:${String(kp.second).padStart(2, "0")}`;
         };
         const computeHHMMSSDiffSec = (startStr, endStr) => {
           if (!startStr || !endStr || !startStr.includes(":") || !endStr.includes(":")) return null;
@@ -55042,8 +55090,8 @@ time: "", location: "",
               <span className="w-10 h-1 rounded-full bg-white/30" />
             </div>
 
-            {/* 상단: [타이머 | 스톱워치] 전환 + 우측 [더보기(상태배지) · 접기] */}
-            <div className="flex items-center justify-between gap-1.5 flex-wrap">
+            {/* 상단: [타이머 | 스톱워치 | 동시] + 우측 [⚙️ · 접기 · 종료] 1줄 컴팩트 정렬 */}
+            <div className="flex items-center justify-between gap-1">
               <div
                 role="tablist"
                 aria-label="타이머 모드 전환"
@@ -55068,7 +55116,7 @@ time: "", location: "",
                           label: mTab.id === "stopwatch" ? "스톱워치" : mTab.id === "multi" ? "다중 계측" : "타이머"
                         }))
                       }
-                      className={`min-h-[32px] px-2 py-1 rounded-[10px] text-[11px] whitespace-nowrap transition inline-flex items-center gap-1 ${
+                      className={`min-h-[30px] px-1.5 py-1 rounded-[9px] text-[10.5px] whitespace-nowrap transition inline-flex items-center gap-0.5 ${
                         isActive
                           ? "bg-[#354B41] text-white font-extrabold border border-[#6EE7B7]/65"
                           : "text-[#B8C6BF] font-semibold border border-transparent hover:text-white"
@@ -55088,23 +55136,20 @@ time: "", location: "",
                   type="button"
                   onClick={() => setIsTimerMoreOpen((v) => !v)}
                   aria-expanded={isTimerMoreOpen}
-                  className={`min-h-[32px] px-2 py-1 rounded-xl text-[11px] font-bold whitespace-nowrap inline-flex items-center gap-1 border transition ${
+                  className={`min-h-[30px] px-1.5 py-1 rounded-xl text-[10.5px] font-bold whitespace-nowrap inline-flex items-center gap-0.5 border transition ${
                     isTimerMoreOpen
                       ? "bg-[#354B41] text-[#6EE7B7] border-[#6EE7B7]/60"
                       : "bg-[#1B2622] text-[#D7E3DD] border-[#384C43] hover:bg-[#2E3F38]"
                   }`}
                   title="모닝콜 · 소리 · 진동 설정 열기"
                 >
-                  <span>더보기</span>
-                  <span className="inline-flex items-center gap-0.5 text-[10px] text-[#B8C6BF]" aria-hidden="true">
-                    {activeAlarmCount > 0 && (
-                      <span className="px-1 rounded-full bg-[#354B41] text-[#6EE7B7] font-extrabold leading-tight">
-                        ⏰{activeAlarmCount}
-                      </span>
-                    )}
-                    <span>{timerSoundEnabled ? "🔊" : "🔇"}</span>
-                    {timerVibrateEnabled && <span>📳</span>}
-                  </span>
+                  <span>⚙️</span>
+                  {activeAlarmCount > 0 && (
+                    <span className="px-1 rounded-full bg-[#354B41] text-[#6EE7B7] text-[10px] font-extrabold leading-tight">
+                      {activeAlarmCount}
+                    </span>
+                  )}
+                  <span className="text-[10px]" aria-hidden="true">{timerSoundEnabled ? "🔊" : "🔇"}</span>
                 </button>
                 <button
                   type="button"
@@ -55112,7 +55157,7 @@ time: "", location: "",
                     setIsTimerMoreOpen(false);
                     setKitchenTimer((p) => ({ ...p, open: false }));
                   }}
-                  className="min-h-[32px] px-2 py-1 rounded-xl bg-[#1B2622] hover:bg-[#2E3F38] text-[#D7E3DD] border border-[#384C43] text-[11px] font-bold whitespace-nowrap transition"
+                  className="min-h-[30px] px-1.5 py-1 rounded-xl bg-[#1B2622] hover:bg-[#2E3F38] text-[#D7E3DD] border border-[#384C43] text-[10.5px] font-bold whitespace-nowrap transition"
                 >
                   접기
                 </button>
@@ -55132,11 +55177,13 @@ time: "", location: "",
                       elapsedSec: 0,
                       startedAtMs: null,
                       targetEndMs: null,
+                      pausedAtMs: null,
+                      completed: false,
                       cookStartTimeStr: "",
                       cookEndTimeStr: ""
                     }));
                   }}
-                  className="min-h-[32px] px-2 py-1 rounded-xl bg-[#1B2622] hover:bg-rose-950/70 text-[#D7E3DD] hover:text-rose-200 border border-[#384C43] text-[11px] font-bold whitespace-nowrap transition"
+                  className="min-h-[30px] px-1.5 py-1 rounded-xl bg-[#1B2622] hover:bg-rose-950/70 text-[#D7E3DD] hover:text-rose-200 border border-[#384C43] text-[10.5px] font-bold whitespace-nowrap transition"
                   title="스톱워치·타이머 완전 종료 및 닫기"
                 >
                   종료
@@ -55155,7 +55202,7 @@ time: "", location: "",
                       setKitchenTimer((p) => ({ ...p, open: false }));
                       setActiveTab("alarm");
                     }}
-                    className="flex-1 min-w-[130px] min-h-[34px] px-2.5 py-1 rounded-lg bg-[#25332D] hover:bg-[#2F413A] border border-[#3E554B] text-white text-[11px] font-bold flex items-center justify-between gap-1.5 whitespace-nowrap transition"
+                    className="flex-1 min-w-0 min-h-[34px] px-2.5 py-1 rounded-lg bg-[#25332D] hover:bg-[#2F413A] border border-[#3E554B] text-white text-[11px] font-bold flex items-center justify-between gap-1.5 whitespace-nowrap transition"
                   >
                     <span>⏰ 모닝콜{activeAlarmCount > 0 ? ` (${activeAlarmCount}개)` : ""}</span>
                     <span className="text-[#6EE7B7] text-[10.5px] font-extrabold">열기 →</span>
@@ -55556,15 +55603,34 @@ time: "", location: "",
                               running: false,
                               startedAtMs: null,
                               targetEndMs: null,
-                              ...(p.cookStartTimeStr ? { cookEndTimeStr: toNowHHMMSS() } : {})
+                              pausedAtMs: now,
+                              ...(p.cookStartTimeStr ? { cookEndTimeStr: toNowHHMMSS(now) } : {})
                             };
                           }
+                          const isFreshRun = (Number(p.elapsedSec) || 0) === 0 || Boolean(p.completed);
+                          if (isFreshRun) {
+                            return {
+                              ...p,
+                              running: true,
+                              elapsedSec: 0,
+                              startedAtMs: now,
+                              targetEndMs: null,
+                              pausedAtMs: null,
+                              completed: false,
+                              cookStartTimeStr: toNowHHMMSS(now),
+                              cookEndTimeStr: ""
+                            };
+                          }
+                          const prevEl = Number(p.elapsedSec) || 0;
+                          const isStalePause = !p.cookStartTimeStr || !p.pausedAtMs || (now - Number(p.pausedAtMs) > 4 * 3600 * 1000);
                           return {
                             ...p,
                             running: true,
-                            startedAtMs: now - (Number(p.elapsedSec) || 0) * 1000,
+                            startedAtMs: now - prevEl * 1000,
                             targetEndMs: null,
-                            cookStartTimeStr: p.cookStartTimeStr || toNowHHMMSS(),
+                            pausedAtMs: null,
+                            completed: false,
+                            cookStartTimeStr: isStalePause ? toNowHHMMSS(now - prevEl * 1000) : p.cookStartTimeStr,
                             cookEndTimeStr: ""
                           };
                         })
@@ -55586,6 +55652,8 @@ time: "", location: "",
                           running: false,
                           elapsedSec: 0,
                           startedAtMs: null,
+                          pausedAtMs: null,
+                          completed: false,
                           cookStartTimeStr: "",
                           cookEndTimeStr: ""
                         }));
@@ -55609,57 +55677,63 @@ time: "", location: "",
                   </div>
                 </div>
 
-                {/* 하단: 완료·기록저장 + 시간 수정 토글 (+ 경과시 복사/레시피) */}
-                <div className="flex items-center gap-1.5 flex-wrap">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const nowStr = toNowHHMMSS();
-                      setKitchenTimer((p) => {
-                        const baseStart = p.cookStartTimeStr || nowStr;
-                        const diffSec = p.running && p.startedAtMs
-                          ? Math.max(0, Math.floor((Date.now() - Number(p.startedAtMs)) / 1000))
-                          : (computeHHMMSSDiffSec(baseStart, nowStr) ?? Number(p.elapsedSec) ?? 0);
-                        const recItem = {
-                          id: `sw-${Date.now()}`,
-                          sec: diffSec,
-                          text: formatDurationSecKo(diffSec),
-                          range: `${baseStart}~${nowStr}`
-                        };
-                        const nextRecs = [recItem, ...(Array.isArray(p.records) ? p.records : [])].slice(0, 10);
-                        if (user && db) {
-                          setDoc(getDocRef("family_meta_v4", "timer_alarms_v1"), { stopwatchRecords: nextRecs, updatedAtMs: Date.now() }, { merge: true }).catch(() => {});
-                        }
-                        return {
-                          ...p,
-                          running: false,
-                          startedAtMs: null,
-                          cookStartTimeStr: baseStart,
-                          cookEndTimeStr: nowStr,
-                          elapsedSec: diffSec,
-                          records: nextRecs
-                        };
-                      });
-                      showToast("🏁 초단위 경과 시간이 기록 목록에 저장되었습니다!");
-                    }}
-                    className="flex-1 min-w-[128px] min-h-[38px] px-3 py-1.5 rounded-xl bg-[#314A40] hover:bg-[#3A574C] border border-[#6EE7B7]/45 text-[#D1FAE5] text-[12px] font-extrabold whitespace-nowrap transition"
-                  >
-                    완료 · 기록저장
-                  </button>
-                  <button
-                    type="button"
-                    aria-expanded={isStopwatchTimeEditOpen}
-                    onClick={() => setIsStopwatchTimeEditOpen((v) => !v)}
-                    className={`min-h-[38px] px-2.5 py-1.5 rounded-xl text-[11.5px] font-bold border whitespace-nowrap transition ${
-                      isStopwatchTimeEditOpen
-                        ? "bg-[#354B41] text-[#6EE7B7] border-[#6EE7B7]/60"
-                        : "bg-[#1B2622] text-[#C8D6CF] border-[#384C43] hover:bg-[#2E3F38]"
-                    }`}
-                  >
-                    시간 수정 {isStopwatchTimeEditOpen ? "▴" : "▾"}
-                  </button>
+                {/* 하단: 완료·저장 + 시간수정 (1줄 고정) & 경과 시 복사·레시피·육아 연계 바 */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const now = Date.now();
+                        const nowStr = toNowHHMMSS(now);
+                        setKitchenTimer((p) => {
+                          const diffSec = p.running && p.startedAtMs
+                            ? Math.max(0, Math.floor((now - Number(p.startedAtMs)) / 1000))
+                            : (Number(p.elapsedSec) || computeHHMMSSDiffSec(p.cookStartTimeStr, nowStr) || 0);
+                          const baseStart = p.cookStartTimeStr || (p.startedAtMs ? toNowHHMMSS(Number(p.startedAtMs)) : toNowHHMMSS(now - diffSec * 1000));
+                          const recItem = {
+                            id: `sw-${now}`,
+                            sec: diffSec,
+                            text: formatDurationSecKo(diffSec),
+                            range: `${baseStart}~${nowStr}`
+                          };
+                          const nextRecs = [recItem, ...(Array.isArray(p.records) ? p.records : [])].slice(0, 10);
+                          if (user && db) {
+                            setDoc(getDocRef("family_meta_v4", "timer_alarms_v1"), { stopwatchRecords: nextRecs, updatedAtMs: now }, { merge: true }).catch(() => {});
+                          }
+                          return {
+                            ...p,
+                            running: false,
+                            startedAtMs: null,
+                            pausedAtMs: null,
+                            completed: true,
+                            cookStartTimeStr: baseStart,
+                            cookEndTimeStr: nowStr,
+                            elapsedSec: diffSec,
+                            records: nextRecs
+                          };
+                        });
+                        closeStopwatchStatusNotif();
+                        showToast("🏁 초단위 경과 시간이 기록 목록에 저장되었습니다!");
+                      }}
+                      className="flex-1 min-w-0 min-h-[36px] px-3 py-1.5 rounded-xl bg-[#314A40] hover:bg-[#3A574C] border border-[#6EE7B7]/45 text-[#D1FAE5] text-[12px] font-extrabold whitespace-nowrap transition"
+                    >
+                      완료 · 기록저장
+                    </button>
+                    <button
+                      type="button"
+                      aria-expanded={isStopwatchTimeEditOpen}
+                      onClick={() => setIsStopwatchTimeEditOpen((v) => !v)}
+                      className={`min-h-[36px] px-2.5 py-1.5 rounded-xl text-[11.5px] font-bold border whitespace-nowrap shrink-0 transition ${
+                        isStopwatchTimeEditOpen
+                          ? "bg-[#354B41] text-[#6EE7B7] border-[#6EE7B7]/60"
+                          : "bg-[#1B2622] text-[#C8D6CF] border-[#384C43] hover:bg-[#2E3F38]"
+                      }`}
+                    >
+                      시간수정 {isStopwatchTimeEditOpen ? "▴" : "▾"}
+                    </button>
+                  </div>
                   {displaySec > 0 && (
-                    <>
+                    <div className="flex items-center gap-1.5">
                       <button
                         type="button"
                         onClick={async () => {
@@ -55670,7 +55744,7 @@ time: "", location: "",
                               : "";
                           await copyTextSafe(`⏱️ 소요시간: ${durTxt}${rangeTxt}`, `📋 소요시간(${durTxt})이 복사되었습니다!`);
                         }}
-                        className="min-h-[34px] px-2.5 py-1 rounded-xl bg-[#1B2622] hover:bg-[#2F413A] border border-[#384C43] text-[#E6EFEA] text-[11px] font-bold whitespace-nowrap transition"
+                        className="flex-1 min-w-0 min-h-[32px] px-2 py-1 rounded-xl bg-[#1B2622] hover:bg-[#2F413A] border border-[#384C43] text-[#E6EFEA] text-[11px] font-bold whitespace-nowrap transition"
                       >
                         📋 복사
                       </button>
@@ -55682,12 +55756,43 @@ time: "", location: "",
                             openNewRecipeModal({ cookTime: durTxt });
                             showToast(`📖 레시피북 조리시간에 '${durTxt}'이 자동 입력되었습니다!`);
                           }}
-                          className="min-h-[34px] px-2.5 py-1 rounded-xl bg-[#1B2622] hover:bg-[#2F413A] border border-[#384C43] text-[#6EE7B7] text-[11px] font-bold whitespace-nowrap transition"
+                          className="flex-1 min-w-0 min-h-[32px] px-2 py-1 rounded-xl bg-[#1B2622] hover:bg-[#2F413A] border border-[#384C43] text-[#6EE7B7] text-[11px] font-bold whitespace-nowrap transition"
                         >
                           📖 레시피
                         </button>
                       )}
-                    </>
+                      {canEditTab("baby") && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const nowT = Date.now();
+                            const durMin = Math.max(1, Math.round(displaySec / 60));
+                            const startT = kitchenTimer.startedAtMs ? Number(kitchenTimer.startedAtMs) : (nowT - displaySec * 1000);
+                            setKitchenTimer((p) => ({ ...p, open: false }));
+                            setActiveTab("baby");
+                            setBabySubTab("activities");
+                            setActivityEditModal({
+                              isNew: true,
+                              id: `act-${activeChild.id}-${nowT}`,
+                              childId: activeChild.id,
+                              type: "수면",
+                              subType: getKstNowParts(new Date(startT)).hour >= 7 && getKstNowParts(new Date(startT)).hour < 19 ? "낮잠" : "밤잠",
+                              date: getKstTodayStr(new Date(startT)),
+                              startMs: startT,
+                              endMs: nowT,
+                              durationMin: durMin,
+                              amountMl: 0,
+                              memo: `⏱️ 스톱워치 측정 (${formatDurationSecKo(displaySec)})`,
+                              author: actorName || "수혁"
+                            });
+                            showToast(`🍼 육아 기록에 측정시간(${formatDurationSecKo(displaySec)})이 입력되었습니다!`);
+                          }}
+                          className="flex-1 min-w-0 min-h-[32px] px-2 py-1 rounded-xl bg-[#1B2622] hover:bg-[#2F413A] border border-[#384C43] text-[#93C5FD] text-[11px] font-bold whitespace-nowrap transition"
+                        >
+                          🍼 육아기록
+                        </button>
+                      )}
+                    </div>
                   )}
                 </div>
 
@@ -55695,7 +55800,25 @@ time: "", location: "",
                 {isStopwatchTimeEditOpen && (
                   <div className="bg-[#1B2622] border border-[#3B5047] rounded-xl p-2 grid grid-cols-1 min-[350px]:grid-cols-2 gap-2">
                     <label className="bg-[#25332D] border border-[#384C43] rounded-lg px-2.5 py-1.5 flex flex-col gap-0.5 min-w-0">
-                      <span className="text-[10.5px] font-semibold text-[#B8C6BF] leading-none">시작 시간 (초단위)</span>
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-[10.5px] font-semibold text-[#B8C6BF] leading-none">시작 시간 (초단위)</span>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.preventDefault();
+                            const now = Date.now();
+                            const nowStr = toNowHHMMSS(now);
+                            setKitchenTimer((p) => ({
+                              ...p,
+                              cookStartTimeStr: nowStr,
+                              ...(p.running ? { startedAtMs: now, elapsedSec: 0 } : {})
+                            }));
+                          }}
+                          className="px-1.5 py-0.5 rounded bg-[#354B41] text-[#6EE7B7] text-[10px] font-bold whitespace-nowrap"
+                        >
+                          지금
+                        </button>
+                      </div>
                       <input
                         type="time"
                         step="1"
@@ -56611,7 +56734,7 @@ time: "", location: "",
                     {isEd ? (
                       <div className="space-y-2">
                         <div className="flex items-center gap-1 flex-wrap">
-                          {BABY_DREAM_ICON_PRESETS.map((ic) => (
+                          {babyDreamIconPresets.map((ic) => (
                             <button
                               key={ic}
                               type="button"
@@ -56623,6 +56746,16 @@ time: "", location: "",
                               {ic}
                             </button>
                           ))}
+                          {canEditTab("baby") && (
+                            <button
+                              type="button"
+                              onClick={() => setCategoryManageKind("baby_dream_icons")}
+                              className="w-7 h-7 rounded-lg bg-white hover:bg-[#EEF3EE] border border-stone-200 text-stone-600 text-[11px] font-bold flex items-center justify-center shrink-0"
+                              title="아기꿈나라 아이콘 자유 편집"
+                            >
+                              ⚙️
+                            </button>
+                          )}
                         </div>
                         <input
                           type="text"
@@ -56757,7 +56890,7 @@ time: "", location: "",
                 <div className="bg-white rounded-2xl border border-dashed border-[#C9D8CC] p-3 space-y-2">
                   <div className="text-[12px] font-black text-[#35503C]">+ 새 소리 링크 추가</div>
                   <div className="flex items-center gap-1 flex-wrap">
-                    {BABY_DREAM_ICON_PRESETS.map((ic) => (
+                    {babyDreamIconPresets.map((ic) => (
                       <button
                         key={ic}
                         type="button"
@@ -56769,6 +56902,16 @@ time: "", location: "",
                         {ic}
                       </button>
                     ))}
+                    {canEditTab("baby") && (
+                      <button
+                        type="button"
+                        onClick={() => setCategoryManageKind("baby_dream_icons")}
+                        className="w-7 h-7 rounded-lg bg-white hover:bg-[#EEF3EE] border border-stone-200 text-stone-600 text-[11px] font-bold flex items-center justify-center shrink-0"
+                        title="아기꿈나라 아이콘 자유 편집"
+                      >
+                        ⚙️
+                      </button>
+                    )}
                   </div>
                   <div className="grid grid-cols-3 gap-1.5">
                     <input
@@ -57384,7 +57527,7 @@ time: "", location: "",
                         }}
                         className={`relative py-2 px-1 rounded-xl border text-[11px] font-extrabold flex flex-col items-center gap-1 whitespace-nowrap transition ${
                           activeTab === m.id
-                            ? "bg-stone-900 text-white border-stone-900"
+                            ? "bg-[#3F624D] text-white border-[#3F624D]"
                             : "bg-stone-50 text-stone-800 border-stone-200 hover:bg-[#EEF3EE]"
                         }`}
                       >
@@ -57464,7 +57607,7 @@ time: "", location: "",
                     }}
                     className={`px-2.5 py-1.5 rounded-xl border text-[11.5px] font-extrabold whitespace-nowrap transition flex items-center gap-1 ${
                       activeTab === "condolence"
-                        ? "bg-stone-900 text-white border-stone-900"
+                        ? "bg-[#3F624D] text-white border-[#3F624D]"
                         : "bg-stone-50 hover:bg-stone-100 text-stone-700 border-stone-200"
                     }`}
                   >
@@ -58388,7 +58531,7 @@ time: "", location: "",
                           })
                         }
                         className={`px-2 py-1 rounded-full text-[11px] font-extrabold border whitespace-nowrap transition ${
-                          on ? "bg-stone-900 text-white border-stone-900" : "bg-white text-stone-500 border-stone-200"
+                          on ? "bg-[#3F624D] text-white border-[#3F624D]" : "bg-white text-stone-500 border-stone-200"
                         }`}
                       >
                         {m.name}
@@ -58552,7 +58695,7 @@ time: "", location: "",
               <button
                 type="button"
                 onClick={handleAddPatchNote}
-                className="w-full py-1.5 rounded-lg bg-stone-900 hover:bg-stone-800 text-white text-[11px] font-extrabold whitespace-nowrap"
+                className="w-full py-1.5 rounded-lg bg-[#3F624D] hover:bg-[#35503C] text-white text-[11px] font-extrabold whitespace-nowrap"
               >
                 + 패치노트 저장
               </button>
@@ -59786,7 +59929,7 @@ time: "", location: "",
                       setBulkMealSelectedIds([]);
                     }}
                     className={`px-2 py-1 rounded-xl text-[11px] font-extrabold border whitespace-nowrap ${
-                      bulkMealMonthFilter === "all" ? "bg-stone-900 text-white border-stone-900" : "bg-white text-stone-600 border-stone-200"
+                      bulkMealMonthFilter === "all" ? "bg-[#3F624D] text-white border-[#3F624D]" : "bg-white text-stone-600 border-stone-200"
                     }`}
                   >
                     전체
@@ -60616,7 +60759,7 @@ time: "", location: "",
                     }
                   }}
                   className={`w-full py-2.5 rounded-xl text-white text-[13.5px] font-extrabold ${
-                    isSavingReceipt ? "bg-stone-400 cursor-not-allowed" : "bg-stone-900 hover:bg-stone-800"
+                    isSavingReceipt ? "bg-stone-400 cursor-not-allowed" : "bg-[#3F624D] hover:bg-[#35503C]"
                   }`}
                 >
                   {isSavingReceipt ? "트랜잭션 안전 저장 중..." : "냉장고 및 식비 가계부에 일괄 입고하기"}
@@ -60681,7 +60824,7 @@ time: "", location: "",
                       onClick={() => setMealForm({ ...mealForm, date: targetStr })}
                       className={`px-2.5 py-2 rounded-xl text-[11.5px] font-extrabold border whitespace-nowrap shrink-0 transition ${
                         mealForm.date === targetStr
-                          ? "bg-stone-900 text-white border-stone-900"
+                          ? "bg-[#3F624D] text-white border-[#3F624D]"
                           : "bg-stone-50 text-stone-600 border-stone-200 hover:bg-stone-100"
                       }`}
                     >
@@ -60698,7 +60841,7 @@ time: "", location: "",
                     onClick={() => setMealForm({ ...mealForm, slot: s.id })}
                     className={`py-2 px-1 rounded-xl text-[12px] font-extrabold border whitespace-nowrap transition flex items-center justify-center gap-1 ${
                       mealForm.slot === s.id
-                        ? "bg-stone-900 text-white border-stone-900 shadow-sm"
+                        ? "bg-[#3F624D] text-white border-[#3F624D] shadow-sm"
                         : "bg-stone-50 text-stone-700 border-stone-200 hover:bg-stone-100"
                     }`}
                   >
@@ -60806,7 +60949,7 @@ time: "", location: "",
                       }}
                       className={`py-1.5 rounded-xl text-[13.5px] font-extrabold border whitespace-nowrap flex items-center justify-center ${
                         sel
-                          ? "bg-stone-900 text-white border-stone-900"
+                          ? "bg-[#3F624D] text-white border-[#3F624D]"
                           : "bg-stone-50 text-stone-500 border-stone-200"
                       }`}
                     >
@@ -61851,7 +61994,7 @@ time: "", location: "",
                         onClick={() => setCondolenceForm((p) => ({ ...p, owner: ow }))}
                         className={`rounded-xl text-[11.5px] font-extrabold border whitespace-nowrap ${
                           condolenceForm.owner === ow
-                            ? "bg-stone-900 text-white border-stone-900"
+                            ? "bg-[#3F624D] text-white border-[#3F624D]"
                             : "bg-stone-50 text-stone-600 border-stone-200"
                         }`}
                       >
@@ -62171,7 +62314,7 @@ time: "", location: "",
                         }}
                         className={`px-2 py-1 rounded-lg text-[11px] font-extrabold whitespace-nowrap border ${
                           condolenceActiveSheetIdx === idx
-                            ? "bg-stone-900 text-white border-stone-900"
+                            ? "bg-[#3F624D] text-white border-[#3F624D]"
                             : "bg-white text-stone-700 border-stone-200 hover:bg-stone-100"
                         }`}
                       >
@@ -62301,7 +62444,7 @@ time: "", location: "",
                       <button
                         type="button"
                         onClick={handleApplyCondolenceBatchDefaultsToPreview}
-                        className="h-7 px-2.5 rounded-lg bg-stone-900 hover:bg-stone-800 text-white text-[11px] font-extrabold whitespace-nowrap"
+                        className="h-7 px-2.5 rounded-lg bg-[#3F624D] hover:bg-[#35503C] text-white text-[11px] font-extrabold whitespace-nowrap"
                       >
                         ✅ 일괄 반영
                       </button>
@@ -62524,6 +62667,7 @@ time: "", location: "",
           expense_categories: { title: "💳 지출 분류", placeholder: "새 지출 분류 (예: 외식/배달, 카페/간식, 육아용품)" },
           page_emojis: { title: "🗂️ 공유노트 아이콘", placeholder: "이모지 1개 입력 (예: 📚, 🏕️, 🎯)" },
           quick_shortcut_icons: { title: "🔗 빠른링크 아이콘", placeholder: "이모지 1개 입력 (예: 🏥, 🎬, 🛍️)" },
+          baby_dream_icons: { title: "🌙 아기꿈나라 아이콘", placeholder: "이모지 1개 입력 (예: 🎧, 🌌, 🐑)" },
           condolence_cat: { title: "💌 경조사 카테고리", placeholder: "새 경조사 분류 (예: 칠순/팔순, 집들이, 승진)" },
           condolence_group: { title: "👥 경조사 그룹", placeholder: "새 경조사 그룹 (예: 동호회, 대학동기, 거래처)" },
           condolence_pay: { title: "💳 경조사 결제수단", placeholder: "새 결제수단 (예: 카카오페이, 토스, 상품권, 화환)" },
@@ -62640,6 +62784,7 @@ time: "", location: "",
                   { id: "expense_categories", label: "💳 지출분류", cnt: expenseCategories.length },
                   { id: "page_emojis", label: "🗂️ 노트아이콘", cnt: pageEmojiPresets.length },
                   { id: "quick_shortcut_icons", label: "🔗 링크아이콘", cnt: quickShortcutIconPresets.length },
+                  { id: "baby_dream_icons", label: "🌙 꿈나라아이콘", cnt: babyDreamIconPresets.length },
                   ...(isSuhyeokAdmin && isCondolenceUnlocked ? [
                     { id: "condolence_cat", label: "💌 경조분류", cnt: condolenceCategories.length },
                     { id: "condolence_group", label: "👥 경조그룹", cnt: condolenceGroups.length },
@@ -62984,7 +63129,7 @@ time: "", location: "",
                 onClick={handleConfirmCookingDeduction}
                 disabled={isCookingDeducting}
                 className={`flex-1 py-2.5 rounded-xl text-white text-[13.5px] font-extrabold ${
-                  isCookingDeducting ? "bg-stone-400 cursor-not-allowed" : "bg-stone-900 hover:bg-stone-800"
+                  isCookingDeducting ? "bg-stone-400 cursor-not-allowed" : "bg-[#3F624D] hover:bg-[#35503C]"
                 }`}
               >
                 {isCookingDeducting ? "차감 처리 중..." : "확인 후 차감하기"}
@@ -64588,7 +64733,7 @@ time: "", location: "",
                       <button
                         type="button"
                         onClick={() => setShowRolePermModal(false)}
-                        className="px-4 py-1 rounded-lg bg-stone-900 text-white text-[10.5px] font-extrabold whitespace-nowrap ml-auto"
+                        className="px-4 py-1 rounded-lg bg-[#3F624D] hover:bg-[#35503C] text-white text-[10.5px] font-extrabold whitespace-nowrap ml-auto"
                       >
                         완료
                       </button>
@@ -64725,7 +64870,7 @@ time: "", location: "",
                                 title={`${att.name || "이미지"} 확대 보기`}
                               >
                                 <img src={mediaUrl} alt={att.name || "첨부 이미지"} loading="lazy" decoding="async" className="w-16 h-16 object-cover" />
-                                <span className="absolute bottom-0.5 right-0.5 w-4 h-4 rounded-full bg-black/55 text-white text-[9px] flex items-center justify-center pointer-events-none">🔍</span>
+                                <span className="absolute bottom-0.5 right-0.5 w-4 h-4 rounded-full bg-black/55 text-white text-[10px] flex items-center justify-center pointer-events-none">🔍</span>
                               </button>
                             ) : (
                               <a
@@ -64910,7 +65055,7 @@ time: "", location: "",
                       onClick={() => setFromAndSelect(q.date)}
                       className={`px-2.5 py-1 rounded-lg text-[11.5px] font-extrabold border ${
                         copyFromDate === q.date
-                          ? "bg-stone-900 text-white border-stone-900"
+                          ? "bg-[#3F624D] text-white border-[#3F624D]"
                           : "bg-white text-stone-600 border-stone-200"
                       }`}
                     >
@@ -64999,7 +65144,7 @@ time: "", location: "",
                       onClick={() => setCopyToDate(q.date)}
                       className={`px-2.5 py-1 rounded-lg text-[11.5px] font-extrabold border ${
                         copyToDate === q.date
-                          ? "bg-stone-900 text-white border-stone-900"
+                          ? "bg-[#3F624D] text-white border-[#3F624D]"
                           : "bg-white text-stone-600 border-stone-200"
                       }`}
                     >
@@ -66565,7 +66710,7 @@ time: "", location: "",
                     title="사진 확대 보기"
                   >
                     <img loading="lazy" decoding="async" src={activityEditModal.photoUrl} alt="미리보기" className="w-full h-full object-cover" />
-                    <span className="absolute bottom-0.5 right-0.5 w-4 h-4 rounded-full bg-black/55 text-white text-[9px] flex items-center justify-center pointer-events-none">🔍</span>
+                    <span className="absolute bottom-0.5 right-0.5 w-4 h-4 rounded-full bg-black/55 text-white text-[10px] flex items-center justify-center pointer-events-none">🔍</span>
                   </button>
                 )}
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -66790,7 +66935,7 @@ time: "", location: "",
                     setDiaryImportModal(null);
                     showToast(`📏 ${gChild} 성장 기록을 저장하고 일기에 넣었습니다!`);
                   }}
-                  className="w-full py-1.5 rounded-xl bg-stone-900 hover:bg-stone-800 text-white text-[12.5px] font-extrabold"
+                  className="w-full py-1.5 rounded-xl bg-[#3F624D] hover:bg-[#35503C] text-white text-[12.5px] font-extrabold"
                 >
                   📏 성장 저장 후 일기에 바로 넣기
                 </button>
@@ -67170,7 +67315,7 @@ time: "", location: "",
                       showToast("팝업 차단을 해제하거나 HTML 저장을 이용해 주세요.");
                     }
                   }}
-                  className="py-2 rounded-xl bg-stone-900 hover:bg-stone-800 text-white text-[11.5px] font-extrabold whitespace-nowrap"
+                  className="py-2 rounded-xl bg-[#3F624D] hover:bg-[#35503C] text-white text-[11.5px] font-extrabold whitespace-nowrap"
                 >
                   🖨️ 인쇄 · PDF
                 </button>
@@ -68261,7 +68406,7 @@ time: "", location: "",
                             }}
                             className={`px-3 py-1.5 rounded-xl text-[13.5px] font-extrabold border ${
                               actorName === nm
-                                ? "bg-stone-900 text-white border-stone-900"
+                                ? "bg-[#3F624D] text-white border-[#3F624D]"
                                 : "bg-white text-stone-700 border-stone-200"
                             }`}
                           >
@@ -70534,7 +70679,7 @@ time: "", location: "",
                             }}
                             className={`py-1.5 px-2 rounded-xl border text-[11.5px] font-black whitespace-nowrap transition ${
                               handoverPreset === pr.id
-                                ? "bg-stone-900 text-white border-stone-900"
+                                ? "bg-[#3F624D] text-white border-[#3F624D]"
                                 : "bg-stone-50 text-stone-600 border-stone-200"
                             }`}
                           >
@@ -70558,7 +70703,7 @@ time: "", location: "",
                             }}
                             className={`px-2 py-1 rounded-lg text-[11px] font-extrabold border whitespace-nowrap ${
                               targetDate === d.val
-                                ? "bg-stone-900 text-white border-stone-900"
+                                ? "bg-[#3F624D] text-white border-[#3F624D]"
                                 : "bg-stone-50 text-stone-600 border-stone-200"
                             }`}
                           >
@@ -71280,7 +71425,7 @@ time: "", location: "",
                           onClick={() => setHandoverGuideSubTab(st.id)}
                           className={`py-1.5 px-2 rounded-xl border text-[11.5px] font-extrabold whitespace-nowrap flex items-center justify-center gap-1 ${
                             handoverGuideSubTab === st.id
-                              ? "bg-stone-900 text-white border-stone-900"
+                              ? "bg-[#3F624D] text-white border-[#3F624D]"
                               : "bg-white text-stone-700 border-stone-200"
                           }`}
                         >
@@ -71537,7 +71682,7 @@ time: "", location: "",
                       setIsHandoverModalOpen(false);
                       setIsNoticeModalOpen(true);
                     }}
-                    className="py-2.5 px-2 rounded-2xl bg-stone-900 hover:bg-stone-800 text-white text-[12px] font-black whitespace-nowrap shadow-sm"
+                    className="py-2.5 px-2 rounded-2xl bg-[#3F624D] hover:bg-[#35503C] text-white text-[12px] font-black whitespace-nowrap shadow-sm"
                   >
                     📌 공지고정
                   </button>
@@ -71921,7 +72066,7 @@ time: "", location: "",
                       onClick={() => setHouseForm((p) => ({ ...p, room: rm }))}
                       className={`px-2.5 py-1 rounded-full text-[11.5px] font-extrabold border whitespace-nowrap transition ${
                         houseForm.room === rm
-                          ? "bg-stone-900 text-white border-stone-900"
+                          ? "bg-[#3F624D] text-white border-[#3F624D]"
                           : "bg-stone-50 hover:bg-stone-100 text-stone-700 border-stone-200"
                       }`}
                     >
@@ -72299,7 +72444,7 @@ time: "", location: "",
                     title="사진 확대 보기"
                   >
                     <img loading="lazy" decoding="async" src={houseForm.photoUrl} alt="미리보기" className="w-full h-full object-cover" />
-                    <span className="absolute bottom-0 right-0 px-0.5 bg-black/55 text-white text-[8px] leading-tight pointer-events-none">🔍</span>
+                    <span className="absolute bottom-0 right-0 px-0.5 bg-black/55 text-white text-[10px] leading-tight pointer-events-none">🔍</span>
                   </button>
                   <button
                     type="button"
@@ -72851,7 +72996,7 @@ time: "", location: "",
                             title={`${att.name || "표 첨부 사진"} 확대 보기`}
                           >
                             <img loading="lazy" decoding="async" src={att.url || att.dataUrl} alt={att.name} className="w-full h-full object-cover" />
-                            <span className="absolute bottom-0.5 right-0.5 w-4 h-4 rounded-full bg-black/55 text-white text-[9px] flex items-center justify-center pointer-events-none">🔍</span>
+                            <span className="absolute bottom-0.5 right-0.5 w-4 h-4 rounded-full bg-black/55 text-white text-[10px] flex items-center justify-center pointer-events-none">🔍</span>
                           </button>
                         ) : (
                           <div className="w-10 h-10 rounded-lg bg-white border border-stone-200 flex items-center justify-center text-[16px] shrink-0">
