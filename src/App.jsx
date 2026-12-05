@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
+import React, { useState, useEffect, useMemo, useRef, useCallback, startTransition } from "react";
 import {
   Home,
   Utensils,
@@ -123,6 +123,7 @@ import {
   makeRoutineLogKey,
   getRoutineRuleForDate,
   isRoutineScheduledOnDate,
+  findUnresolvedRoutineCarryOver,
   evaluateRoutineDueState,
   migrateLegacyRoutineLogs,
   computeRoutineDaySummary,
@@ -5028,7 +5029,14 @@ const scheduleLocalCacheWrite = (key, value) => {
 function MainApp() {
   const [user, setUser] = useState(null);
   const [authLoading, setAuthLoading] = useState(true);
-  const [userProfile, setUserProfile] = useState(null);
+  const [userProfile, setUserProfile] = useState(() => {
+    try {
+      const cached = JSON.parse(localStorage.getItem("kim_cached_user_profile_v1") || "null");
+      return cached && typeof cached === "object" && cached.uid ? cached : null;
+    } catch (e) {
+      return null;
+    }
+  });
   const [profileLoading, setProfileLoading] = useState(false);
   const [managedUsers, setManagedUsers] = useState([]);
   const [editingPermUid, setEditingPermUid] = useState(null);
@@ -5515,6 +5523,7 @@ function MainApp() {
 
   // 패치노트 기록 및 모달 상태
   const [patchNotes, setPatchNotes] = useState(INITIAL_PATCH_NOTES);
+  const patchNotesSyncedRef = useRef(false);
   const [isPatchModalOpen, setIsPatchModalOpen] = useState(false);
   const [isGuideModalOpen, setIsGuideModalOpen] = useState(false);
   const [patchSearchQuery, setPatchSearchQuery] = useState("");
@@ -6576,7 +6585,9 @@ function MainApp() {
           fridge_expiry_presets: Array.isArray(saved.fridge_expiry_presets) && saved.fridge_expiry_presets.length > 0 ? saved.fridge_expiry_presets.map((s) => String(s || "").trim()).filter(Boolean) : [...DEFAULT_EXPIRY_PRESETS],
           house_warranty_presets: Array.isArray(saved.house_warranty_presets) && saved.house_warranty_presets.length > 0 ? saved.house_warranty_presets.map((s) => String(s || "").trim()).filter(Boolean) : [...DEFAULT_HOUSE_WARRANTY_PRESETS],
           house_med_expiry_presets: Array.isArray(saved.house_med_expiry_presets) && saved.house_med_expiry_presets.length > 0 ? saved.house_med_expiry_presets.map((s) => String(s || "").trim()).filter(Boolean) : [...DEFAULT_HOUSE_MED_EXPIRY_PRESETS],
-          schedule_duration_presets: Array.isArray(saved.schedule_duration_presets) && saved.schedule_duration_presets.length > 0 ? saved.schedule_duration_presets.map((s) => String(s || "").trim()).filter(Boolean) : [...DEFAULT_SCHEDULE_DURATION_PRESETS]
+          schedule_duration_presets: Array.isArray(saved.schedule_duration_presets) && saved.schedule_duration_presets.length > 0 ? saved.schedule_duration_presets.map((s) => String(s || "").trim()).filter(Boolean) : [...DEFAULT_SCHEDULE_DURATION_PRESETS],
+          car_parking_floors: Array.isArray(saved.car_parking_floors) && saved.car_parking_floors.length > 0 ? saved.car_parking_floors.map((s) => String(s || "").trim()).filter(Boolean) : [...CAR_PARKING_FLOOR_PRESETS],
+          self_care_types: Array.isArray(saved.self_care_types) && saved.self_care_types.length > 0 ? saved.self_care_types.map((s) => String(s || "").trim()).filter(Boolean) : [...DEFAULT_SELF_CARE_TYPES]
         };
       }
     } catch (e) {}
@@ -6625,7 +6636,9 @@ function MainApp() {
       fridge_expiry_presets: [...DEFAULT_EXPIRY_PRESETS],
       house_warranty_presets: [...DEFAULT_HOUSE_WARRANTY_PRESETS],
       house_med_expiry_presets: [...DEFAULT_HOUSE_MED_EXPIRY_PRESETS],
-      schedule_duration_presets: [...DEFAULT_SCHEDULE_DURATION_PRESETS]
+      schedule_duration_presets: [...DEFAULT_SCHEDULE_DURATION_PRESETS],
+      car_parking_floors: [...CAR_PARKING_FLOOR_PRESETS],
+      self_care_types: [...DEFAULT_SELF_CARE_TYPES]
     };
   });
   const fridgeCategories = customCategories.fridge;
@@ -6673,6 +6686,8 @@ function MainApp() {
   const houseWarrantyPresets = (customCategories.house_warranty_presets || DEFAULT_HOUSE_WARRANTY_PRESETS).map(parseExpiryPresetToken).filter(Boolean);
   const houseMedExpiryPresets = (customCategories.house_med_expiry_presets || DEFAULT_HOUSE_MED_EXPIRY_PRESETS).map(parseExpiryPresetToken).filter(Boolean);
   const scheduleDurationPresets = (customCategories.schedule_duration_presets || DEFAULT_SCHEDULE_DURATION_PRESETS).map(parseScheduleDurationPresetToken).filter(Boolean);
+  const carParkingFloorPresets = customCategories.car_parking_floors || CAR_PARKING_FLOOR_PRESETS;
+  const selfCareTypePresets = customCategories.self_care_types || DEFAULT_SELF_CARE_TYPES;
   const [customBabyVaccines, setCustomBabyVaccines] = useState(() => {
     try {
       const saved = JSON.parse(localStorage.getItem("kim_custom_baby_vaccines_v1") || "[]");
@@ -7970,79 +7985,47 @@ function MainApp() {
     if (!dStr) return null;
     const resetKey = rt.cycle === "interval" ? dStr : getRoutineResetKey(rt, dStr);
     if (rt.skippedKey === resetKey || rt.skippedKey === dStr) return null;
-    if (rt.cycle === "interval") return null;
-    if (rt.lastDoneKey === resetKey) return null;
+    if (rt.lastDoneKey === dStr || (rt.cycle !== "interval" && rt.lastDoneKey === resetKey)) return null;
     if (rt.startDate && String(rt.startDate).slice(0, 10) > dStr) return null;
 
-    // 전날(어제) 1일 치 미완료만 다음 날로 이월 (2일 이상 지난 다른 요일·일자 루틴이 엉뚱한 날에 뜨지 않도록 차단)
-    const yesterdayStr = getOffsetDateStr(dStr, -1);
-    const yDateObj = new Date(yesterdayStr + "T00:00:00");
-    if (Number.isNaN(yDateObj.getTime())) return null;
-    const yIsOff = isHolidayOrWeekend(yesterdayStr);
-    const yAllowedSlots = getSlotLabelsForDayType(yIsOff);
-    const yShortLabel = `${yDateObj.getMonth() + 1}/${yDateObj.getDate()}(${WEEKDAY_KO[yDateObj.getDay()]})`;
+    // 전 주기(매일·평일·주말·매주·매월·N일마다) 공통 연속 이월 판정: 완료 또는 건너뛰기 전까지 유지
+    const due = evaluateRoutineDueState(rt, dStr, routineLogs, {
+      krHolidays,
+      routineSlotDefs,
+      includeCarryOver: true,
+      trackingStartDate: routineLogTrackingStartDate
+    });
+    if (due.isSkipped || due.isDone) return null;
 
-    const wasDueYesterday = (() => {
-      if (rt.startDate && String(rt.startDate).slice(0, 10) > yesterdayStr) return false;
-      if (!yAllowedSlots.includes(rt.timeSlot || "상시")) return false;
-      if (!rt.cycle || rt.cycle === "daily") return true;
-      if (rt.cycle === "weekdays") return !yIsOff;
-      if (rt.cycle === "weekend_holiday") return yIsOff;
-      if (rt.cycle === "weekly" && rt.weekDay !== undefined && rt.weekDay !== null) {
-        return Number(rt.weekDay) === yDateObj.getDay();
-      }
-      if (rt.cycle === "monthly") {
-        const lastDay = new Date(yDateObj.getFullYear(), yDateObj.getMonth() + 1, 0).getDate();
-        const tgtDay = Math.min(Math.max(1, Number(rt.monthDay) || 1), lastDay);
-        return tgtDay === yDateObj.getDate();
-      }
-      if (rt.cycle === "monthly_weekday") {
-        const targetStr = getNthWeekdayDateStr(
-          yDateObj.getFullYear(),
-          yDateObj.getMonth() + 1,
-          Number(rt.nthWeek) || 1,
-          Number(rt.weekDay ?? 6)
-        );
-        return targetStr === yesterdayStr;
-      }
-      return false;
-    })();
-
-    if (!wasDueYesterday) return null;
-    const yResetKey = getRoutineResetKey(rt, yesterdayStr);
-    if (rt.lastDoneKey === yResetKey || rt.skippedKey === yResetKey || rt.skippedKey === yesterdayStr) return null;
-
-    const todayIsOff = isHolidayOrWeekend(dStr);
-    const todayAllowedSlots = getSlotLabelsForDayType(todayIsOff);
-    const todayObj = new Date(dStr + "T00:00:00");
-    const isNormallyDueToday = (() => {
-      if (!todayAllowedSlots.includes(rt.timeSlot || "상시")) return false;
-      if (!rt.cycle || rt.cycle === "daily") return true;
-      if (rt.cycle === "weekdays") return !todayIsOff;
-      if (rt.cycle === "weekend_holiday") return todayIsOff;
-      if (rt.cycle === "weekly" && rt.weekDay !== undefined && rt.weekDay !== null) {
-        return Number(rt.weekDay) === todayObj.getDay();
-      }
-      return false;
-    })();
-
-    if (!isNormallyDueToday) {
+    if (due.isCarryOver && due.carryOverFromDate) {
+      const mDays = Math.max(1, Number(due.missedDays) || 1);
+      const fromP = parseKstDateStr(due.carryOverFromDate);
+      const shortLbl = fromP ? `${fromP.month}/${fromP.day}(${WEEKDAY_KO[fromP.dow]})` : due.carryOverFromDate;
       return {
         isCarryOver: true,
-        label: `어제 이월(${yShortLabel})`,
-        sourceDateLabel: `어제 ${yShortLabel}`,
-        missedDays: 1
+        wasMissedYesterday: true,
+        carryOverFromDate: due.carryOverFromDate,
+        label: mDays === 1 ? `어제 이월(${shortLbl})` : `${mDays}일 전 이월(${shortLbl})`,
+        sourceDateLabel: due.sourceDateLabel || (mDays === 1 ? `어제 ${shortLbl}` : `${mDays}일 전 ${shortLbl}`),
+        missedDays: mDays
       };
     }
-    return {
-      isCarryOver: false,
-      wasMissedYesterday: true,
-      label: "어제 미완료",
-      sourceDateLabel: `어제 ${yShortLabel}`,
-      missedDays: 1
-    };
-  };
 
+    if (due.scheduledToday && due.wasMissedYesterday && due.carryOverFromDate) {
+      const mDays = Math.max(1, Number(due.missedDays) || 1);
+      const fromP = parseKstDateStr(due.carryOverFromDate);
+      const shortLbl = fromP ? `${fromP.month}/${fromP.day}(${WEEKDAY_KO[fromP.dow]})` : due.carryOverFromDate;
+      return {
+        isCarryOver: false,
+        wasMissedYesterday: true,
+        carryOverFromDate: due.carryOverFromDate,
+        label: mDays === 1 ? "어제 미완료" : `${mDays}일 전 미완료`,
+        sourceDateLabel: due.sourceDateLabel || (mDays === 1 ? `어제 ${shortLbl}` : `${mDays}일 전 ${shortLbl}`),
+        missedDays: mDays
+      };
+    }
+    return null;
+  };
 
   const getMonthlyRoutineDueInfo = (rt, dayStr = currentDayKey) => {
     if (!rt || (rt.cycle !== "monthly" && rt.cycle !== "monthly_weekday")) return null;
@@ -8080,7 +8063,8 @@ function MainApp() {
     const due = evaluateRoutineDueState(rt, dStr, routineLogs, {
       krHolidays,
       routineSlotDefs,
-      includeCarryOver: homeShowCarryOver !== false
+      includeCarryOver: homeShowCarryOver !== false,
+      trackingStartDate: routineLogTrackingStartDate
     });
     return due.dueCategory === "scheduled" || due.dueCategory === "carryover";
   };
@@ -8184,9 +8168,25 @@ function MainApp() {
       skipped: true,
       updatedAtMs: Date.now()
     };
-    const nextLogsAfterSkip = { ...(routineLogs || {}), [skipLogKey]: nextSkipEntry };
+    const targetRtObj = familyRoutines.find((r) => r.id === rtId);
+    const carryFrom = targetRtObj ? getRoutineCarryOverInfo(targetRtObj, todayKey)?.carryOverFromDate : "";
+    const patchMap = { [skipLogKey]: nextSkipEntry };
+    if (carryFrom && carryFrom !== todayKey) {
+      const carrySkipKey = makeRoutineLogKey(rtId, carryFrom, 1);
+      const prevCarryEntry = routineLogs && typeof routineLogs === "object" ? routineLogs[carrySkipKey] : null;
+      patchMap[carrySkipKey] = {
+        ...(prevCarryEntry || {}),
+        routineId: rtId,
+        date: carryFrom,
+        occurrence: 1,
+        done: Boolean(prevCarryEntry?.done),
+        skipped: true,
+        updatedAtMs: Date.now()
+      };
+    }
+    const nextLogsAfterSkip = { ...(routineLogs || {}), ...patchMap };
     setRoutineLogs(nextLogsAfterSkip);
-    syncRoutineLogsToCloud(nextLogsAfterSkip, { [skipLogKey]: nextSkipEntry });
+    syncRoutineLogsToCloud(nextLogsAfterSkip, patchMap);
     recordActivity("루틴", "건너뛰기", targetTitle);
     showToast(`⏭️ '${targetTitle}' 이월 항목을 이번 주기에서 건너뛰었습니다.`);
     const updatedItem = nextList.find((r) => r.id === rtId);
@@ -9594,17 +9594,47 @@ function MainApp() {
               cookEndTimeStr: p.cookEndTimeStr || ""
             };
           }
+          // 홈 화면 전환·백그라운드 복귀 시 실행 중인 스톱워치 자동 복원 (startedAtMs 기준 경과시간 유지)
+          if (p.running && p.mode === "stopwatch" && Number(p.startedAtMs) > 0) {
+            const startedMs = Number(p.startedAtMs);
+            const el = Math.max(0, Math.floor((now - startedMs) / 1000));
+            let restoredStartStr = p.cookStartTimeStr || "";
+            if (!restoredStartStr) {
+              const kp = getKstNowParts(new Date(startedMs));
+              restoredStartStr = `${String(kp.hour).padStart(2, "0")}:${String(kp.minute).padStart(2, "0")}:${String(kp.second).padStart(2, "0")}`;
+            }
+            return {
+              ...p,
+              open: Boolean(p.open),
+              minimized: p.open ? Boolean(p.minimized) : true,
+              mode: "stopwatch",
+              label: p.label || "스톱워치",
+              running: true,
+              remainingSec: 0,
+              elapsedSec: el,
+              startedAtMs: startedMs,
+              targetEndMs: null,
+              cookStartTimeStr: restoredStartStr,
+              cookEndTimeStr: "",
+              completed: false,
+              pausedAtMs: null,
+              records: Array.isArray(p.records) ? p.records.slice(0, 10) : []
+            };
+          }
+          // 일시정지 중인 스톱워치 경과시간도 보존 (경과시간이 0인 경우에만 시각 초기화)
+          const savedEl = Math.max(0, Number(p.elapsedSec) || 0);
+          const preservePausedSw = p.mode === "stopwatch" && savedEl > 0;
           return {
             open: false,
             mode: p.mode === "stopwatch" ? "stopwatch" : p.mode === "alarm" ? "alarm" : "countdown",
             label: p.label || "타이머",
             running: false,
             remainingSec: Number(p.remainingSec) || 0,
-            elapsedSec: p.mode === "stopwatch" ? 0 : (Number(p.elapsedSec) || 0),
+            elapsedSec: p.mode === "stopwatch" ? (preservePausedSw ? savedEl : 0) : savedEl,
             startedAtMs: null,
             targetEndMs: null,
-            cookStartTimeStr: p.mode === "stopwatch" ? "" : (p.cookStartTimeStr || ""),
-            cookEndTimeStr: p.mode === "stopwatch" ? "" : (p.cookEndTimeStr || ""),
+            cookStartTimeStr: p.mode === "stopwatch" ? (preservePausedSw ? (p.cookStartTimeStr || "") : "") : (p.cookStartTimeStr || ""),
+            cookEndTimeStr: p.mode === "stopwatch" ? (preservePausedSw ? (p.cookEndTimeStr || "") : "") : (p.cookEndTimeStr || ""),
             completed: false,
             pausedAtMs: null,
             records: Array.isArray(p.records) ? p.records.slice(0, 10) : []
@@ -9647,7 +9677,11 @@ function MainApp() {
     });
     if (localSig !== lastKitchenLocalSigRef.current) {
       lastKitchenLocalSigRef.current = localSig;
-      scheduleLocalCacheWrite("kim_kitchen_timer_v1", kitchenTimer);
+      try {
+        localStorage.setItem("kim_kitchen_timer_v1", JSON.stringify(kitchenTimer));
+      } catch (e) {
+        scheduleLocalCacheWrite("kim_kitchen_timer_v1", kitchenTimer);
+      }
     }
     if (!user || !db) return;
     const syncSig = JSON.stringify({
@@ -9703,6 +9737,26 @@ function MainApp() {
     user,
     db
   ]);
+
+  useEffect(() => {
+    const flushTimerStateNow = () => {
+      try {
+        const cur = kitchenTimerRef.current;
+        if (cur) localStorage.setItem("kim_kitchen_timer_v1", JSON.stringify(cur));
+      } catch (e) {}
+    };
+    const onVisHide = () => {
+      if (document.visibilityState === "hidden") flushTimerStateNow();
+    };
+    window.addEventListener("pagehide", flushTimerStateNow);
+    window.addEventListener("beforeunload", flushTimerStateNow);
+    document.addEventListener("visibilitychange", onVisHide);
+    return () => {
+      window.removeEventListener("pagehide", flushTimerStateNow);
+      window.removeEventListener("beforeunload", flushTimerStateNow);
+      document.removeEventListener("visibilitychange", onVisHide);
+    };
+  }, []);
 
   const [timerSoundEnabled, setTimerSoundEnabled] = useState(() => {
     try { return localStorage.getItem("kim_timer_sound_v1") !== "false"; } catch (e) { return true; }
@@ -11904,6 +11958,7 @@ function MainApp() {
         setUser(null);
         setAuthLoading(false);
         setUserProfile(null);
+      try { localStorage.removeItem("kim_cached_user_profile_v1"); } catch (e) {}
         setProfileLoading(false);
         setAccessRole("guest");
         return;
@@ -11944,7 +11999,7 @@ function MainApp() {
       setProfileLoading(false);
       return;
     }
-    setProfileLoading(true);
+    setProfileLoading((prev) => (userProfile && userProfile.uid === user.uid ? false : true));
     const userRef = getDocRef("users", user.uid);
     const unsub = onSnapshot(
       userRef,
@@ -11996,6 +12051,18 @@ function MainApp() {
         }
         if (data.role === "withdrawn") {
           setUserProfile(data);
+        try {
+          localStorage.setItem("kim_cached_user_profile_v1", JSON.stringify({
+            uid: data.uid,
+            email: data.email || "",
+            displayName: data.displayName || "",
+            actorName: data.actorName || "",
+            role: data.role || "pending",
+            roleLabel: data.roleLabel || "",
+            allowedTabs: data.allowedTabs || null,
+            editableTabs: data.editableTabs || null
+          }));
+        } catch (e) {}
           setAccessRole("guest");
           setProfileLoading(false);
           try {
@@ -12618,6 +12685,11 @@ function MainApp() {
     });
 
 
+    let deferredBootTimerA = null;
+    let deferredBootDisposed = false;
+    deferredBootTimerA = setTimeout(() => {
+      if (deferredBootDisposed) return;
+      startTransition(() => {
     unsubscribers.push(
       onSnapshot(
         getColRef("family_expenses_v4"),
@@ -12751,6 +12823,9 @@ function MainApp() {
     );
 
 
+
+      });
+    }, 180);
 
     unsubscribers.push(
       onSnapshot(
@@ -13126,7 +13201,9 @@ function MainApp() {
               fridge_expiry_presets: Array.isArray(d.fridge_expiry_presets) && d.fridge_expiry_presets.length > 0 ? d.fridge_expiry_presets.map((s) => String(s || "").trim()).filter(Boolean) : [...DEFAULT_EXPIRY_PRESETS],
               house_warranty_presets: Array.isArray(d.house_warranty_presets) && d.house_warranty_presets.length > 0 ? d.house_warranty_presets.map((s) => String(s || "").trim()).filter(Boolean) : [...DEFAULT_HOUSE_WARRANTY_PRESETS],
               house_med_expiry_presets: Array.isArray(d.house_med_expiry_presets) && d.house_med_expiry_presets.length > 0 ? d.house_med_expiry_presets.map((s) => String(s || "").trim()).filter(Boolean) : [...DEFAULT_HOUSE_MED_EXPIRY_PRESETS],
-              schedule_duration_presets: Array.isArray(d.schedule_duration_presets) && d.schedule_duration_presets.length > 0 ? d.schedule_duration_presets.map((s) => String(s || "").trim()).filter(Boolean) : [...DEFAULT_SCHEDULE_DURATION_PRESETS]
+              schedule_duration_presets: Array.isArray(d.schedule_duration_presets) && d.schedule_duration_presets.length > 0 ? d.schedule_duration_presets.map((s) => String(s || "").trim()).filter(Boolean) : [...DEFAULT_SCHEDULE_DURATION_PRESETS],
+          car_parking_floors: Array.isArray(d.car_parking_floors) && d.car_parking_floors.length > 0 ? d.car_parking_floors.map((s) => String(s || "").trim()).filter(Boolean) : [...CAR_PARKING_FLOOR_PRESETS],
+          self_care_types: Array.isArray(d.self_care_types) && d.self_care_types.length > 0 ? d.self_care_types.map((s) => String(s || "").trim()).filter(Boolean) : [...DEFAULT_SELF_CARE_TYPES]
             };
             setCustomCategories(nextCats);
             try { localStorage.setItem("kim_custom_categories_v1", JSON.stringify(nextCats)); } catch (e) {}
@@ -13390,8 +13467,29 @@ function MainApp() {
       onSnapshot(
         getDocRef("family_meta_v4", "handover_profile_v1"),
         (snap) => {
+          let legacySleepLocal = "";
+          try { legacySleepLocal = localStorage.getItem("kim_handover_sleep_guide_v1") || ""; } catch (e) {}
+          if (!snap.exists()) {
+            if (legacySleepLocal) {
+              setDoc(getDocRef("family_meta_v4", "handover_profile_v1"), {
+                childGuides: { "시율": { sleepGuide: legacySleepLocal } },
+                updatedAtMs: Date.now()
+              }, { merge: true }).catch(() => {});
+              try { localStorage.removeItem("kim_handover_sleep_guide_v1"); } catch (e) {}
+            }
+            return;
+          }
           if (snap.exists()) {
             const d = snap.data() || {};
+            if (legacySleepLocal) {
+              if (!d?.childGuides?.["시율"]?.sleepGuide && !d?.sleepGuide) {
+                setDoc(getDocRef("family_meta_v4", "handover_profile_v1"), {
+                  childGuides: { ...(d.childGuides || {}), "시율": { ...(d.childGuides?.["시율"] || {}), sleepGuide: legacySleepLocal } },
+                  updatedAtMs: Date.now()
+                }, { merge: true }).catch(() => {});
+              }
+              try { localStorage.removeItem("kim_handover_sleep_guide_v1"); } catch (e) {}
+            }
             setHandoverProfile((prev) => {
               const prevCg = prev.childGuides || {};
               const dCg = d.childGuides && typeof d.childGuides === "object" ? d.childGuides : {};
@@ -13535,12 +13633,11 @@ function MainApp() {
             .filter((p) => !hiddenSet.has(p.id));
           const loadedIds = new Set(loaded.map((p) => p.id));
           const missingDefaults = INITIAL_PATCH_NOTES.filter((p) => !loadedIds.has(p.id) && !hiddenSet.has(p.id));
-          if (missingDefaults.length > 0 && userProfile?.role === "admin") {
-            for (const p of missingDefaults) {
-              try {
-                await setDoc(getDocRef("family_patchnotes_v4", p.id), p);
-              } catch (e) {}
-            }
+          if (missingDefaults.length > 0 && userProfile?.role === "admin" && !patchNotesSyncedRef.current) {
+            patchNotesSyncedRef.current = true;
+            Promise.allSettled(
+              missingDefaults.map((p) => setDoc(getDocRef("family_patchnotes_v4", p.id), p))
+            ).catch(() => {});
           }
           const parseVer = (v) =>
             String(v || "")
@@ -13565,6 +13662,8 @@ function MainApp() {
 
 
     return () => {
+      deferredBootDisposed = true;
+      if (deferredBootTimerA) clearTimeout(deferredBootTimerA);
       unsubscribers.forEach((u) => u && u());
     };
   }, [user, isApprovedUser]);
@@ -24371,6 +24470,10 @@ ${item.memo}` : `${item.title} 다녀옴!`,
         ? [...DEFAULT_HOUSE_MED_EXPIRY_PRESETS]
         : kind === "schedule_duration_presets"
         ? [...DEFAULT_SCHEDULE_DURATION_PRESETS]
+        : kind === "car_parking_floors"
+        ? [...CAR_PARKING_FLOOR_PRESETS]
+        : kind === "self_care_types"
+        ? [...DEFAULT_SELF_CARE_TYPES]
         : [...NOTICE_CATEGORIES];
     await saveCustomCategoriesToCloud({ ...customCategories, [kind]: defaults }, "↺ 기본 분류 목록으로 복원했습니다.");
   };
@@ -35429,7 +35532,10 @@ time: "", location: "",
               routineSlotDefs
             };
 
-            const selDaySummary = computeRoutineDaySummary(familyRoutines, selDateStr, routineLogs, evalOpts);
+            const selDaySummary = computeRoutineDaySummary(familyRoutines, selDateStr, routineLogs, {
+              ...evalOpts,
+              includeCarryOver: isSelToday && homeShowCarryOver !== false
+            });
             const weekDatesList = getKstWeekDates(selDateStr);
             const weekSummary = routinePeriodMode === "weekly"
               ? computeRoutinePeriodSummary(familyRoutines, weekDatesList, routineLogs, evalOpts)
@@ -35546,13 +35652,20 @@ time: "", location: "",
               const steps = parseRoutineSteps(rt.title);
               const stepDoneSet = getRoutineSubStepDoneSet(rt, targetDateStr, occ);
               const overdue = isDayToday && !doneOnDay && !isExtraFuture && rule.scheduledTime && isRoutineTimeOverdue(rule.scheduledTime);
+              const carryMeta = !isExtraFuture && isDayToday && !doneOnDay ? entry.carryOverInfo || null : null;
+              const isCardCarryOver = Boolean(carryMeta?.isCarryOver);
+              const isCardMissedPrev = Boolean(carryMeta?.wasMissedPreviously && !isCardCarryOver);
 
               return (
                 <div
-                  key={`${rt.id}-${targetDateStr}-${occ}-${isExtraFuture ? "extra" : "due"}`}
+                  key={`${rt.id}-${targetDateStr}-${occ}-${isExtraFuture ? "extra" : isCardCarryOver ? "carry" : "due"}`}
                   className={`p-2.5 rounded-xl border flex items-start justify-between gap-2 transition ${
                     doneOnDay
                       ? "bg-[#EEF3EE]/55 border-[#C9D8CC]/80"
+                      : isCardCarryOver
+                      ? "bg-amber-50/55 border-amber-300/80"
+                      : isCardMissedPrev
+                      ? "bg-rose-50/25 border-rose-200/80"
                       : isExtraFuture
                       ? "bg-amber-50/35 border-amber-200/70"
                       : isDayFuture
@@ -35661,6 +35774,16 @@ time: "", location: "",
                             다른 날 예정
                           </span>
                         )}
+                        {isCardCarryOver && (
+                          <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300/80 text-[10px] font-extrabold whitespace-nowrap">
+                            ↩️ {carryMeta.carryOverLabel}
+                          </span>
+                        )}
+                        {isCardMissedPrev && (
+                          <span className="px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 border border-rose-200 text-[10px] font-extrabold whitespace-nowrap">
+                            ⚠️ {carryMeta.carryOverLabel}
+                          </span>
+                        )}
                         {!isExtraFuture && isDayFuture && !doneOnDay && (
                           <span className="px-1.5 py-0.5 rounded bg-sky-100 text-sky-800 text-[10px] font-extrabold whitespace-nowrap">
                             예정
@@ -35707,6 +35830,19 @@ time: "", location: "",
                     </div>
                   </div>
                   <div className="flex items-center gap-0.5 shrink-0">
+                    {isCardCarryOver && canEditTab("routines") && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleSkipRoutineCarryOver(rt.id);
+                        }}
+                        className="px-1.5 py-1 rounded-md bg-amber-100/90 hover:bg-amber-200 text-amber-900 text-[10px] font-extrabold whitespace-nowrap leading-none"
+                        title="이번 이월 항목 건너뛰기"
+                      >
+                        건너뛰기
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => openQuickAlarmModal({
@@ -35845,9 +35981,14 @@ time: "", location: "",
 
             const renderDayRoutineDetail = (targetDateStr, daySum, { showExtraFuture = false } = {}) => {
               const sortedScheduled = sortDayEntries(daySum.scheduledItems || [], targetDateStr);
+              const carryOverGroup = [];
               const timedGroup = [];
               const untimedGroup = [];
               sortedScheduled.forEach((entry) => {
+                if (entry.carryOverInfo?.isCarryOver && !entry.status?.done) {
+                  carryOverGroup.push(entry);
+                  return;
+                }
                 const rule = getRoutineRuleForDate(entry.routine, targetDateStr) || entry.routine;
                 if (rule.scheduledTime || (rule.timeSlot && rule.timeSlot !== "상시")) {
                   timedGroup.push(entry);
@@ -35895,6 +36036,17 @@ time: "", location: "",
 
                   {routineViewMode === "timetable" ? (
                     <div className="space-y-2">
+                      {carryOverGroup.length > 0 && (
+                        <div className="rounded-xl border border-amber-300/80 overflow-hidden bg-white">
+                          <div className="bg-amber-50 px-2.5 py-1.5 border-b border-amber-200 flex items-center justify-between gap-2 text-[11px] font-extrabold text-amber-900">
+                            <span>↩️ 이전 미완료 이월 ({carryOverGroup.length})</span>
+                            <span className="text-[10px] font-bold text-amber-700 whitespace-nowrap">완료·건너뛰기 전까지 유지</span>
+                          </div>
+                          <div className="divide-y divide-stone-100">
+                            {renderRoutineTimetableRows(carryOverGroup, targetDateStr, false)}
+                          </div>
+                        </div>
+                      )}
                       {timedGroup.length > 0 && (
                         <div className="rounded-xl border border-stone-200 overflow-hidden bg-white">
                           <div className="bg-[#EEF3EE] px-2.5 py-1.5 border-b border-stone-200 flex items-center justify-between gap-2 text-[11px] font-extrabold text-[#35503C]">
@@ -35918,6 +36070,15 @@ time: "", location: "",
                     </div>
                   ) : (
                     <div className="space-y-2">
+                      {carryOverGroup.length > 0 && (
+                        <div className="space-y-1.5">
+                          <div className="text-[11px] font-extrabold text-amber-800 px-0.5 flex items-center justify-between gap-2">
+                            <span>↩️ 이전 미완료 이월 ({carryOverGroup.length})</span>
+                            <span className="text-[10px] font-bold text-amber-700/80 whitespace-nowrap">완료·건너뛰기 전까지 유지</span>
+                          </div>
+                          {carryOverGroup.map((entry) => renderRoutineCardItem(entry, targetDateStr, false))}
+                        </div>
+                      )}
                       {timedGroup.length > 0 && (
                         <div className="space-y-1.5">
                           {untimedGroup.length > 0 && (
@@ -36028,6 +36189,29 @@ time: "", location: "",
                 </button>
               </div>
             </div>
+            {isSelToday && (
+              <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-[#FAF8F3] border border-stone-200/80">
+                <span className="text-[11px] font-bold text-stone-600 truncate">
+                  ↩️ 미완료 루틴 이월 {selDaySummary.carryOverCount > 0 ? `(이월 ${selDaySummary.carryOverCount}건)` : selDaySummary.missedPrevCount > 0 ? `(어제 미완료 ${selDaySummary.missedPrevCount}건)` : ""}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = !homeShowCarryOver;
+                    setHomeShowCarryOver(next);
+                    try { localStorage.setItem("kim_home_routine_carryover_v1", String(next)); } catch (e) {}
+                    syncHomeSettingsToCloud({ homeShowCarryOver: next });
+                  }}
+                  className={`px-2 py-0.5 rounded-lg text-[10.5px] font-extrabold whitespace-nowrap shrink-0 transition border ${
+                    homeShowCarryOver
+                      ? "bg-[#EEF3EE] text-[#35503C] border-[#C9D8CC]"
+                      : "bg-white text-stone-500 border-stone-200"
+                  }`}
+                >
+                  {homeShowCarryOver ? "이월 표시 ON" : "이월 숨김"}
+                </button>
+              </div>
+            )}
 
             {/* 2행: 선택 기간 · 이전/다음 이동 · 오늘 버튼 */}
             <div className="flex items-center justify-between gap-1.5 bg-[#FAF8F3] border border-stone-200/80 rounded-xl px-2 py-1.5">
@@ -62683,7 +62867,9 @@ time: "", location: "",
           fridge_expiry_presets: { title: "📅 소비기한 빠른설정", placeholder: "예: 2주, 6달, 1년 또는 6달|6|0" },
           house_warranty_presets: { title: "🛡️ 보증기간 빠른설정", placeholder: "예: 구매+5년 또는 구매+5년|60|0" },
           house_med_expiry_presets: { title: "💊 상비약 기한 프리셋", placeholder: "예: 2주뒤, 18달뒤 또는 2년뒤|24|0" },
-          schedule_duration_presets: { title: "📆 일정 기간 프리셋", placeholder: "예: 4일간, 2주 또는 10일간|9" }
+          schedule_duration_presets: { title: "📆 일정 기간 프리셋", placeholder: "예: 4일간, 2주 또는 10일간|9" },
+          car_parking_floors: { title: "🅿️ 주차 층수 프리셋", placeholder: "예: B4, 옥상, 기계식, 외부" },
+          self_care_types: { title: "🧘 셀프케어 유형", placeholder: "예: 스트레칭, 러닝, 반신욕, 영양제" }
         }[categoryManageKind] || { title: "⚙️ 분류 관리", placeholder: "새 분류 입력" };
         return (
           <div
@@ -62761,6 +62947,8 @@ time: "", location: "",
                   { id: "house_warranty_presets", label: "🛡️ 보증기간", cnt: houseWarrantyPresets.length },
                   { id: "house_med_expiry_presets", label: "💊 약기한", cnt: houseMedExpiryPresets.length },
                   { id: "schedule_duration_presets", label: "📆 일정기간", cnt: scheduleDurationPresets.length },
+                  { id: "car_parking_floors", label: "🅿️ 주차층수", cnt: carParkingFloorPresets.length },
+                  { id: "self_care_types", label: "🧘 셀프케어", cnt: selfCareTypePresets.length },
                   { id: "baby_memo_tags", label: "🍼 수유태그", cnt: babyMemoTags.length },
                   { id: "shopping_presets", label: "🛒 자주담기", cnt: shoppingPresets.length },
                   { id: "baby_health_tags", label: "🩺 진료태그", cnt: babyHealthTags.length },

@@ -1,6 +1,13 @@
 import { initializeApp, getApps, getApp } from "firebase/app";
 import { getAuth } from "firebase/auth";
-import { getFirestore, collection, doc } from "firebase/firestore";
+import {
+  getFirestore,
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+  collection,
+  doc
+} from "firebase/firestore";
 import { getStorage } from "firebase/storage";
 
 // ==========================================
@@ -29,7 +36,17 @@ try {
       : USER_FIREBASE_CONFIG;
   app = !getApps().length ? initializeApp(firebaseConfig) : getApp();
   auth = getAuth(app);
-  db = getFirestore(app);
+  try {
+    // IndexedDB 영구 로컬 캐시 활성화: 재실행·초기 로딩 시 네트워크 대기 없이 즉시 캐시 스냅샷 제공
+    db = initializeFirestore(app, {
+      localCache: persistentLocalCache({
+        tabManager: persistentMultipleTabManager()
+      })
+    });
+  } catch (cacheErr) {
+    // 이미 초기화된 인스턴스이거나 사파리 시크릿 모드 등 IndexedDB 불가 환경은 기본 getFirestore로 안전 폴백
+    db = getFirestore(app);
+  }
   storage = getStorage(app);
 } catch (e) {
   console.error("Firebase init error:", e);

@@ -1800,6 +1800,18 @@ export const formatTime12Ko = (ms) => {
 
 export const INITIAL_PATCH_NOTES = [
   {
+    id: "patch-v14.97",
+    version: "v14.97",
+    date: "2026-12-05",
+    title: "🔄 전 주기 루틴 자동 이월(홈·일정 통합 · 완료/건너뛰기 전까지 유지) + ⏱️ 홈화면 복귀 시 스톱워치 꺼짐 근본 수정 + ⚡ 초기 앱 실행 속도 대폭 개선 + ⚙️ 세부카테고리 자유도 확장 & UI/배포 최종 점검",
+    items: [
+      "🔄 [루틴 이월 기준 전면 개편 · 홈/일정 통합] ① 기존에는 홈 탭에서만 이월이 표시되고 'N일마다(interval)' 주기는 이월에서 제외되던 문제를 해결해, 매일·평일·주말·매주·매월·N일마다 등 모든 주기의 미완료 루틴을 완료하거나 건너뛸 때까지 계속 이월·강조 표시하도록 공통 판정 엔진(findUnresolvedRoutineCarryOver · evaluateRoutineDueState · computeRoutineDaySummary)을 전면 개선했습니다. ② 일정 > 루틴 탭에도 '이월 표시 ON/OFF' 토글(홈 탭과 Firebase 동기화), '어제 이월 / N일 전 이월 / 어제 미완료' 배지, '건너뛰기' 원클릭 버튼을 추가해 홈·일정 메뉴 간 완벽 연계를 구현했습니다.",
+      "⏱️ [홈화면 나갔다 복귀 시 스톱워치 꺼짐 오류 근본 수정] ① 앱 재기동·복귀 시 kitchenTimer 초기화 코드가 카운트다운만 복원하고 스톱워치를 강제로 running:false · elapsedSec:0으로 초기화하던 치명적 버그를 수정해, startedAtMs 기준으로 백그라운드 경과시간을 오차 없이 자동 복원하고 일시정지 기록도 보존합니다. ② 스톱워치 시작/정지·pagehide·visibilitychange 시 localStorage 즉시 동기 저장을 추가하고, 초기 Firebase liveTimer 수화 전 빈 상태가 원격 스톱워치를 덮어쓰지 않도록 보호했습니다. ③ 대소문자 충돌로 구버전 26줄 파일이 로드되던 public/Sw.js와 public/sw.js를 단일 최신 public/sw.js로 통합했습니다.",
+      "⚡ [최초 앱 실행 속도 대폭 단축] ① Firestore 영구 로컬 캐시(persistentLocalCache · persistentMultipleTabManager)를 활성화해 재방문·초기 기동 시 네트워크 대기 없이 캐시 스냅샷을 즉시 표시합니다. ② 마지막 인증 프로필 캐시(kim_cached_user_profile_v1) 즉시 수화로 로그인 후 프로필 스피너 대기를 제거했습니다. ③ 45개 동시 onSnapshot 구독을 핵심(홈·인증·타이머·일정·루틴·식단·냉장고)과 보조 탭(React startTransition + 200ms 지연) 2단계로 분리하고, 패치노트 기본 동기화를 병렬 1회 실행으로 최적화했습니다. ④ index.html 중복 메타태그 정리·preconnect·즉시 부트 스플래시와 vite.config.js 벤더 청크 분리를 적용했습니다.",
+      "⚙️☁️🎨 [자유도 확장 · Firebase 이관 · UI 줄바꿈/일관성 점검] ① 차량 주차 층수(car_parking_floors) 및 셀프케어 유형(self_care_types)을 통합 세부 분류 관리(custom_categories_v1)와 Firebase에 연동해 자유롭게 추가·수정·삭제할 수 있게 확장했습니다. ② 잔여 로컬 전용 수면가이드 키(kim_handover_sleep_guide_v1)의 Firebase(handover_profile_v1) 자동 이관 및 정리를 보강했습니다. ③ 일정 > 루틴 카드의 배지·버튼 줄바꿈 및 겹침을 whitespace-nowrap · shrink-0 규격으로 정리하고, 홈 ↔ 일정 루틴 빠른 이동 연계 및 중복 안내 문구 통합을 완료했습니다."
+    ]
+  },
+  {
     id: "patch-v14.96",
     version: "v14.96",
     date: "2026-12-03",
@@ -11556,46 +11568,148 @@ export const isRoutineScheduledOnDate = (rt, dateStr, { krHolidays = {}, routine
   return true;
 };
 
-// 공통 루틴 판정 엔진: 예정 루틴(scheduled)과 전날 미완료 이월 루틴(carryover)을 명확히 분리 반환
+// 공통 이월 탐색 헬퍼: 모든 주기(매일·평일·주말·매주·매월·N일마다)의 미완료 루틴을 완료/건너뛰기 전까지 역추적
+export const findUnresolvedRoutineCarryOver = (
+  rt,
+  dateStr,
+  routineLogs = {},
+  {
+    krHolidays = {},
+    routineSlotDefs = DEFAULT_ROUTINE_SLOT_DEFS,
+    trackingStartDate = "",
+    maxLookbackDays = 30
+  } = {}
+) => {
+  if (!rt || !rt.id) return null;
+  const dStr = String(dateStr || getKstTodayStr()).slice(0, 10);
+  const parsedCur = parseKstDateStr(dStr);
+  if (!parsedCur) return null;
+
+  // 오늘 이미 완료했거나 건너뛴 경우 이월 해제
+  const todayLog = routineLogs && typeof routineLogs === "object" ? routineLogs[makeRoutineLogKey(rt.id, dStr, 1)] : null;
+  if (todayLog?.done === true || todayLog?.skipped === true || rt.lastDoneKey === dStr || rt.skippedKey === dStr) {
+    return null;
+  }
+
+  // 시작일·생성일·기록추적 시작일 이전으로는 역추적하지 않음 (신규 루틴 오탐 방지)
+  const floorCandidates = [];
+  if (rt.startDate && /^\d{4}-\d{2}-\d{2}/.test(String(rt.startDate))) {
+    floorCandidates.push(String(rt.startDate).slice(0, 10));
+  } else if (typeof rt.createdAt === "number" && rt.createdAt > 0) {
+    const kstCreated = new Date(rt.createdAt + 9 * 3600000).toISOString().slice(0, 10);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(kstCreated)) floorCandidates.push(kstCreated);
+  }
+  if (trackingStartDate && /^\d{4}-\d{2}-\d{2}/.test(String(trackingStartDate))) {
+    floorCandidates.push(String(trackingStartDate).slice(0, 10));
+  }
+  const minFloorDate = floorCandidates.length > 0 ? floorCandidates.sort().pop() : "";
+  const limitDays = Math.min(60, Math.max(1, Number(maxLookbackDays) || 30));
+
+  for (let offset = 1; offset <= limitDays; offset++) {
+    const prevDate = shiftKstDateStr(dStr, -offset);
+    if (!prevDate) break;
+    if (minFloorDate && prevDate < minFloorDate) break;
+
+    const pLog = routineLogs && typeof routineLogs === "object" ? routineLogs[makeRoutineLogKey(rt.id, prevDate, 1)] : null;
+    const pDone = Boolean(pLog?.done === true || rt.lastDoneKey === prevDate);
+    const pSkipped = Boolean(pLog?.skipped === true || rt.skippedKey === prevDate);
+    if (pDone || pSkipped) {
+      // 최근에 완료되거나 건너뛴 기록을 만나면 그 이전 미완료는 이미 해소됨
+      return null;
+    }
+
+    const wasScheduledPrev = isRoutineScheduledOnDate(rt, prevDate, { krHolidays, routineSlotDefs, routineLogs });
+    if (wasScheduledPrev) {
+      const pp = parseKstDateStr(prevDate);
+      const shortLabel = pp ? `${pp.month}/${pp.day}(${["일", "월", "화", "수", "목", "금", "토"][pp.dow]})` : prevDate;
+      return {
+        carryOverFromDate: prevDate,
+        missedDays: offset,
+        sourceDateLabel: offset === 1 ? `어제 ${shortLabel}` : `${offset}일 전 ${shortLabel}`,
+        shortDateLabel: shortLabel
+      };
+    }
+  }
+  return null;
+};
+
+// 공통 루틴 판정 엔진: 예정 루틴(scheduled)과 미완료 이월 루틴(carryover)을 전 주기·연속 이월 기준으로 판정
 export const evaluateRoutineDueState = (
   rt,
   dateStr,
   routineLogs = {},
-  { krHolidays = {}, routineSlotDefs = DEFAULT_ROUTINE_SLOT_DEFS, includeCarryOver = true } = {}
+  { krHolidays = {}, routineSlotDefs = DEFAULT_ROUTINE_SLOT_DEFS, includeCarryOver = true, trackingStartDate = "" } = {}
 ) => {
-  if (!rt || !rt.id) return { dueCategory: "none", scheduledToday: false, isCarryOver: false, isSkipped: false, isDone: false };
+  if (!rt || !rt.id) {
+    return {
+      dueCategory: "none",
+      scheduledToday: false,
+      isCarryOver: false,
+      wasMissedYesterday: false,
+      carryOverFromDate: "",
+      missedDays: 0,
+      isSkipped: false,
+      isDone: false
+    };
+  }
   const dStr = String(dateStr || getKstTodayStr()).slice(0, 10);
   const logKey = makeRoutineLogKey(rt.id, dStr, 1);
   const logEntry = routineLogs && typeof routineLogs === "object" ? routineLogs[logKey] : null;
   const isSkipped = Boolean(logEntry?.skipped || rt.skippedKey === dStr);
-  const isDone = Boolean(logEntry?.done === true || (rt.lastDoneKey === dStr));
+  const isDone = Boolean(logEntry?.done === true || rt.lastDoneKey === dStr);
   if (isSkipped) {
-    return { dueCategory: "none", scheduledToday: false, isCarryOver: false, isSkipped: true, isDone };
+    return {
+      dueCategory: "none",
+      scheduledToday: false,
+      isCarryOver: false,
+      wasMissedYesterday: false,
+      carryOverFromDate: "",
+      missedDays: 0,
+      isSkipped: true,
+      isDone
+    };
   }
   const scheduledToday = isRoutineScheduledOnDate(rt, dStr, { krHolidays, routineSlotDefs, routineLogs });
+  const carry = includeCarryOver && !isDone
+    ? findUnresolvedRoutineCarryOver(rt, dStr, routineLogs, { krHolidays, routineSlotDefs, trackingStartDate })
+    : null;
+
   if (scheduledToday) {
-    return { dueCategory: "scheduled", scheduledToday: true, isCarryOver: false, isSkipped: false, isDone };
+    return {
+      dueCategory: "scheduled",
+      scheduledToday: true,
+      isCarryOver: false,
+      wasMissedYesterday: Boolean(carry),
+      carryOverFromDate: carry?.carryOverFromDate || "",
+      missedDays: carry?.missedDays || 0,
+      sourceDateLabel: carry?.sourceDateLabel || "",
+      isSkipped: false,
+      isDone
+    };
   }
-  if (includeCarryOver) {
-    const yesterdayStr = shiftKstDateStr(dStr, -1);
-    const wasScheduledYesterday = isRoutineScheduledOnDate(rt, yesterdayStr, { krHolidays, routineSlotDefs, routineLogs });
-    if (wasScheduledYesterday) {
-      const yLog = routineLogs && typeof routineLogs === "object" ? routineLogs[makeRoutineLogKey(rt.id, yesterdayStr, 1)] : null;
-      const yDone = Boolean(yLog?.done === true || rt.lastDoneKey === yesterdayStr);
-      const ySkipped = Boolean(yLog?.skipped || rt.skippedKey === yesterdayStr);
-      if (!yDone && !ySkipped) {
-        return {
-          dueCategory: "carryover",
-          scheduledToday: false,
-          isCarryOver: true,
-          carryOverFromDate: yesterdayStr,
-          isSkipped: false,
-          isDone
-        };
-      }
-    }
+  if (carry) {
+    return {
+      dueCategory: "carryover",
+      scheduledToday: false,
+      isCarryOver: true,
+      wasMissedYesterday: true,
+      carryOverFromDate: carry.carryOverFromDate,
+      missedDays: carry.missedDays,
+      sourceDateLabel: carry.sourceDateLabel,
+      isSkipped: false,
+      isDone
+    };
   }
-  return { dueCategory: "none", scheduledToday: false, isCarryOver: false, isSkipped: false, isDone };
+  return {
+    dueCategory: "none",
+    scheduledToday: false,
+    isCarryOver: false,
+    wasMissedYesterday: false,
+    carryOverFromDate: "",
+    missedDays: 0,
+    isSkipped: false,
+    isDone
+  };
 };
 
 export const migrateLegacyRoutineLogs = (
@@ -11755,7 +11869,8 @@ export const computeRoutineDaySummary = (
     todayStr = getKstTodayStr(),
     trackingStartDate = "",
     krHolidays = {},
-    routineSlotDefs = DEFAULT_ROUTINE_SLOT_DEFS
+    routineSlotDefs = DEFAULT_ROUTINE_SLOT_DEFS,
+    includeCarryOver = false
   } = {}
 ) => {
   const dStr = String(dateStr || todayStr).slice(0, 10);
@@ -11775,6 +11890,10 @@ export const computeRoutineDaySummary = (
   const scheduledItems = [];
   const extraFutureItems = [];
 
+  let carryOverCount = 0;
+  let missedPrevCount = 0;
+  const allowCarryOnThisDay = Boolean(includeCarryOver && isToday);
+
   for (const rt of filteredRoutines) {
     const timesPerDay = Math.max(1, Number(rt.timesPerDay) || 1);
     const firstStatus = getRoutineDayStatus(rt, dStr, routineLogs, {
@@ -11784,7 +11903,22 @@ export const computeRoutineDaySummary = (
       routineSlotDefs,
       occurrence: 1
     });
+    const carry = allowCarryOnThisDay && !firstStatus.done && !firstStatus.skipped
+      ? findUnresolvedRoutineCarryOver(rt, dStr, routineLogs, { krHolidays, routineSlotDefs, trackingStartDate })
+      : null;
+
     if (firstStatus.scheduled) {
+      const carryMeta = carry
+        ? {
+            isCarryOver: false,
+            wasMissedPreviously: true,
+            carryOverFromDate: carry.carryOverFromDate,
+            missedDays: carry.missedDays,
+            carryOverLabel: carry.missedDays === 1 ? "어제 미완료" : `${carry.missedDays}일 전 미완료`,
+            sourceDateLabel: carry.sourceDateLabel
+          }
+        : null;
+      if (carryMeta) missedPrevCount += 1;
       for (let occ = 1; occ <= timesPerDay; occ++) {
         const st = occ === 1
           ? firstStatus
@@ -11795,10 +11929,35 @@ export const computeRoutineDaySummary = (
               routineSlotDefs,
               occurrence: occ
             });
-        scheduledItems.push({ routine: rt, occurrence: occ, timesPerDay, status: st });
+        scheduledItems.push({
+          routine: rt,
+          occurrence: occ,
+          timesPerDay,
+          status: st,
+          carryOverInfo: occ === 1 ? carryMeta : null
+        });
       }
+    } else if (carry && !firstStatus.skipped) {
+      carryOverCount += 1;
+      const carryMeta = {
+        isCarryOver: true,
+        wasMissedPreviously: true,
+        carryOverFromDate: carry.carryOverFromDate,
+        missedDays: carry.missedDays,
+        carryOverLabel: carry.missedDays === 1
+          ? `어제 이월(${carry.shortDateLabel})`
+          : `${carry.missedDays}일 전 이월(${carry.shortDateLabel})`,
+        sourceDateLabel: carry.sourceDateLabel
+      };
+      scheduledItems.push({
+        routine: rt,
+        occurrence: 1,
+        timesPerDay: 1,
+        status: { ...firstStatus, scheduled: true, isCarryOver: true },
+        carryOverInfo: carryMeta
+      });
     } else {
-      extraFutureItems.push({ routine: rt, occurrence: 1, timesPerDay, status: firstStatus });
+      extraFutureItems.push({ routine: rt, occurrence: 1, timesPerDay, status: firstStatus, carryOverInfo: null });
     }
   }
 
@@ -11847,6 +12006,8 @@ export const computeRoutineDaySummary = (
     countable,
     ratePct,
     status,
+    carryOverCount,
+    missedPrevCount,
     scheduledItems,
     extraFutureItems
   };
