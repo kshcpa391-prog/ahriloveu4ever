@@ -73719,7 +73719,13 @@ time: "", location: "",
                   </div>
 
                   <div className="grid grid-cols-[92px_1fr_1fr] items-center py-2.5 px-2 bg-[#FAF8F3]/50">
-                    <div className="text-left text-[11px] font-extrabold text-stone-600 whitespace-nowrap">🌙 최장 수면</div>
+                    <div className="text-left text-[11px] font-extrabold text-stone-600 whitespace-nowrap">🌙 일별최장평균</div>
+                    <div className="font-black text-stone-900">{fmtHm(sm?.avgDailyMaxSleepMin)}</div>
+                    <div className="font-black text-[#35503C]">{fmtHm(sy?.avgDailyMaxSleepMin)}</div>
+                  </div>
+
+                  <div className="grid grid-cols-[92px_1fr_1fr] items-center py-2.5 px-2">
+                    <div className="text-left text-[11px] font-extrabold text-stone-600 whitespace-nowrap">🌙 주간최장수면</div>
                     <div className="min-w-0">
                       <div className="font-black text-stone-900">{fmtHm(sm?.maxSleepMin)}</div>
                       {sm?.maxSleepSubType && <div className="text-[10px] font-semibold text-stone-400 truncate">{sm.maxSleepSubType}</div>}
@@ -73730,7 +73736,7 @@ time: "", location: "",
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-[92px_1fr_1fr] items-center py-2.5 px-2">
+                  <div className="grid grid-cols-[92px_1fr_1fr] items-center py-2.5 px-2 bg-[#FAF8F3]/50">
                     <div className="text-left text-[11px] font-extrabold text-stone-600 whitespace-nowrap">🧷 기저귀</div>
                     <div className="font-black text-stone-700">{sm?.avgDiaperCount !== null ? `${sm.avgDiaperCount}회/일` : "-"}</div>
                     <div className="font-black text-[#35503C]">{sy?.avgDiaperCount !== null ? `${sy.avgDiaperCount}회/일` : "-"}</div>

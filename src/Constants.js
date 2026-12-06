@@ -1712,7 +1712,7 @@ export const compressDataUrlForFirestore = (dataUrl, maxSide = 720, quality = 0.
   });
 
 
-export const APP_CODE_VERSION = "v15.03";
+export const APP_CODE_VERSION = "v15.04";
 
 
 export const formatRoutineTimeLabel = (hhmm) => {
@@ -1729,7 +1729,7 @@ export const isRoutineTimeOverdue = (hhmm) => {
   const cur = getKstNowParts().hhmm;
   return cur > String(hhmm).trim();
 };
-export const APP_BUILD_DATE = "2026-12-07 03:58";
+export const APP_BUILD_DATE = "2026-12-07 04:02";
 export const UI_TOKENS = {
   ivoryBg: "bg-[#FAF8F3]",
   beigeSurface: "bg-[#F3EEE4]",
@@ -1799,6 +1799,15 @@ export const formatTime12Ko = (ms) => {
 
 
 export const INITIAL_PATCH_NOTES = [
+  {
+    id: "patch-v15.04",
+    version: "v15.04",
+    date: "2026-12-07",
+    title: "🌙 시목·시율 동주수 비교에 '일별 최장수면 평균' 지표 추가",
+    items: [
+      "🌙 [일별 최장수면 평균 추가] 시목·시율 같은 주수 비교 팝업에서 주간 1회 최고 기록(주간 최장 수면)뿐만 아니라, 해당 주간 각 날짜별 최장 연속 수면시간을 평균 낸 '일별 최장 평균' 지표를 함께 비교할 수 있도록 추가했습니다."
+    ]
+  },
   {
     id: "patch-v15.03",
     version: "v15.03",
@@ -7943,13 +7952,24 @@ export const computeSiblingWeekComparison = (babyActivities = [], targetWeek = 1
     const sleepMinTotal = sleepItems.reduce((s, a) => s + (Number(a.durationMin) || 0), 0);
     let maxSleepMin = null;
     let maxSleepSubType = "";
+    const dailyMaxSleepMap = {};
     sleepItems.forEach((a) => {
       const dur = Number(a.durationMin) || 0;
-      if (dur > 0 && (maxSleepMin === null || dur > maxSleepMin)) {
-        maxSleepMin = dur;
-        maxSleepSubType = String(a.subType || "").trim();
+      if (dur > 0) {
+        if (maxSleepMin === null || dur > maxSleepMin) {
+          maxSleepMin = dur;
+          maxSleepSubType = String(a.subType || "").trim();
+        }
+        const dKey = String(a.date || "").slice(0, 10);
+        if (dKey && (!dailyMaxSleepMap[dKey] || dur > dailyMaxSleepMap[dKey])) {
+          dailyMaxSleepMap[dKey] = dur;
+        }
       }
     });
+    const dailyMaxVals = Object.values(dailyMaxSleepMap);
+    const avgDailyMaxSleepMin = dailyMaxVals.length > 0
+      ? Math.round(dailyMaxVals.reduce((s, v) => s + v, 0) / dailyMaxVals.length)
+      : null;
     const diaperTotal = matched.filter((a) => a.type === "기저귀").length;
     const sortedDates = [...daySet].sort((a, b) => b.localeCompare(a));
 
@@ -7967,6 +7987,7 @@ export const computeSiblingWeekComparison = (babyActivities = [], targetWeek = 1
       avgSleepMin: recordedDays > 0 ? Math.round(sleepMinTotal / recordedDays) : null,
       maxSleepMin,
       maxSleepSubType,
+      avgDailyMaxSleepMin,
       avgDiaperCount: recordedDays > 0 ? Number((diaperTotal / recordedDays).toFixed(1)) : null,
       latestRecordDate: sortedDates[0] || startDate
     };
