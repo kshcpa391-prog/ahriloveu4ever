@@ -1800,6 +1800,15 @@ export const formatTime12Ko = (ms) => {
 
 export const INITIAL_PATCH_NOTES = [
   {
+    id: "patch-v14.99",
+    version: "v14.99",
+    date: "2026-12-06",
+    title: "📤 공유노트 내보내기 기능 신설 (단일·전체 Markdown / 인쇄·PDF용 HTML / JSON 백업 / 클립보드 복사)",
+    items: [
+      "📤 [공유노트 단일·전체 내보내기 신설] ① 열려 있는 공유노트 상단 [📤] 버튼 또는 페이지 옵션(⋯) 메뉴에서 현재 글을 Markdown(.md) · 인쇄/PDF용 HTML(.html, 이미지·표·체크리스트 포함) · JSON(.json) 파일로 다운로드하거나 클립보드에 바로 복사할 수 있습니다. ② 공유노트 목록 화면 상단의 [📤 내보내기] 버튼으로 전체 공유노트를 목차·계층 구조가 유지된 통합 Markdown(.md) 또는 전체 백업 JSON(.json) 파일로 일괄 내보낼 수 있습니다."
+    ]
+  },
+  {
     id: "patch-v14.98",
     version: "v14.98",
     date: "2026-12-06",

@@ -7558,6 +7558,7 @@ function MainApp() {
   });
   const [pageSearchQuery, setPageSearchQuery] = useState("");
   const [pageMenuTargetId, setPageMenuTargetId] = useState(null);
+  const [pageExportModal, setPageExportModal] = useState(null);
   const [isPageModalOpen, setIsPageModalOpen] = useState(false);
   const [editingPageMeta, setEditingPageMeta] = useState(null);
   const [pageMetaForm, setPageMetaForm] = useState({ title: "", icon: "📄", parentId: null });
@@ -26577,6 +26578,157 @@ ${item.memo}` : `${item.title} 다녀옴!`,
         url: a.url || a.dataUrl || "",
         title: a.name || `${page.title || "공유노트"} 사진 ${idx + 1}`
       }));
+  };
+
+  const downloadSharedNoteFile = (content, filename, mimeType = "text/plain;charset=utf-8;") => {
+    try {
+      const blob = new Blob([content], { type: mimeType });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => { try { URL.revokeObjectURL(url); } catch (e) {} }, 1500);
+      return true;
+    } catch (e) {
+      showToast("파일 내보내기 중 오류가 발생했습니다.");
+      return false;
+    }
+  };
+
+  const buildSharedNoteMarkdown = (pg, depth = 0) => {
+    if (!pg) return "";
+    const headingPrefix = "#".repeat(Math.min(4, Math.max(1, depth + 1)));
+    const updatedStr = pg.updatedAtMs
+      ? new Date(Number(pg.updatedAtMs) + 9 * 3600000).toISOString().slice(0, 16).replace("T", " ") + " KST"
+      : "";
+    const bodyText = String(pg.noteBody || noteHtmlToPlainMarkdown(pg.noteHtml || "")).trim();
+    const blocksMd = blocksToNotionMarkdown(Array.isArray(pg.blocks) ? pg.blocks : []).trim();
+    const atts = Array.isArray(pg.attachments) ? pg.attachments.filter((a) => a && (a.url || a.dataUrl)) : [];
+    const parts = [
+      `${headingPrefix} ${pg.icon || "📄"} ${pg.title || "제목 없음"}`,
+      updatedStr ? `> 수정일시: ${updatedStr}` : ""
+    ].filter(Boolean);
+    if (bodyText) parts.push(bodyText);
+    if (blocksMd) parts.push(blocksMd);
+    if (atts.length > 0) {
+      parts.push("### 📎 첨부파일");
+      atts.forEach((a, i) => {
+        const name = a.name || `첨부파일_${i + 1}`;
+        const url = a.url || "";
+        const isImg = String(a.type || "").startsWith("image/") || /\.(png|jpe?g|gif|webp)$/i.test(name);
+        if (url && !url.startsWith("data:")) {
+          parts.push(isImg ? `![${name}](${url})` : `- [${name}](${url})`);
+        } else {
+          parts.push(`- ${name} (내장 첨부)`);
+        }
+      });
+    }
+    return parts.join("\n\n");
+  };
+
+  const buildSharedNoteHtmlDoc = (pg) => {
+    if (!pg) return "";
+    const escHtml = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    const updatedStr = pg.updatedAtMs
+      ? new Date(Number(pg.updatedAtMs) + 9 * 3600000).toISOString().slice(0, 16).replace("T", " ") + " KST"
+      : "";
+    const hasRichHtml = Boolean(String(pg.noteHtml || "").trim());
+    const bodyHtml = hasRichHtml
+      ? String(pg.noteHtml)
+      : `<div style="white-space:pre-wrap;line-height:1.7;">${escHtml(pg.noteBody || "")}</div>`;
+    const blocksMd = blocksToNotionMarkdown(Array.isArray(pg.blocks) ? pg.blocks : []).trim();
+    const blocksHtml = blocksMd
+      ? `<section style="margin-top:20px;padding-top:14px;border-top:1px solid #e7e5e4;"><pre style="white-space:pre-wrap;font-family:inherit;line-height:1.65;margin:0;">${escHtml(blocksMd)}</pre></section>`
+      : "";
+    const atts = Array.isArray(pg.attachments) ? pg.attachments.filter((a) => a && (a.url || a.dataUrl)) : [];
+    const attHtml = atts.length > 0
+      ? `<section style="margin-top:22px;padding-top:14px;border-top:1px solid #e7e5e4;"><h3 style="font-size:14px;color:#35503C;margin:0 0 10px;">📎 첨부파일 (${atts.length})</h3><div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px;">${atts.map((a, i) => {
+          const name = escHtml(a.name || `첨부_${i + 1}`);
+          const srcUrl = a.url || a.dataUrl || "";
+          const isImg = String(a.type || "").startsWith("image/") || /\.(png|jpe?g|gif|webp)$/i.test(String(a.name || "")) || srcUrl.startsWith("data:image/");
+          return isImg
+            ? `<figure style="margin:0;border:1px solid #e7e5e4;border-radius:10px;overflow:hidden;background:#fff;"><img src="${escHtml(srcUrl)}" alt="${name}" style="width:100%;max-height:220px;object-fit:contain;display:block;" /><figcaption style="padding:6px 8px;font-size:11px;color:#57534e;">${name}</figcaption></figure>`
+            : `<a href="${escHtml(srcUrl)}" target="_blank" style="display:block;padding:10px;border:1px solid #e7e5e4;border-radius:10px;background:#fff;color:#35503C;font-size:12px;text-decoration:none;">📎 ${name}</a>`;
+        }).join("")}</div></section>`
+      : "";
+    return `<!doctype html><html lang="ko"><head><meta charset="UTF-8" /><title>${escHtml(pg.title || "공유노트")}</title><style>body{font-family:-apple-system,BlinkMacSystemFont,'Apple SD Gothic Neo','Malgun Gothic',sans-serif;background:#FAF8F3;color:#1c1917;margin:0;padding:28px 16px;}main{max-width:760px;margin:0 auto;background:#fff;border:1px solid #e7e5e4;border-radius:16px;padding:28px;box-shadow:0 2px 10px rgba(0,0,0,0.04);}h1{margin:0 0 6px;font-size:22px;color:#1c1917;}.meta{font-size:12px;color:#78716c;margin-bottom:18px;padding-bottom:12px;border-bottom:1px solid #f5f5f4;}table{border-collapse:collapse;width:100%;margin:12px 0;}th,td{border:1px solid #d6d3d1;padding:6px 8px;font-size:13px;}th{background:#EEF3EE;color:#35503C;}img{max-width:100%;border-radius:8px;}@media print{body{background:#fff;padding:0;}main{border:none;box-shadow:none;padding:0;}}</style></head><body><main><h1>${escHtml(pg.icon || "📄")} ${escHtml(pg.title || "제목 없음")}</h1><div class="meta">혁리나목율♡ 공유노트${updatedStr ? ` · 수정일시: ${escHtml(updatedStr)}` : ""}</div><div>${bodyHtml}</div>${blocksHtml}${attHtml}</main></body></html>`;
+  };
+
+  const handleExportSingleSharedNote = (pg, format = "md") => {
+    if (!pg) return;
+    const safeTitle = String(pg.title || "공유노트").replace(/[\\/:*?"<>|]/g, "_").slice(0, 40);
+    const todayStr = getKstTodayStr();
+    if (format === "copy") {
+      const md = buildSharedNoteMarkdown(pg, 0);
+      copyTextSafe(md, `📋 '${pg.title || "공유노트"}' 내용을 복사했습니다!`);
+      setPageExportModal(null);
+      return;
+    }
+    if (format === "md") {
+      const md = buildSharedNoteMarkdown(pg, 0);
+      if (downloadSharedNoteFile("\uFEFF" + md, `${safeTitle}_${todayStr}.md`, "text/markdown;charset=utf-8;")) {
+        showToast(`📄 '${pg.title}' Markdown(.md) 파일을 내보냈습니다!`);
+      }
+      setPageExportModal(null);
+      return;
+    }
+    if (format === "html") {
+      const html = buildSharedNoteHtmlDoc(pg);
+      if (downloadSharedNoteFile(html, `${safeTitle}_${todayStr}.html`, "text/html;charset=utf-8;")) {
+        showToast(`🌐 '${pg.title}' 인쇄/PDF용 HTML 파일을 내보냈습니다!`);
+      }
+      setPageExportModal(null);
+      return;
+    }
+    if (format === "json") {
+      const jsonStr = JSON.stringify({ exportedAt: new Date().toISOString(), app: "혁리나목율♡ 공유노트", page: pg }, null, 2);
+      if (downloadSharedNoteFile(jsonStr, `${safeTitle}_${todayStr}.json`, "application/json;charset=utf-8;")) {
+        showToast(`💾 '${pg.title}' JSON 백업 파일을 내보냈습니다!`);
+      }
+      setPageExportModal(null);
+    }
+  };
+
+  const handleExportAllSharedNotes = (format = "md") => {
+    if (!Array.isArray(familyPages) || familyPages.length === 0) {
+      showToast("내보낼 공유노트가 없습니다.");
+      return;
+    }
+    const todayStr = getKstTodayStr();
+    if (format === "json") {
+      const jsonStr = JSON.stringify({ exportedAt: new Date().toISOString(), count: familyPages.length, pages: familyPages }, null, 2);
+      if (downloadSharedNoteFile(jsonStr, `공유노트_전체백업_${todayStr}.json`, "application/json;charset=utf-8;")) {
+        showToast(`💾 전체 공유노트 ${familyPages.length}건을 JSON으로 백업했습니다!`);
+      }
+      setPageExportModal(null);
+      return;
+    }
+    const ordered = [];
+    const visited = new Set();
+    const walk = (parentId, depth) => {
+      familyPages
+        .filter((p) => (p.parentId || null) === (parentId || null))
+        .sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0) || (Number(a.updatedAtMs) || 0) - (Number(b.updatedAtMs) || 0))
+        .forEach((p) => {
+          if (visited.has(p.id)) return;
+          visited.add(p.id);
+          ordered.push({ page: p, depth });
+          walk(p.id, depth + 1);
+        });
+    };
+    walk(null, 0);
+    familyPages.forEach((p) => { if (!visited.has(p.id)) ordered.push({ page: p, depth: 0 }); });
+
+    const toc = ordered.map(({ page: p, depth }, i) => `${"  ".repeat(Math.min(depth, 3))}- ${i + 1}. ${p.icon || "📄"} ${p.title || "제목 없음"}`).join("\n");
+    const header = `# 🗂️ 혁리나목율♡ 공유노트 전체 내보내기 (${todayStr})\n\n총 ${ordered.length}건\n\n## 목차\n${toc}\n\n---\n`;
+    const body = ordered.map(({ page: p, depth }) => buildSharedNoteMarkdown(p, depth + 1)).join("\n\n---\n\n");
+    if (downloadSharedNoteFile("\uFEFF" + header + "\n" + body, `공유노트_전체통합_${todayStr}.md`, "text/markdown;charset=utf-8;")) {
+      showToast(`📄 전체 공유노트 ${ordered.length}건을 통합 Markdown(.md)으로 내보냈습니다!`);
+    }
+    setPageExportModal(null);
   };
 
   const openSharedNotePhotoShortcut = (sc) => {
@@ -49975,8 +50127,9 @@ time: "", location: "",
           <div className="p-3.5 space-y-3.5">
             {!currentPage ? (
               <>
-                {/* 상단 통합 검색 바 (중복 홈·새페이지 버튼 정리) */}
-                <div className="relative">
+                {/* 상단 통합 검색 바 + 전체 내보내기 */}
+                <div className="flex items-center gap-1.5">
+                <div className="relative flex-1 min-w-0">
                   <Search className="w-4 h-4 text-stone-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     type="text"
@@ -49998,6 +50151,18 @@ time: "", location: "",
                       <X className="w-4 h-4" />
                     </button>
                   )}
+                </div>
+                {familyPages.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setPageExportModal({ mode: "all" })}
+                    className="h-10 px-2.5 rounded-full bg-white hover:bg-[#EEF3EE] text-[#35503C] border border-stone-200/90 shadow-sm text-[11.5px] font-extrabold whitespace-nowrap shrink-0 flex items-center gap-1 transition"
+                    title="공유노트 전체 내보내기"
+                  >
+                    <span>📤</span>
+                    <span>내보내기</span>
+                  </button>
+                )}
                 </div>
 
                 {/* 검색 결과 오버레이 (검색어 입력 시) */}
@@ -50244,6 +50409,15 @@ time: "", location: "",
                       {noteSaveStatusTop === "error" && (
                         <span className="text-[10.5px] font-bold text-rose-600 whitespace-nowrap">실패</span>
                       )}
+                      <button
+                        type="button"
+                        onClick={() => setPageExportModal({ mode: "single", page: currentPage })}
+                        className="h-8 px-2 rounded-lg hover:bg-[#EEF3EE] text-[#35503C] text-[11.5px] font-extrabold flex items-center gap-1 whitespace-nowrap shrink-0 transition"
+                        title="이 공유노트 내보내기 (MD · HTML/PDF · 복사)"
+                      >
+                        <span>📤</span>
+                        <span className="hidden sm:inline">내보내기</span>
+                      </button>
                       <button
                         type="button"
                         onClick={() => setPageMenuTargetId(currentPage.id)}
@@ -73253,6 +73427,120 @@ time: "", location: "",
         </div>
       )}
 
+      {pageExportModal && (
+        <div
+          className="fixed inset-0 bg-black/45 z-[75] flex items-end sm:items-center justify-center p-3 backdrop-blur-[1px]"
+          onClick={() => setPageExportModal(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white w-full max-w-sm rounded-3xl p-4 space-y-2.5 shadow-2xl border border-stone-200"
+          >
+            <div className="flex items-center justify-between gap-2 pb-2 border-b border-stone-100">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="text-[17px] shrink-0">📤</span>
+                <span className="text-[14px] font-black text-stone-900 truncate">
+                  {pageExportModal.mode === "single"
+                    ? `${pageExportModal.page?.title || "공유노트"} 내보내기`
+                    : `공유노트 전체 내보내기 (${familyPages.length}건)`}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPageExportModal(null)}
+                className="w-7 h-7 rounded-lg hover:bg-stone-100 text-stone-400 flex items-center justify-center shrink-0"
+                aria-label="닫기"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {pageExportModal.mode === "single" && pageExportModal.page ? (
+              <div className="space-y-1.5">
+                <button
+                  type="button"
+                  onClick={() => handleExportSingleSharedNote(pageExportModal.page, "md")}
+                  className="w-full py-2.5 px-3 rounded-xl bg-[#EEF3EE] hover:bg-[#DFE9E0] border border-[#C9D8CC] text-left flex items-center justify-between gap-2 transition"
+                >
+                  <div className="min-w-0">
+                    <div className="text-[13px] font-black text-[#35503C]">📄 Markdown 파일 (.md)</div>
+                    <div className="text-[11px] font-semibold text-stone-500">노션 · 옵시디언 · 문서 편집용</div>
+                  </div>
+                  <span className="text-[11px] font-extrabold text-[#3F624D] whitespace-nowrap shrink-0">저장</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleExportSingleSharedNote(pageExportModal.page, "html")}
+                  className="w-full py-2.5 px-3 rounded-xl bg-[#FAF8F3] hover:bg-stone-100 border border-stone-200 text-left flex items-center justify-between gap-2 transition"
+                >
+                  <div className="min-w-0">
+                    <div className="text-[13px] font-black text-stone-800">🌐 인쇄 · PDF용 HTML (.html)</div>
+                    <div className="text-[11px] font-semibold text-stone-500">표 · 이미지 포함 · 브라우저에서 PDF 저장</div>
+                  </div>
+                  <span className="text-[11px] font-extrabold text-stone-600 whitespace-nowrap shrink-0">저장</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleExportSingleSharedNote(pageExportModal.page, "copy")}
+                  className="w-full py-2.5 px-3 rounded-xl bg-[#FAF8F3] hover:bg-stone-100 border border-stone-200 text-left flex items-center justify-between gap-2 transition"
+                >
+                  <div className="min-w-0">
+                    <div className="text-[13px] font-black text-stone-800">📋 내용 클립보드 복사</div>
+                    <div className="text-[11px] font-semibold text-stone-500">카카오톡 · 메일 바로 붙여넣기</div>
+                  </div>
+                  <span className="text-[11px] font-extrabold text-stone-600 whitespace-nowrap shrink-0">복사</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleExportSingleSharedNote(pageExportModal.page, "json")}
+                  className="w-full py-2.5 px-3 rounded-xl bg-white hover:bg-stone-50 border border-stone-200 text-left flex items-center justify-between gap-2 transition"
+                >
+                  <div className="min-w-0">
+                    <div className="text-[13px] font-black text-stone-700">💾 원본 백업 JSON (.json)</div>
+                    <div className="text-[11px] font-semibold text-stone-400">블록 · 첨부 메타데이터 100% 보존</div>
+                  </div>
+                  <span className="text-[11px] font-extrabold text-stone-500 whitespace-nowrap shrink-0">백업</span>
+                </button>
+                <div className="pt-1 border-t border-stone-100">
+                  <button
+                    type="button"
+                    onClick={() => setPageExportModal({ mode: "all" })}
+                    className="w-full py-1.5 text-center text-[11.5px] font-extrabold text-[#3F624D] hover:underline whitespace-nowrap"
+                  >
+                    🗂️ 전체 공유노트({familyPages.length}건) 일괄 내보내기로 전환 →
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-1.5">
+                <button
+                  type="button"
+                  onClick={() => handleExportAllSharedNotes("md")}
+                  className="w-full py-2.5 px-3 rounded-xl bg-[#EEF3EE] hover:bg-[#DFE9E0] border border-[#C9D8CC] text-left flex items-center justify-between gap-2 transition"
+                >
+                  <div className="min-w-0">
+                    <div className="text-[13px] font-black text-[#35503C]">📄 전체 통합 Markdown (.md)</div>
+                    <div className="text-[11px] font-semibold text-stone-500">목차 + 계층 구조 포함 단일 문서</div>
+                  </div>
+                  <span className="text-[11px] font-extrabold text-[#3F624D] whitespace-nowrap shrink-0">저장</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleExportAllSharedNotes("json")}
+                  className="w-full py-2.5 px-3 rounded-xl bg-[#FAF8F3] hover:bg-stone-100 border border-stone-200 text-left flex items-center justify-between gap-2 transition"
+                >
+                  <div className="min-w-0">
+                    <div className="text-[13px] font-black text-stone-800">💾 전체 완전 백업 JSON (.json)</div>
+                    <div className="text-[11px] font-semibold text-stone-500">전체 {familyPages.length}건 글·블록·첨부 원본 저장</div>
+                  </div>
+                  <span className="text-[11px] font-extrabold text-stone-600 whitespace-nowrap shrink-0">백업</span>
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
       {pageMenuTargetId && (() => {
         const targetPg = familyPages.find((p) => p.id === pageMenuTargetId);
         if (!targetPg) return null;
@@ -73300,6 +73588,18 @@ time: "", location: "",
               >
                 <Copy className="w-4 h-4 text-stone-500" />
                 <span>페이지 복제 (템플릿 재사용)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const pg = targetPg;
+                  setPageMenuTargetId(null);
+                  setPageExportModal({ mode: "single", page: pg });
+                }}
+                className="w-full py-2.5 px-3 rounded-xl hover:bg-[#EEF3EE] text-left text-[13.5px] font-extrabold text-[#35503C] flex items-center gap-2"
+              >
+                <span className="w-4 text-center">📤</span>
+                <span>노트 내보내기 (MD · HTML/PDF · 복사)</span>
               </button>
               {canEditTab("notices") && (
                 <button
