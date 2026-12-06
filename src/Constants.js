@@ -1712,7 +1712,7 @@ export const compressDataUrlForFirestore = (dataUrl, maxSide = 720, quality = 0.
   });
 
 
-export const APP_CODE_VERSION = "v15.01";
+export const APP_CODE_VERSION = "v15.03";
 
 
 export const formatRoutineTimeLabel = (hhmm) => {
@@ -1729,7 +1729,7 @@ export const isRoutineTimeOverdue = (hhmm) => {
   const cur = getKstNowParts().hhmm;
   return cur > String(hhmm).trim();
 };
-export const APP_BUILD_DATE = "2026-12-07 03:45";
+export const APP_BUILD_DATE = "2026-12-07 03:58";
 export const UI_TOKENS = {
   ivoryBg: "bg-[#FAF8F3]",
   beigeSurface: "bg-[#F3EEE4]",
@@ -1799,6 +1799,26 @@ export const formatTime12Ko = (ms) => {
 
 
 export const INITIAL_PATCH_NOTES = [
+  {
+    id: "patch-v15.03",
+    version: "v15.03",
+    date: "2026-12-07",
+    title: "🍼 날짜 선택 시 해당 일자의 생후 일수·주차(생후 N일 · N주차) 자동 표시 (수유·생활 & 일기)",
+    items: [
+      "🍼 [선택 일자 생후 일수·주차 표시] 육아 > 수유·생활과 육아 > 일기에서 날짜를 선택하면 선택된 아이의 생년월일 기준으로 해당 날짜가 생후 며칠째(예: 생후 40일 · 6주차)인지 요약 바와 날짜 이동 바에 함께 표시합니다."
+    ]
+  },
+  {
+    id: "patch-v15.02",
+    version: "v15.02",
+    date: "2026-12-07",
+    title: "🌙 시목·시율 동주수 비교에 '최장 수면시간(통잠)' 항목 추가 + 📅 날짜 선택 시 해당 날짜로 이동해 이어보기(수유·생활 & 일기) + 🧹 중복 날짜 드롭다운 제거(1줄 정리)",
+    items: [
+      "🌙 [동주수 비교 고도화 · 최장 수면시간 추가] 시목·시율 같은 주수 비교 팝업에 '🌙 최장 수면(통잠)' 항목을 추가해 해당 주간의 1회 최장 연속 수면시간과 구분(밤잠/낮잠)을 나란히 비교할 수 있습니다.",
+      "📅 [날짜 이동형 이어보기 · 유사 메뉴 확산] 육아 > 수유·생활과 육아 > 일기에서 날짜를 선택하면 해당 날짜 1일만 가두어 보여주지 않고 선택한 날짜로 즉시 이동해 그날부터 과거 기록을 자연스럽게 이어서 스크롤할 수 있도록 개선했습니다.",
+      "🧹 [중복 드롭다운 제거 · 1줄 압축 정렬] 육아 > 수유·생활에서 중복 표시되던 날짜 선택 <select>를 제거하고 [◀ · 달력 일자 지정 · ▶ · 최신] 단일 1줄 바(flex-nowrap)로 통합해 시각적 피로도와 줄바꿈을 해소했습니다."
+    ]
+  },
   {
     id: "patch-v15.01",
     version: "v15.01",
@@ -7855,6 +7875,16 @@ export const CHILDREN_INFO = [
 ];
 
 // 시목·시율 같은 생후 주수(1주차=생후 0~6일) 수유횟수·수유간격·수면시간·기저귀 비교 계산기
+export const getChildDaysOfLife = (birthDateStr, targetDateStr = "") => {
+  const bStr = String(birthDateStr || "").slice(0, 10);
+  const tStr = String(targetDateStr || new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10)).slice(0, 10);
+  const bMs = Date.parse(`${bStr}T00:00:00Z`);
+  const tMs = Date.parse(`${tStr}T00:00:00Z`);
+  if (!Number.isFinite(bMs) || !Number.isFinite(tMs)) return null;
+  const diffDays = Math.floor((tMs - bMs) / 86400000);
+  return diffDays >= 0 ? diffDays + 1 : diffDays;
+};
+
 export const getChildWeekOfLife = (birthDateStr, targetDateStr = "") => {
   const bStr = String(birthDateStr || "").slice(0, 10);
   const tStr = String(targetDateStr || new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10)).slice(0, 10);
@@ -7909,9 +7939,17 @@ export const computeSiblingWeekComparison = (babyActivities = [], targetWeek = 1
       ? Math.round(intervalMins.reduce((s, v) => s + v, 0) / intervalMins.length)
       : null;
 
-    const sleepMinTotal = matched
-      .filter((a) => a.type === "수면")
-      .reduce((s, a) => s + (Number(a.durationMin) || 0), 0);
+    const sleepItems = matched.filter((a) => a.type === "수면");
+    const sleepMinTotal = sleepItems.reduce((s, a) => s + (Number(a.durationMin) || 0), 0);
+    let maxSleepMin = null;
+    let maxSleepSubType = "";
+    sleepItems.forEach((a) => {
+      const dur = Number(a.durationMin) || 0;
+      if (dur > 0 && (maxSleepMin === null || dur > maxSleepMin)) {
+        maxSleepMin = dur;
+        maxSleepSubType = String(a.subType || "").trim();
+      }
+    });
     const diaperTotal = matched.filter((a) => a.type === "기저귀").length;
     const sortedDates = [...daySet].sort((a, b) => b.localeCompare(a));
 
@@ -7927,6 +7965,8 @@ export const computeSiblingWeekComparison = (babyActivities = [], targetWeek = 1
       avgBreastMin: recordedDays > 0 ? Math.round(breastMinTotal / recordedDays) : 0,
       avgFeedIntervalMin,
       avgSleepMin: recordedDays > 0 ? Math.round(sleepMinTotal / recordedDays) : null,
+      maxSleepMin,
+      maxSleepSubType,
       avgDiaperCount: recordedDays > 0 ? Number((diaperTotal / recordedDays).toFixed(1)) : null,
       latestRecordDate: sortedDates[0] || startDate
     };

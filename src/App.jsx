@@ -176,6 +176,7 @@ import {
   INITIAL_PATCH_NOTES,
   INITIAL_SCHEDULES,
   CHILDREN_INFO,
+  getChildDaysOfLife,
   getChildWeekOfLife,
   computeSiblingWeekComparison,
   KOREA_GROWTH_STD_2017,
@@ -52241,7 +52242,7 @@ time: "", location: "",
               const activeTimers = sum.list.filter((a) => a.inProgress);
               const feedMeta = sum.lastFeed ? BABY_ACTIVITY_TYPES.find((t) => t.id === sum.lastFeed.type) : null;
               const filteredActs = sum.list.filter((a) => {
-                if (activityDateFilter !== "all" && a.date !== activityDateFilter) return false;
+                if (activityDateFilter !== "all" && a.date > activityDateFilter) return false;
                 if (activityTypeFilter === "feed") return ["모유", "분유", "유축수유"].includes(a.type);
                 if (activityTypeFilter === "diaper") return a.type === "기저귀";
                 if (activityTypeFilter === "sleep") return a.type === "수면";
@@ -52496,7 +52497,16 @@ time: "", location: "",
                       return (
                         <div className="flex items-center justify-between gap-1.5 px-3.5 py-1.5 bg-[#F8F9FA] border-t border-stone-100 text-[11px] font-semibold text-stone-600 flex-wrap">
                           <div className="flex items-center gap-1.5">
-                            <span className="whitespace-nowrap">📅 {isSummaryToday ? "오늘 요약" : `${summaryDateKey.slice(5).replace("-", "/")} 요약`}</span>
+                            <span className="whitespace-nowrap">
+                              📅 {isSummaryToday ? "오늘 요약" : `${summaryDateKey.slice(5).replace("-", "/")} 요약`}
+                              {(() => {
+                                const dLife = getChildDaysOfLife(activeChild?.birthDate, summaryDateKey);
+                                if (dLife === null) return null;
+                                if (dLife <= 0) return <span className="ml-1 text-[10px] font-extrabold text-stone-400">(출생 D{dLife})</span>;
+                                const wk = Math.floor((dLife - 1) / 7) + 1;
+                                return <span className="ml-1 px-1.5 py-0.5 rounded-md bg-[#EEF3EE] text-[#35503C] text-[10px] font-extrabold">생후 {dLife}일({wk}주)</span>;
+                              })()}
+                            </span>
                             {isAdminUnlocked && (
                               <button
                                 type="button"
@@ -52619,65 +52629,56 @@ time: "", location: "",
                           </button>
                         </div>
                       </div>
-                      {/* 특정 과거 일자 직접 지정 + ◀/▶ 1일 이동 + 기록 있는 날짜 선택 */}
-                      <div className="flex items-center gap-1.5 flex-wrap bg-[#FAF8F3] px-2 py-1.5 rounded-xl border border-stone-200/80">
-                        <div className="flex items-center gap-1 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const base = activityDateFilter !== "all" ? activityDateFilter : getTodayStr();
-                              setActivityDateFilter(shiftKstDateStr(base, -1));
-                            }}
-                            className="w-7 h-7 rounded-lg bg-white hover:bg-stone-100 border border-stone-200 text-stone-600 text-[11px] font-black flex items-center justify-center shrink-0"
-                            title="하루 이전"
-                            aria-label="하루 이전"
-                          >
-                            ◀
-                          </button>
-                          <input
-                            type="date"
-                            value={activityDateFilter !== "all" ? activityDateFilter : ""}
-                            onChange={(e) => setActivityDateFilter(e.target.value || "all")}
-                            className="h-7 px-2 rounded-lg border border-stone-200 bg-white text-[11.5px] font-extrabold text-stone-800"
-                            aria-label="조회 일자 직접 지정"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const base = activityDateFilter !== "all" ? activityDateFilter : getTodayStr();
-                              setActivityDateFilter(shiftKstDateStr(base, 1));
-                            }}
-                            className="w-7 h-7 rounded-lg bg-white hover:bg-stone-100 border border-stone-200 text-stone-600 text-[11px] font-black flex items-center justify-center shrink-0"
-                            title="하루 다음"
-                            aria-label="하루 다음"
-                          >
-                            ▶
-                          </button>
-                        </div>
-                        <select
-                          value={activityDateFilter}
-                          onChange={(e) => setActivityDateFilter(e.target.value)}
-                          className="flex-1 min-w-[110px] h-7 px-2 rounded-lg border border-stone-200 bg-white text-[11px] font-extrabold text-stone-700 truncate"
+                      {/* 단일 1줄 날짜 이동 바 (중복 드롭다운 제거 · 선택 날짜부터 과거로 이어보기) */}
+                      <div className="flex items-center gap-1.5 bg-[#FAF8F3] px-2 py-1.5 rounded-xl border border-stone-200/80">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const base = activityDateFilter !== "all" ? activityDateFilter : getTodayStr();
+                            setActivityDateFilter(shiftKstDateStr(base, -1));
+                          }}
+                          className="w-7 h-7 rounded-lg bg-white hover:bg-stone-100 border border-stone-200 text-stone-600 text-[11px] font-black flex items-center justify-center shrink-0"
+                          title="하루 이전으로 이동"
+                          aria-label="하루 이전으로 이동"
                         >
-                          <option value="all">📅 전체 기록일</option>
-                          {activityDateFilter !== "all" && !sum.list.some((a) => a.date === activityDateFilter) && (
-                            <option value={activityDateFilter}>{activityDateFilter} (기록 없음)</option>
-                          )}
-                          {[...new Set(sum.list.map((a) => a.date).filter(Boolean))]
-                            .sort((a, b) => b.localeCompare(a))
-                            .map((dStr) => (
-                              <option key={dStr} value={dStr}>
-                                {dStr} ({getDayName(dStr)})
-                              </option>
-                            ))}
-                        </select>
+                          ◀
+                        </button>
+                        <input
+                          type="date"
+                          value={activityDateFilter !== "all" ? activityDateFilter : ""}
+                          onChange={(e) => setActivityDateFilter(e.target.value || "all")}
+                          className="flex-1 min-w-0 h-7 px-2 rounded-lg border border-stone-200 bg-white text-[11.5px] font-extrabold text-stone-800"
+                          aria-label="이동할 날짜 선택"
+                          title="날짜를 선택하면 해당 날짜로 바로 이동해 이어서 볼 수 있습니다"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const base = activityDateFilter !== "all" ? activityDateFilter : getTodayStr();
+                            setActivityDateFilter(shiftKstDateStr(base, 1));
+                          }}
+                          className="w-7 h-7 rounded-lg bg-white hover:bg-stone-100 border border-stone-200 text-stone-600 text-[11px] font-black flex items-center justify-center shrink-0"
+                          title="하루 다음으로 이동"
+                          aria-label="하루 다음으로 이동"
+                        >
+                          ▶
+                        </button>
+                        {activityDateFilter !== "all" && (() => {
+                          const dLife = getChildDaysOfLife(activeChild?.birthDate, activityDateFilter);
+                          return dLife !== null ? (
+                            <span className="h-7 px-2 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-[10.5px] font-extrabold inline-flex items-center whitespace-nowrap shrink-0">
+                              {dLife > 0 ? `생후 ${dLife}일` : `출생 D${dLife}`}
+                            </span>
+                          ) : null;
+                        })()}
                         {activityDateFilter !== "all" && (
                           <button
                             type="button"
                             onClick={() => setActivityDateFilter("all")}
                             className="h-7 px-2 rounded-lg bg-[#EEF3EE] hover:bg-[#DFE9E0] border border-[#C9D8CC] text-[#35503C] text-[10.5px] font-extrabold whitespace-nowrap shrink-0"
+                            title="최신 기록으로 돌아가기"
                           >
-                            전체
+                            최신
                           </button>
                         )}
                       </div>
@@ -52711,7 +52712,7 @@ time: "", location: "",
                     </div>
                   ) : (
                     <div className="space-y-2.5">
-                      {(activityShowAllDays || activityDateFilter !== "all" ? groupedByDate : groupedByDate.slice(0, 3)).map((grp) => {
+                      {(activityShowAllDays ? groupedByDate : groupedByDate.slice(0, activityDateFilter !== "all" ? 7 : 3)).map((grp) => {
                         const formulaMl = grp.items.filter((x) => x.type === "분유").reduce((s, x) => s + (Number(x.amountMl) || 0), 0);
                         const pumpedFeedMl = grp.items.filter((x) => x.type === "유축수유").reduce((s, x) => s + (Number(x.amountMl) || 0), 0);
                         const breastMin = grp.items.filter((x) => x.type === "모유").reduce((s, x) => s + (Number(x.durationMin) || 0), 0);
@@ -54951,16 +54952,26 @@ time: "", location: "",
                               aria-label="육아일기 특정 일자 조회"
                               title="특정 일자 일기 바로 조회"
                             />
-                            {diaryDateFilter && (
-                              <button
-                                type="button"
-                                onClick={() => setDiaryDateFilter("")}
-                                className="px-1.5 py-0.5 rounded-full bg-stone-100 text-stone-600 text-[10px] font-black whitespace-nowrap"
-                                title="일자 필터 해제"
-                              >
-                                ✕
-                              </button>
-                            )}
+                            {diaryDateFilter && (() => {
+                              const dLife = getChildDaysOfLife(activeChild?.birthDate, diaryDateFilter);
+                              return (
+                                <>
+                                  {dLife !== null && (
+                                    <span className="px-1.5 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-900 text-[10px] font-extrabold whitespace-nowrap">
+                                      {dLife > 0 ? `생후 ${dLife}일` : `출생 D${dLife}`}
+                                    </span>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => setDiaryDateFilter("")}
+                                    className="px-1.5 py-0.5 rounded-full bg-stone-100 text-stone-600 text-[10px] font-black whitespace-nowrap"
+                                    title="일자 필터 해제"
+                                  >
+                                    ✕
+                                  </button>
+                                </>
+                              );
+                            })()}
                           </div>
                           <select
                             value={diaryMonthFilter}
@@ -55040,7 +55051,7 @@ time: "", location: "",
                     const childDiaries = babyDiaryEntries.filter((d) => {
                       const targetFilterChild = diaryChildFilter === "active" ? activeChild.id : diaryChildFilter;
                       if (targetFilterChild !== "all" && !getDiaryEntryChildIds(d).includes(targetFilterChild)) return false;
-                      if (diaryDateFilter && String(d.date || "").slice(0, 10) !== diaryDateFilter) return false;
+                      if (diaryDateFilter && String(d.date || "").slice(0, 10) > diaryDateFilter) return false;
                       if (diaryMonthFilter !== "all" && !String(d.date || "").startsWith(diaryMonthFilter)) return false;
                       if (diaryPhotoOnlyFilter && getDiaryEntryPhotos(d).length === 0) return false;
                       if (!q) return true;
@@ -73708,6 +73719,18 @@ time: "", location: "",
                   </div>
 
                   <div className="grid grid-cols-[92px_1fr_1fr] items-center py-2.5 px-2 bg-[#FAF8F3]/50">
+                    <div className="text-left text-[11px] font-extrabold text-stone-600 whitespace-nowrap">🌙 최장 수면</div>
+                    <div className="min-w-0">
+                      <div className="font-black text-stone-900">{fmtHm(sm?.maxSleepMin)}</div>
+                      {sm?.maxSleepSubType && <div className="text-[10px] font-semibold text-stone-400 truncate">{sm.maxSleepSubType}</div>}
+                    </div>
+                    <div className="min-w-0">
+                      <div className="font-black text-[#35503C]">{fmtHm(sy?.maxSleepMin)}</div>
+                      {sy?.maxSleepSubType && <div className="text-[10px] font-semibold text-stone-400 truncate">{sy.maxSleepSubType}</div>}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-[92px_1fr_1fr] items-center py-2.5 px-2">
                     <div className="text-left text-[11px] font-extrabold text-stone-600 whitespace-nowrap">🧷 기저귀</div>
                     <div className="font-black text-stone-700">{sm?.avgDiaperCount !== null ? `${sm.avgDiaperCount}회/일` : "-"}</div>
                     <div className="font-black text-[#35503C]">{sy?.avgDiaperCount !== null ? `${sy.avgDiaperCount}회/일` : "-"}</div>
