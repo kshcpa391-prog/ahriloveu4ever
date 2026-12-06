@@ -176,6 +176,8 @@ import {
   INITIAL_PATCH_NOTES,
   INITIAL_SCHEDULES,
   CHILDREN_INFO,
+  getChildWeekOfLife,
+  computeSiblingWeekComparison,
   KOREA_GROWTH_STD_2017,
   getGrowthPercentileValue,
   evaluateKoreanGrowthPercentile,
@@ -5908,6 +5910,7 @@ function MainApp() {
   const [diaryUploadProgress, setDiaryUploadProgress] = useState(null);
   const [diaryImportModal, setDiaryImportModal] = useState(null);
   const [diaryMonthFilter, setDiaryMonthFilter] = useState("all");
+  const [diaryDateFilter, setDiaryDateFilter] = useState("");
   const [magazineMonth, setMagazineMonth] = useState(null);
   const [diaryPhotoOnlyFilter, setDiaryPhotoOnlyFilter] = useState(() => {
     try { return localStorage.getItem("kim_diary_photo_only_v1") === "true"; } catch (e) { return false; }
@@ -6291,6 +6294,11 @@ function MainApp() {
   const [babyActivities, setBabyActivities] = useState([]);
   const [activityEditModal, setActivityEditModal] = useState(null);
   const [activityDateFilter, setActivityDateFilter] = useState("all");
+  const [siblingCompareModalOpen, setSiblingCompareModalOpen] = useState(false);
+  const [siblingCompareWeek, setSiblingCompareWeek] = useState(() => {
+    const siyul = CHILDREN_INFO.find((c) => c.id === "시율") || CHILDREN_INFO[1] || CHILDREN_INFO[0];
+    return getChildWeekOfLife(siyul?.birthDate || "2026-11-06");
+  });
   const [activityTypeFilter, setActivityTypeFilter] = useState(() => {
     try {
       const s = localStorage.getItem("kim_activity_type_filter_v1");
@@ -52430,29 +52438,29 @@ time: "", location: "",
 
 
                     <div className="grid grid-cols-3 divide-x divide-stone-100 py-2.5 border-t border-stone-100 text-center">
-                      <div className="px-1">
-                        <div className="text-[11px] font-medium text-stone-500">마지막 기저귀</div>
-                        <div className="text-[13.5px] font-extrabold text-[#9E6B40] mt-0.5 whitespace-nowrap">
+                      <div className="px-1 min-w-0 overflow-hidden">
+                        <div className="text-[10.5px] font-medium text-stone-500 truncate">마지막 기저귀</div>
+                        <div className="text-[11.5px] sm:text-[13px] font-extrabold text-[#9E6B40] mt-0.5 truncate">
                           {sum.lastDiaper ? formatElapsedKo(nowMs - sum.lastDiaper.startMs) : "-"}
                         </div>
-                        <div className="text-[11px] font-medium text-stone-400 mt-0.5">
+                        <div className="text-[10.5px] font-medium text-stone-400 mt-0.5 truncate">
                           {sum.lastDiaper?.subType || "-"}
                         </div>
                       </div>
-                      <div className="px-1">
-                        <div className="text-[11px] font-medium text-stone-500">마지막 수유</div>
-                        <div className={`text-[13.5px] font-extrabold mt-0.5 whitespace-nowrap flex items-center justify-center gap-1 ${feedMeta ? feedMeta.text : "text-stone-800"}`}>
+                      <div className="px-1 min-w-0 overflow-hidden">
+                        <div className="text-[10.5px] font-medium text-stone-500 truncate">마지막 수유</div>
+                        <div className={`text-[11.5px] sm:text-[13px] font-extrabold mt-0.5 flex items-center justify-center gap-0.5 min-w-0 ${feedMeta ? feedMeta.text : "text-stone-800"}`}>
                           {sum.lastFeed && feedMeta && (
-                            <span className={`w-4 h-4 rounded-full ${feedMeta.bg} text-white inline-flex items-center justify-center text-[10px] shrink-0`}>
+                            <span className={`w-3.5 h-3.5 rounded-full ${feedMeta.bg} text-white inline-flex items-center justify-center text-[9.5px] shrink-0`}>
                               {feedMeta.emoji}
                             </span>
                           )}
-                          <span>{sum.lastFeed ? formatElapsedKo(nowMs - sum.lastFeed.startMs) : "-"}</span>
+                          <span className="truncate">{sum.lastFeed ? formatElapsedKo(nowMs - sum.lastFeed.startMs) : "-"}</span>
                         </div>
                         {(() => {
                           const prevMeta = sum.prevFeed ? BABY_ACTIVITY_TYPES.find((t) => t.id === sum.prevFeed.type) : null;
                           return (
-                            <div className={`text-[11px] font-medium mt-0.5 ${prevMeta ? prevMeta.text : "text-stone-400"}`}>
+                            <div className={`text-[10.5px] font-medium mt-0.5 truncate ${prevMeta ? prevMeta.text : "text-stone-400"}`}>
                               {sum.prevFeed
                                 ? `• ${formatElapsedKo(nowMs - sum.prevFeed.startMs)}`
                                 : sum.lastFeed?.type || "-"}
@@ -52460,12 +52468,12 @@ time: "", location: "",
                           );
                         })()}
                       </div>
-                      <div className="px-1">
-                        <div className="text-[11px] font-medium text-stone-500">마지막 수면</div>
-                        <div className="text-[13.5px] font-extrabold text-[#6464AC] mt-0.5 whitespace-nowrap">
+                      <div className="px-1 min-w-0 overflow-hidden">
+                        <div className="text-[10.5px] font-medium text-stone-500 truncate">마지막 수면</div>
+                        <div className="text-[11.5px] sm:text-[13px] font-extrabold text-[#6464AC] mt-0.5 truncate">
                           {sum.lastSleep ? formatElapsedKo(nowMs - sum.lastSleep.startMs) : "-"}
                         </div>
-                        <div className="text-[11px] font-medium text-stone-400 mt-0.5">
+                        <div className="text-[10.5px] font-medium text-stone-400 mt-0.5 truncate">
                           {sum.lastSleep?.subType || "-"}
                         </div>
                       </div>
@@ -52474,7 +52482,9 @@ time: "", location: "",
 
                     {(() => {
                       const todayKey = getTodayStr();
-                      const todayActs = sum.list.filter((a) => a.date === todayKey);
+                      const summaryDateKey = activityDateFilter !== "all" ? activityDateFilter : todayKey;
+                      const isSummaryToday = summaryDateKey === todayKey;
+                      const todayActs = sum.list.filter((a) => a.date === summaryDateKey);
                       const fCount = todayActs.filter((a) => ["모유", "분유", "유축수유"].includes(a.type)).length;
                       const fMl = todayActs.filter((a) => a.type === "분유" || a.type === "유축수유").reduce((s, a) => s + (Number(a.amountMl) || 0), 0);
                       const bMin = todayActs.filter((a) => a.type === "모유").reduce((s, a) => s + (Number(a.durationMin) || 0), 0);
@@ -52486,7 +52496,7 @@ time: "", location: "",
                       return (
                         <div className="flex items-center justify-between gap-1.5 px-3.5 py-1.5 bg-[#F8F9FA] border-t border-stone-100 text-[11px] font-semibold text-stone-600 flex-wrap">
                           <div className="flex items-center gap-1.5">
-                            <span>📅 오늘 요약</span>
+                            <span className="whitespace-nowrap">📅 {isSummaryToday ? "오늘 요약" : `${summaryDateKey.slice(5).replace("-", "/")} 요약`}</span>
                             {isAdminUnlocked && (
                               <button
                                 type="button"
@@ -52583,6 +52593,18 @@ time: "", location: "",
                           <button
                             type="button"
                             onClick={() => {
+                              const siyul = CHILDREN_INFO.find((c) => c.id === "시율") || CHILDREN_INFO[1] || CHILDREN_INFO[0];
+                              setSiblingCompareWeek(getChildWeekOfLife(siyul?.birthDate || "2026-11-06"));
+                              setSiblingCompareModalOpen(true);
+                            }}
+                            className="px-2 py-1 rounded-full bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-[11px] font-extrabold whitespace-nowrap shrink-0"
+                            title="시목·시율 같은 생후 주수(수유횟수·간격·수면시간) 비교 팝업"
+                          >
+                            👶 동주수 비교
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
                               const tStr = getTodayStr();
                               if (!handoverDate || handoverDate < tStr) setHandoverDate(tStr);
                               const cid = activeChild?.id;
@@ -52590,26 +52612,74 @@ time: "", location: "",
                               setHandoverModalTab("config");
                               setIsHandoverModalOpen(true);
                             }}
-                            className="px-2 py-1 rounded-full bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-800 text-[11.5px] font-extrabold whitespace-nowrap"
+                            className="px-2 py-1 rounded-full bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-800 text-[11px] font-extrabold whitespace-nowrap shrink-0"
                             title="1탭 카톡 육아 인수인계 열기"
                           >
                             🤝 인수인계
                           </button>
-                          <select
-                            value={activityDateFilter}
-                            onChange={(e) => setActivityDateFilter(e.target.value)}
-                            className="min-w-0 truncate px-2 py-1 rounded-full border border-stone-200 bg-white text-[11.5px] font-extrabold text-stone-700"
-                          >
-                            <option value="all">📅 전체</option>
-                            {[...new Set(sum.list.map((a) => a.date).filter(Boolean))]
-                              .sort((a, b) => b.localeCompare(a))
-                              .map((dStr) => (
-                                <option key={dStr} value={dStr}>
-                                  {dStr} ({getDayName(dStr)})
-                                </option>
-                              ))}
-                          </select>
                         </div>
+                      </div>
+                      {/* 특정 과거 일자 직접 지정 + ◀/▶ 1일 이동 + 기록 있는 날짜 선택 */}
+                      <div className="flex items-center gap-1.5 flex-wrap bg-[#FAF8F3] px-2 py-1.5 rounded-xl border border-stone-200/80">
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const base = activityDateFilter !== "all" ? activityDateFilter : getTodayStr();
+                              setActivityDateFilter(shiftKstDateStr(base, -1));
+                            }}
+                            className="w-7 h-7 rounded-lg bg-white hover:bg-stone-100 border border-stone-200 text-stone-600 text-[11px] font-black flex items-center justify-center shrink-0"
+                            title="하루 이전"
+                            aria-label="하루 이전"
+                          >
+                            ◀
+                          </button>
+                          <input
+                            type="date"
+                            value={activityDateFilter !== "all" ? activityDateFilter : ""}
+                            onChange={(e) => setActivityDateFilter(e.target.value || "all")}
+                            className="h-7 px-2 rounded-lg border border-stone-200 bg-white text-[11.5px] font-extrabold text-stone-800"
+                            aria-label="조회 일자 직접 지정"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const base = activityDateFilter !== "all" ? activityDateFilter : getTodayStr();
+                              setActivityDateFilter(shiftKstDateStr(base, 1));
+                            }}
+                            className="w-7 h-7 rounded-lg bg-white hover:bg-stone-100 border border-stone-200 text-stone-600 text-[11px] font-black flex items-center justify-center shrink-0"
+                            title="하루 다음"
+                            aria-label="하루 다음"
+                          >
+                            ▶
+                          </button>
+                        </div>
+                        <select
+                          value={activityDateFilter}
+                          onChange={(e) => setActivityDateFilter(e.target.value)}
+                          className="flex-1 min-w-[110px] h-7 px-2 rounded-lg border border-stone-200 bg-white text-[11px] font-extrabold text-stone-700 truncate"
+                        >
+                          <option value="all">📅 전체 기록일</option>
+                          {activityDateFilter !== "all" && !sum.list.some((a) => a.date === activityDateFilter) && (
+                            <option value={activityDateFilter}>{activityDateFilter} (기록 없음)</option>
+                          )}
+                          {[...new Set(sum.list.map((a) => a.date).filter(Boolean))]
+                            .sort((a, b) => b.localeCompare(a))
+                            .map((dStr) => (
+                              <option key={dStr} value={dStr}>
+                                {dStr} ({getDayName(dStr)})
+                              </option>
+                            ))}
+                        </select>
+                        {activityDateFilter !== "all" && (
+                          <button
+                            type="button"
+                            onClick={() => setActivityDateFilter("all")}
+                            className="h-7 px-2 rounded-lg bg-[#EEF3EE] hover:bg-[#DFE9E0] border border-[#C9D8CC] text-[#35503C] text-[10.5px] font-extrabold whitespace-nowrap shrink-0"
+                          >
+                            전체
+                          </button>
+                        )}
                       </div>
                     </div>
                   )}
@@ -53391,6 +53461,18 @@ time: "", location: "",
                           📋 성장요약
                         </button>
                       )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const siyul = CHILDREN_INFO.find((c) => c.id === "시율") || CHILDREN_INFO[1] || CHILDREN_INFO[0];
+                          setSiblingCompareWeek(getChildWeekOfLife(siyul?.birthDate || "2026-11-06"));
+                          setSiblingCompareModalOpen(true);
+                        }}
+                        className="px-2 py-1 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-[11px] font-extrabold whitespace-nowrap shrink-0"
+                        title="시목·시율 같은 주수 수유·수면 비교 팝업"
+                      >
+                        👶 동주수 비교
+                      </button>
                     </div>
                   </div>
                   <div className="grid grid-cols-2 gap-2">
@@ -54857,9 +54939,35 @@ time: "", location: "",
                           >
                             📸 사진만
                           </button>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <input
+                              type="date"
+                              value={diaryDateFilter}
+                              onChange={(e) => {
+                                setDiaryDateFilter(e.target.value || "");
+                                if (e.target.value) setDiaryMonthFilter("all");
+                              }}
+                              className="h-7 px-1.5 rounded-full border border-stone-200 bg-white text-[11px] font-extrabold text-stone-700"
+                              aria-label="육아일기 특정 일자 조회"
+                              title="특정 일자 일기 바로 조회"
+                            />
+                            {diaryDateFilter && (
+                              <button
+                                type="button"
+                                onClick={() => setDiaryDateFilter("")}
+                                className="px-1.5 py-0.5 rounded-full bg-stone-100 text-stone-600 text-[10px] font-black whitespace-nowrap"
+                                title="일자 필터 해제"
+                              >
+                                ✕
+                              </button>
+                            )}
+                          </div>
                           <select
                             value={diaryMonthFilter}
-                            onChange={(e) => setDiaryMonthFilter(e.target.value)}
+                            onChange={(e) => {
+                              setDiaryMonthFilter(e.target.value);
+                              if (e.target.value !== "all") setDiaryDateFilter("");
+                            }}
                             className="min-w-0 truncate px-2 py-1 rounded-full border border-stone-200 bg-white text-[11.5px] font-extrabold text-stone-700"
                           >
                           <option value="all">📅 전체 월</option>
@@ -54932,6 +55040,7 @@ time: "", location: "",
                     const childDiaries = babyDiaryEntries.filter((d) => {
                       const targetFilterChild = diaryChildFilter === "active" ? activeChild.id : diaryChildFilter;
                       if (targetFilterChild !== "all" && !getDiaryEntryChildIds(d).includes(targetFilterChild)) return false;
+                      if (diaryDateFilter && String(d.date || "").slice(0, 10) !== diaryDateFilter) return false;
                       if (diaryMonthFilter !== "all" && !String(d.date || "").startsWith(diaryMonthFilter)) return false;
                       if (diaryPhotoOnlyFilter && getDiaryEntryPhotos(d).length === 0) return false;
                       if (!q) return true;
@@ -54943,7 +55052,7 @@ time: "", location: "",
                       );
                     });
                     if (childDiaries.length === 0) {
-                      const hasDiaryFilter = Boolean(q || diaryMonthFilter !== "all" || diaryPhotoOnlyFilter || diaryChildFilter !== "active");
+                      const hasDiaryFilter = Boolean(q || diaryDateFilter || diaryMonthFilter !== "all" || diaryPhotoOnlyFilter || diaryChildFilter !== "active");
                       return (
                         <div className="space-y-2">
                           {renderStatusState({
@@ -73450,6 +73559,187 @@ time: "", location: "",
           </div>
         </div>
       )}
+
+      {siblingCompareModalOpen && (() => {
+        const cmp = computeSiblingWeekComparison(babyActivities, siblingCompareWeek, CHILDREN_INFO);
+        const sm = cmp.items.find((x) => x.child.id === "시목") || cmp.items[0];
+        const sy = cmp.items.find((x) => x.child.id === "시율") || cmp.items[1];
+        const siyulCurrentWeek = getChildWeekOfLife(sy?.child?.birthDate || "2026-11-06");
+        const fmtHm = (minVal) => {
+          if (minVal === null || minVal === undefined || Number.isNaN(Number(minVal))) return "기록 없음";
+          const m = Math.max(0, Math.round(Number(minVal)));
+          const h = Math.floor(m / 60);
+          const rem = m % 60;
+          return h > 0 ? `${h}시간 ${rem}분` : `${rem}분`;
+        };
+        const fmtRange = (s, e) => s && e ? `${s.slice(2).replace(/-/g, ".")}~${e.slice(5).replace(/-/g, ".")}` : "-";
+        const jumpToChildWeek = (item) => {
+          if (!item?.child) return;
+          setSelectedChildId(item.child.id);
+          setActiveTab("baby");
+          setBabySubTab("activity");
+          setActivityTypeFilter("all");
+          setActivityDateFilter(item.latestRecordDate || item.startDate || "all");
+          setSiblingCompareModalOpen(false);
+          showToast(`📅 ${item.child.name} 생후 ${cmp.week}주차(${item.latestRecordDate || item.startDate}) 기록으로 이동했습니다.`);
+        };
+        return (
+          <div
+            className="fixed inset-0 bg-black/50 z-[80] flex items-end sm:items-center justify-center p-3 backdrop-blur-[1px]"
+            onClick={() => setSiblingCompareModalOpen(false)}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="bg-white w-full max-w-md rounded-3xl p-4 space-y-3 shadow-2xl border border-stone-200 max-h-[86vh] overflow-y-auto"
+            >
+              <div className="flex items-center justify-between gap-2 pb-2 border-b border-stone-100">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="text-[18px] shrink-0">👶</span>
+                  <div className="min-w-0">
+                    <h3 className="text-[14px] font-black text-stone-900 truncate">시목 · 시율 같은 주수 비교</h3>
+                    <div className="text-[10.5px] font-bold text-stone-400">생후 {cmp.dayStart}~{cmp.dayEnd}일 (동일 주수 7일 평균)</div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSiblingCompareModalOpen(false)}
+                  className="w-7 h-7 rounded-lg hover:bg-stone-100 text-stone-400 flex items-center justify-center shrink-0"
+                  aria-label="닫기"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* 주수 탐색 바 */}
+              <div className="flex items-center justify-between gap-1.5 bg-[#FAF8F3] p-2 rounded-2xl border border-stone-200">
+                <button
+                  type="button"
+                  onClick={() => setSiblingCompareWeek((w) => Math.max(1, w - 1))}
+                  disabled={siblingCompareWeek <= 1}
+                  className="w-8 h-8 rounded-xl bg-white hover:bg-stone-100 disabled:opacity-40 border border-stone-200 font-black text-[12px] text-stone-700 shrink-0"
+                >
+                  ◀
+                </button>
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <select
+                    value={siblingCompareWeek}
+                    onChange={(e) => setSiblingCompareWeek(Math.max(1, Number(e.target.value) || 1))}
+                    className="h-8 px-2.5 rounded-xl border border-[#C9D8CC] bg-[#EEF3EE] text-[#35503C] text-[12.5px] font-black"
+                  >
+                    {Array.from({ length: 72 }, (_, idx) => idx + 1).map((wk) => (
+                      <option key={wk} value={wk}>
+                        생후 {wk}주차 ({(wk - 1) * 7 + 1}~{wk * 7}일)
+                      </option>
+                    ))}
+                  </select>
+                  {siblingCompareWeek !== siyulCurrentWeek && (
+                    <button
+                      type="button"
+                      onClick={() => setSiblingCompareWeek(siyulCurrentWeek)}
+                      className="h-8 px-2 rounded-xl bg-white hover:bg-[#EEF3EE] border border-stone-200 text-[#35503C] text-[10.5px] font-extrabold whitespace-nowrap shrink-0"
+                    >
+                      시율 현재({siyulCurrentWeek}주)
+                    </button>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSiblingCompareWeek((w) => Math.min(72, w + 1))}
+                  disabled={siblingCompareWeek >= 72}
+                  className="w-8 h-8 rounded-xl bg-white hover:bg-stone-100 disabled:opacity-40 border border-stone-200 font-black text-[12px] text-stone-700 shrink-0"
+                >
+                  ▶
+                </button>
+              </div>
+
+              {/* 매칭 기간 안내 */}
+              <div className="grid grid-cols-2 gap-2">
+                {[sm, sy].filter(Boolean).map((it) => (
+                  <div key={it.child.id} className="p-2.5 rounded-2xl bg-[#FAF8F3] border border-stone-200/90 space-y-0.5 min-w-0">
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-[12.5px] font-black text-stone-900 whitespace-nowrap">{it.child.emoji} {it.child.name}</span>
+                      <span className="px-1.5 py-0.5 rounded-full bg-white border border-stone-200 text-[10px] font-bold text-stone-500 whitespace-nowrap">
+                        {it.recordedDays}일 기록
+                      </span>
+                    </div>
+                    <div className="text-[10.5px] font-semibold text-stone-500 truncate">{fmtRange(it.startDate, it.endDate)}</div>
+                  </div>
+                ))}
+              </div>
+
+              {/* 핵심 4대 지표 비교표 */}
+              <div className="rounded-2xl border border-stone-200 overflow-hidden bg-white">
+                <div className="grid grid-cols-[92px_1fr_1fr] bg-[#EEF3EE] text-[#35503C] text-[11px] font-black text-center py-2 px-2 border-b border-[#C9D8CC]">
+                  <div className="text-left">비교 항목</div>
+                  <div>👦🏻 시목</div>
+                  <div>👶🏻 시율</div>
+                </div>
+                <div className="divide-y divide-stone-100 text-center text-[12px]">
+                  <div className="grid grid-cols-[92px_1fr_1fr] items-center py-2.5 px-2">
+                    <div className="text-left text-[11px] font-extrabold text-stone-600 whitespace-nowrap">🍼 수유 횟수</div>
+                    <div className="min-w-0">
+                      <div className="font-black text-stone-900">{sm?.avgFeedCount !== null ? `${sm.avgFeedCount}회/일` : "-"}</div>
+                      {sm?.recordedDays > 0 && (
+                        <div className="text-[10px] font-semibold text-stone-400 truncate">
+                          {sm.avgFeedMl > 0 ? `${sm.avgFeedMl}ml` : ""}{sm.avgFeedMl > 0 && sm.avgBreastMin > 0 ? "·" : ""}{sm.avgBreastMin > 0 ? `모유${sm.avgBreastMin}분` : ""}
+                        </div>
+                      )}
+                    </div>
+                    <div className="min-w-0">
+                      <div className="font-black text-[#35503C]">{sy?.avgFeedCount !== null ? `${sy.avgFeedCount}회/일` : "-"}</div>
+                      {sy?.recordedDays > 0 && (
+                        <div className="text-[10px] font-semibold text-stone-400 truncate">
+                          {sy.avgFeedMl > 0 ? `${sy.avgFeedMl}ml` : ""}{sy.avgFeedMl > 0 && sy.avgBreastMin > 0 ? "·" : ""}{sy.avgBreastMin > 0 ? `모유${sy.avgBreastMin}분` : ""}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-[92px_1fr_1fr] items-center py-2.5 px-2 bg-[#FAF8F3]/50">
+                    <div className="text-left text-[11px] font-extrabold text-stone-600 whitespace-nowrap">⏱️ 수유 간격</div>
+                    <div className="font-black text-stone-900">{fmtHm(sm?.avgFeedIntervalMin)}</div>
+                    <div className="font-black text-[#35503C]">{fmtHm(sy?.avgFeedIntervalMin)}</div>
+                  </div>
+
+                  <div className="grid grid-cols-[92px_1fr_1fr] items-center py-2.5 px-2">
+                    <div className="text-left text-[11px] font-extrabold text-stone-600 whitespace-nowrap">😴 수면 시간</div>
+                    <div className="font-black text-stone-900">{fmtHm(sm?.avgSleepMin)}</div>
+                    <div className="font-black text-[#35503C]">{fmtHm(sy?.avgSleepMin)}</div>
+                  </div>
+
+                  <div className="grid grid-cols-[92px_1fr_1fr] items-center py-2.5 px-2 bg-[#FAF8F3]/50">
+                    <div className="text-left text-[11px] font-extrabold text-stone-600 whitespace-nowrap">🧷 기저귀</div>
+                    <div className="font-black text-stone-700">{sm?.avgDiaperCount !== null ? `${sm.avgDiaperCount}회/일` : "-"}</div>
+                    <div className="font-black text-[#35503C]">{sy?.avgDiaperCount !== null ? `${sy.avgDiaperCount}회/일` : "-"}</div>
+                  </div>
+                </div>
+              </div>
+
+              {/* 해당 주간 기록으로 1탭 바로 이동 */}
+              <div className="grid grid-cols-2 gap-2">
+                {sm && (
+                  <button
+                    type="button"
+                    onClick={() => jumpToChildWeek(sm)}
+                    className="py-2 px-2.5 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-800 text-[11.5px] font-extrabold whitespace-nowrap"
+                  >
+                    📅 시목 {cmp.week}주차 보기
+                  </button>
+                )}
+                {sy && (
+                  <button
+                    type="button"
+                    onClick={() => jumpToChildWeek(sy)}
+                    className="py-2 px-2.5 rounded-xl bg-[#3F624D] hover:bg-[#35503C] text-white text-[11.5px] font-extrabold whitespace-nowrap"
+                  >
+                    📅 시율 {cmp.week}주차 보기
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {pageExportModal && (
         <div

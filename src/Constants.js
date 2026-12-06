@@ -1712,7 +1712,7 @@ export const compressDataUrlForFirestore = (dataUrl, maxSide = 720, quality = 0.
   });
 
 
-export const APP_CODE_VERSION = "v15.00";
+export const APP_CODE_VERSION = "v15.01";
 
 
 export const formatRoutineTimeLabel = (hhmm) => {
@@ -1729,7 +1729,7 @@ export const isRoutineTimeOverdue = (hhmm) => {
   const cur = getKstNowParts().hhmm;
   return cur > String(hhmm).trim();
 };
-export const APP_BUILD_DATE = "2026-12-06 21:15";
+export const APP_BUILD_DATE = "2026-12-07 03:45";
 export const UI_TOKENS = {
   ivoryBg: "bg-[#FAF8F3]",
   beigeSurface: "bg-[#F3EEE4]",
@@ -1799,6 +1799,17 @@ export const formatTime12Ko = (ms) => {
 
 
 export const INITIAL_PATCH_NOTES = [
+  {
+    id: "patch-v15.01",
+    version: "v15.01",
+    date: "2026-12-07",
+    title: "📅 육아 수유·생활 & 일기 특정 일자 직접 지정 과거 조회 + 👶 시목·시율 같은 주수(동주수) 비교 팝업 신설 + 🔧 마지막 기저귀/수유/수면 겹침 해소",
+    items: [
+      "📅 [특정 일자 직접 지정 과거 조회 · 유사 메뉴 확산] ① 육아 > 수유·생활 필터 바에 달력 일자 지정(<input type=date>)과 ◀/▶ 1일 이동, '전체' 초기화 버튼을 추가해 수천 건의 과거 기록 중 원하는 날짜로 즉시 이동할 수 있습니다. ② 특정 과거 일자를 선택하면 상단 요약 바와 📋 복사 버튼도 자동으로 해당 날짜의 수유(횟수·총량·평균 간격)·기저귀·수면 요약으로 전환됩니다. ③ 동일한 특정 일자 지정 조회를 육아 > 일기 탭에도 확산 적용했습니다.",
+      "👶 [시목 vs 시율 같은 주수(동주수) 비교 팝업 & 미니버튼] ① 육아 > 수유·생활 필터 바와 육아 > 성장기록 헤더에 [👶 동주수 비교] 미니버튼을 신설했습니다. ② 팝업에서 시목(2025-08-03생)과 시율(2026-11-06생)의 동일한 생후 N주차(기본값: 시율 현재 주수, 1~70주차 자유 탐색) 7일 구간을 자동 매칭해 일평균 수유 횟수(수유량)·평균 수유 간격·일평균 수면 시간·기저귀 횟수를 나란히 비교하고, [해당주 기록 보기] 1탭으로 해당 아이·날짜 타임라인으로 바로 이동할 수 있습니다.",
+      "🔧 [모바일 겹침 수정] 육아 > 수유·생활 상단 3열(마지막 기저귀 · 마지막 수유 · 마지막 수면)에서 경과일이 길 때(예: 203일 16시간 전) 옆 열과 글자가 겹치던 레이아웃을 min-w-0 · 반응형 폰트 · truncate로 정비했습니다."
+    ]
+  },
   {
     id: "patch-v15.00",
     version: "v15.00",
@@ -7842,6 +7853,87 @@ export const CHILDREN_INFO = [
   { id: "시목", name: "시목", birthDate: "2025-08-03", gender: "남아", emoji: "👦🏻", badge: "첫째" },
   { id: "시율", name: "시율", birthDate: "2026-11-06", gender: "여아", emoji: "👶🏻", badge: "둘째" }
 ];
+
+// 시목·시율 같은 생후 주수(1주차=생후 0~6일) 수유횟수·수유간격·수면시간·기저귀 비교 계산기
+export const getChildWeekOfLife = (birthDateStr, targetDateStr = "") => {
+  const bStr = String(birthDateStr || "").slice(0, 10);
+  const tStr = String(targetDateStr || new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10)).slice(0, 10);
+  const bMs = Date.parse(`${bStr}T00:00:00Z`);
+  const tMs = Date.parse(`${tStr}T00:00:00Z`);
+  if (!Number.isFinite(bMs) || !Number.isFinite(tMs)) return 1;
+  const diffDays = Math.max(0, Math.floor((tMs - bMs) / 86400000));
+  return Math.max(1, Math.floor(diffDays / 7) + 1);
+};
+
+export const computeSiblingWeekComparison = (babyActivities = [], targetWeek = 1, children = CHILDREN_INFO) => {
+  const wk = Math.max(1, Math.min(120, Math.floor(Number(targetWeek) || 1)));
+  const offsetStart = (wk - 1) * 7;
+  const offsetEnd = offsetStart + 6;
+  const list = Array.isArray(babyActivities) ? babyActivities : [];
+  const addDaysUtc = (ymd, delta) => {
+    const ms = Date.parse(`${String(ymd).slice(0, 10)}T00:00:00Z`);
+    if (!Number.isFinite(ms)) return "";
+    return new Date(ms + delta * 86400000).toISOString().slice(0, 10);
+  };
+
+  const results = (Array.isArray(children) ? children : CHILDREN_INFO).map((child) => {
+    const startDate = addDaysUtc(child.birthDate, offsetStart);
+    const endDate = addDaysUtc(child.birthDate, offsetEnd);
+    const matched = list.filter(
+      (a) => a && a.childId === child.id && a.date && a.date >= startDate && a.date <= endDate
+    );
+    const daySet = new Set(matched.map((a) => a.date));
+    const recordedDays = daySet.size;
+
+    const feeds = matched
+      .filter((a) => ["모유", "분유", "유축수유"].includes(a.type))
+      .sort((a, b) => (Number(a.startMs) || 0) - (Number(b.startMs) || 0));
+    const feedMlTotal = feeds
+      .filter((a) => a.type === "분유" || a.type === "유축수유")
+      .reduce((s, a) => s + (Number(a.amountMl) || 0), 0);
+    const breastMinTotal = feeds
+      .filter((a) => a.type === "모유")
+      .reduce((s, a) => s + (Number(a.durationMin) || 0), 0);
+
+    // 연속 수유 간격(15분~12시간 범위 내 실제 수유 텀만 집계해 누락일 왜곡 방지)
+    const intervalMins = [];
+    for (let i = 1; i < feeds.length; i++) {
+      const prevMs = Number(feeds[i - 1].startMs) || 0;
+      const curMs = Number(feeds[i].startMs) || 0;
+      if (prevMs > 0 && curMs > prevMs) {
+        const diffM = Math.round((curMs - prevMs) / 60000);
+        if (diffM >= 15 && diffM <= 720) intervalMins.push(diffM);
+      }
+    }
+    const avgFeedIntervalMin = intervalMins.length > 0
+      ? Math.round(intervalMins.reduce((s, v) => s + v, 0) / intervalMins.length)
+      : null;
+
+    const sleepMinTotal = matched
+      .filter((a) => a.type === "수면")
+      .reduce((s, a) => s + (Number(a.durationMin) || 0), 0);
+    const diaperTotal = matched.filter((a) => a.type === "기저귀").length;
+    const sortedDates = [...daySet].sort((a, b) => b.localeCompare(a));
+
+    return {
+      child,
+      week: wk,
+      startDate,
+      endDate,
+      recordedDays,
+      totalRecords: matched.length,
+      avgFeedCount: recordedDays > 0 ? Number((feeds.length / recordedDays).toFixed(1)) : null,
+      avgFeedMl: recordedDays > 0 ? Math.round(feedMlTotal / recordedDays) : 0,
+      avgBreastMin: recordedDays > 0 ? Math.round(breastMinTotal / recordedDays) : 0,
+      avgFeedIntervalMin,
+      avgSleepMin: recordedDays > 0 ? Math.round(sleepMinTotal / recordedDays) : null,
+      avgDiaperCount: recordedDays > 0 ? Number((diaperTotal / recordedDays).toFixed(1)) : null,
+      latestRecordDate: sortedDates[0] || startDate
+    };
+  });
+
+  return { week: wk, dayStart: offsetStart + 1, dayEnd: offsetEnd + 1, items: results };
+};
 
 
 // 질병관리청 · 대한소아청소년과학회 「2017 소아청소년 성장도표」 (0~35개월, [월령, P3, P50, P97])
