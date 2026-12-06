@@ -1712,7 +1712,7 @@ export const compressDataUrlForFirestore = (dataUrl, maxSide = 720, quality = 0.
   });
 
 
-export const APP_CODE_VERSION = "v15.04";
+export const APP_CODE_VERSION = "v15.06";
 
 
 export const formatRoutineTimeLabel = (hhmm) => {
@@ -1729,7 +1729,7 @@ export const isRoutineTimeOverdue = (hhmm) => {
   const cur = getKstNowParts().hhmm;
   return cur > String(hhmm).trim();
 };
-export const APP_BUILD_DATE = "2026-12-07 04:02";
+export const APP_BUILD_DATE = "2026-12-07 04:08";
 export const UI_TOKENS = {
   ivoryBg: "bg-[#FAF8F3]",
   beigeSurface: "bg-[#F3EEE4]",
@@ -1799,6 +1799,24 @@ export const formatTime12Ko = (ms) => {
 
 
 export const INITIAL_PATCH_NOTES = [
+  {
+    id: "patch-v15.06",
+    version: "v15.06",
+    date: "2026-12-07",
+    title: "🌱 육아 수유·생활 날짜 헤더 옆 'N주 N일차' 미니 배지 표시",
+    items: [
+      "🌱 [날짜 옆 주·일차 미니 배지] 육아 > 수유·생활 타임라인의 각 날짜 헤더(예: 8월 5일 (화)) 바로 옆에 생후 몇 주 몇 일차인지(예: 1주 3일차) 작고 깔끔한 세이지 톤 배지로 자동 표시합니다."
+    ]
+  },
+  {
+    id: "patch-v15.05",
+    version: "v15.05",
+    date: "2026-12-07",
+    title: "🔧 시목·시율 동주수 비교 팝업 주수 탐색 바 버튼 겹침 수정",
+    items: [
+      "🔧 [버튼 겹침 해소] 시목·시율 같은 주수 비교 팝업에서 '시율 현재(N주)' 버튼이 우측 ▶ 버튼과 겹치던 레이아웃을 분리해, 주수 탐색 바는 [◀ · 생후 N주차 선택(flex-1) · ▶] 3열로 깔끔하게 정렬하고 '현재 N주' 복귀 버튼은 상단 헤더 우측으로 이동했습니다."
+    ]
+  },
   {
     id: "patch-v15.04",
     version: "v15.04",

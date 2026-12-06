@@ -52734,7 +52734,20 @@ time: "", location: "",
                                   const parts = String(grp.date || "").split("-");
                                   const mmdd = parts.length === 3 ? `${Number(parts[1])}월 ${Number(parts[2])}일` : grp.date;
                                   const prefix = grp.date === todayKey ? "오늘 · " : grp.date === yestKey ? "어제 · " : "";
-                                  return `${prefix}${mmdd} (${getDayName(grp.date)})`;
+                                  const dLife = getChildDaysOfLife(activeChild?.birthDate, grp.date);
+                                  const wkBadge = dLife !== null && dLife > 0
+                                    ? `${Math.floor((dLife - 1) / 7) + 1}주 ${((dLife - 1) % 7) + 1}일차`
+                                    : "";
+                                  return (
+                                    <>
+                                      <span className="whitespace-nowrap">{`${prefix}${mmdd} (${getDayName(grp.date)})`}</span>
+                                      {wkBadge && (
+                                        <span className="px-1.5 py-0.5 rounded-full bg-[#EEF3EE] text-[#35503C] border border-[#C9D8CC]/80 text-[10px] font-extrabold whitespace-nowrap leading-none">
+                                          {wkBadge}
+                                        </span>
+                                      )}
+                                    </>
+                                  );
                                 })()}
                               </span>
                               <div className="flex items-center gap-1.5 text-[11px] font-bold flex-wrap">
@@ -73611,53 +73624,54 @@ time: "", location: "",
                     <div className="text-[10.5px] font-bold text-stone-400">생후 {cmp.dayStart}~{cmp.dayEnd}일 (동일 주수 7일 평균)</div>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setSiblingCompareModalOpen(false)}
-                  className="w-7 h-7 rounded-lg hover:bg-stone-100 text-stone-400 flex items-center justify-center shrink-0"
-                  aria-label="닫기"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-
-              {/* 주수 탐색 바 */}
-              <div className="flex items-center justify-between gap-1.5 bg-[#FAF8F3] p-2 rounded-2xl border border-stone-200">
-                <button
-                  type="button"
-                  onClick={() => setSiblingCompareWeek((w) => Math.max(1, w - 1))}
-                  disabled={siblingCompareWeek <= 1}
-                  className="w-8 h-8 rounded-xl bg-white hover:bg-stone-100 disabled:opacity-40 border border-stone-200 font-black text-[12px] text-stone-700 shrink-0"
-                >
-                  ◀
-                </button>
-                <div className="flex items-center gap-1.5 min-w-0">
-                  <select
-                    value={siblingCompareWeek}
-                    onChange={(e) => setSiblingCompareWeek(Math.max(1, Number(e.target.value) || 1))}
-                    className="h-8 px-2.5 rounded-xl border border-[#C9D8CC] bg-[#EEF3EE] text-[#35503C] text-[12.5px] font-black"
-                  >
-                    {Array.from({ length: 72 }, (_, idx) => idx + 1).map((wk) => (
-                      <option key={wk} value={wk}>
-                        생후 {wk}주차 ({(wk - 1) * 7 + 1}~{wk * 7}일)
-                      </option>
-                    ))}
-                  </select>
+                <div className="flex items-center gap-1 shrink-0">
                   {siblingCompareWeek !== siyulCurrentWeek && (
                     <button
                       type="button"
                       onClick={() => setSiblingCompareWeek(siyulCurrentWeek)}
-                      className="h-8 px-2 rounded-xl bg-white hover:bg-[#EEF3EE] border border-stone-200 text-[#35503C] text-[10.5px] font-extrabold whitespace-nowrap shrink-0"
+                      className="h-7 px-2 rounded-lg bg-[#EEF3EE] hover:bg-[#DFE9E0] border border-[#C9D8CC] text-[#35503C] text-[10.5px] font-extrabold whitespace-nowrap shrink-0"
+                      title="시율 현재 생후 주수로 돌아가기"
                     >
-                      시율 현재({siyulCurrentWeek}주)
+                      현재 {siyulCurrentWeek}주
                     </button>
                   )}
+                  <button
+                    type="button"
+                    onClick={() => setSiblingCompareModalOpen(false)}
+                    className="w-7 h-7 rounded-lg hover:bg-stone-100 text-stone-400 flex items-center justify-center shrink-0"
+                    aria-label="닫기"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
                 </div>
+              </div>
+
+              {/* 주수 탐색 바 (겹침 방지: ◀ · flex-1 select · ▶ 3열 고정) */}
+              <div className="flex items-center gap-1.5 bg-[#FAF8F3] p-2 rounded-2xl border border-stone-200">
+                <button
+                  type="button"
+                  onClick={() => setSiblingCompareWeek((w) => Math.max(1, w - 1))}
+                  disabled={siblingCompareWeek <= 1}
+                  className="w-8 h-8 rounded-xl bg-white hover:bg-stone-100 disabled:opacity-40 border border-stone-200 font-black text-[12px] text-stone-700 shrink-0 flex items-center justify-center"
+                >
+                  ◀
+                </button>
+                <select
+                  value={siblingCompareWeek}
+                  onChange={(e) => setSiblingCompareWeek(Math.max(1, Number(e.target.value) || 1))}
+                  className="flex-1 min-w-0 h-8 px-2.5 rounded-xl border border-[#C9D8CC] bg-[#EEF3EE] text-[#35503C] text-[12.5px] font-black truncate"
+                >
+                  {Array.from({ length: 72 }, (_, idx) => idx + 1).map((wk) => (
+                    <option key={wk} value={wk}>
+                      생후 {wk}주차 ({(wk - 1) * 7 + 1}~{wk * 7}일)
+                    </option>
+                  ))}
+                </select>
                 <button
                   type="button"
                   onClick={() => setSiblingCompareWeek((w) => Math.min(72, w + 1))}
                   disabled={siblingCompareWeek >= 72}
-                  className="w-8 h-8 rounded-xl bg-white hover:bg-stone-100 disabled:opacity-40 border border-stone-200 font-black text-[12px] text-stone-700 shrink-0"
+                  className="w-8 h-8 rounded-xl bg-white hover:bg-stone-100 disabled:opacity-40 border border-stone-200 font-black text-[12px] text-stone-700 shrink-0 flex items-center justify-center"
                 >
                   ▶
                 </button>
