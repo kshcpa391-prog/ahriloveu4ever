@@ -6609,7 +6609,10 @@ function MainApp() {
           house_med_expiry_presets: Array.isArray(saved.house_med_expiry_presets) && saved.house_med_expiry_presets.length > 0 ? saved.house_med_expiry_presets.map((s) => String(s || "").trim()).filter(Boolean) : [...DEFAULT_HOUSE_MED_EXPIRY_PRESETS],
           schedule_duration_presets: Array.isArray(saved.schedule_duration_presets) && saved.schedule_duration_presets.length > 0 ? saved.schedule_duration_presets.map((s) => String(s || "").trim()).filter(Boolean) : [...DEFAULT_SCHEDULE_DURATION_PRESETS],
           car_parking_floors: Array.isArray(saved.car_parking_floors) && saved.car_parking_floors.length > 0 ? saved.car_parking_floors.map((s) => String(s || "").trim()).filter(Boolean) : [...CAR_PARKING_FLOOR_PRESETS],
-          self_care_types: Array.isArray(saved.self_care_types) && saved.self_care_types.length > 0 ? saved.self_care_types.map((s) => String(s || "").trim()).filter(Boolean) : [...DEFAULT_SELF_CARE_TYPES]
+          self_care_types: Array.isArray(saved.self_care_types) && saved.self_care_types.length > 0 ? saved.self_care_types.map((s) => String(s || "").trim()).filter(Boolean) : [...DEFAULT_SELF_CARE_TYPES],
+          car_record_types: Array.isArray(saved.car_record_types) && saved.car_record_types.length > 0 ? saved.car_record_types.map((s) => String(s || "").trim()).filter(Boolean) : [...DEFAULT_CAR_RECORD_TYPES],
+          secret_note_cats: Array.isArray(saved.secret_note_cats) && saved.secret_note_cats.length > 0 ? saved.secret_note_cats.map((s) => String(s || "").trim()).filter(Boolean) : [...DEFAULT_SECRET_NOTE_CATS],
+          workout_video_cats: Array.isArray(saved.workout_video_cats) && saved.workout_video_cats.length > 0 ? saved.workout_video_cats.map((s) => String(s || "").trim()).filter(Boolean) : [...DEFAULT_WORKOUT_VIDEO_CATS]
         };
       }
     } catch (e) {}
@@ -6660,7 +6663,10 @@ function MainApp() {
       house_med_expiry_presets: [...DEFAULT_HOUSE_MED_EXPIRY_PRESETS],
       schedule_duration_presets: [...DEFAULT_SCHEDULE_DURATION_PRESETS],
       car_parking_floors: [...CAR_PARKING_FLOOR_PRESETS],
-      self_care_types: [...DEFAULT_SELF_CARE_TYPES]
+      self_care_types: [...DEFAULT_SELF_CARE_TYPES],
+      car_record_types: [...DEFAULT_CAR_RECORD_TYPES],
+      secret_note_cats: [...DEFAULT_SECRET_NOTE_CATS],
+      workout_video_cats: [...DEFAULT_WORKOUT_VIDEO_CATS]
     };
   });
   const fridgeCategories = customCategories.fridge;
@@ -6710,6 +6716,9 @@ function MainApp() {
   const scheduleDurationPresets = (customCategories.schedule_duration_presets || DEFAULT_SCHEDULE_DURATION_PRESETS).map(parseScheduleDurationPresetToken).filter(Boolean);
   const carParkingFloorPresets = customCategories.car_parking_floors || CAR_PARKING_FLOOR_PRESETS;
   const selfCareTypePresets = customCategories.self_care_types || DEFAULT_SELF_CARE_TYPES;
+  const carRecordTypePresets = customCategories.car_record_types || DEFAULT_CAR_RECORD_TYPES;
+  const secretNoteCatPresets = customCategories.secret_note_cats || DEFAULT_SECRET_NOTE_CATS;
+  const workoutVideoCatPresets = customCategories.workout_video_cats || DEFAULT_WORKOUT_VIDEO_CATS;
   const [customBabyVaccines, setCustomBabyVaccines] = useState(() => {
     try {
       const saved = JSON.parse(localStorage.getItem("kim_custom_baby_vaccines_v1") || "[]");
@@ -13272,7 +13281,10 @@ function MainApp() {
               house_med_expiry_presets: Array.isArray(d.house_med_expiry_presets) && d.house_med_expiry_presets.length > 0 ? d.house_med_expiry_presets.map((s) => String(s || "").trim()).filter(Boolean) : [...DEFAULT_HOUSE_MED_EXPIRY_PRESETS],
               schedule_duration_presets: Array.isArray(d.schedule_duration_presets) && d.schedule_duration_presets.length > 0 ? d.schedule_duration_presets.map((s) => String(s || "").trim()).filter(Boolean) : [...DEFAULT_SCHEDULE_DURATION_PRESETS],
           car_parking_floors: Array.isArray(d.car_parking_floors) && d.car_parking_floors.length > 0 ? d.car_parking_floors.map((s) => String(s || "").trim()).filter(Boolean) : [...CAR_PARKING_FLOOR_PRESETS],
-          self_care_types: Array.isArray(d.self_care_types) && d.self_care_types.length > 0 ? d.self_care_types.map((s) => String(s || "").trim()).filter(Boolean) : [...DEFAULT_SELF_CARE_TYPES]
+          self_care_types: Array.isArray(d.self_care_types) && d.self_care_types.length > 0 ? d.self_care_types.map((s) => String(s || "").trim()).filter(Boolean) : [...DEFAULT_SELF_CARE_TYPES],
+          car_record_types: Array.isArray(d.car_record_types) && d.car_record_types.length > 0 ? d.car_record_types.map((s) => String(s || "").trim()).filter(Boolean) : [...DEFAULT_CAR_RECORD_TYPES],
+          secret_note_cats: Array.isArray(d.secret_note_cats) && d.secret_note_cats.length > 0 ? d.secret_note_cats.map((s) => String(s || "").trim()).filter(Boolean) : [...DEFAULT_SECRET_NOTE_CATS],
+          workout_video_cats: Array.isArray(d.workout_video_cats) && d.workout_video_cats.length > 0 ? d.workout_video_cats.map((s) => String(s || "").trim()).filter(Boolean) : [...DEFAULT_WORKOUT_VIDEO_CATS]
             };
             setCustomCategories(nextCats);
             try { localStorage.setItem("kim_custom_categories_v1", JSON.stringify(nextCats)); } catch (e) {}
@@ -24567,6 +24579,12 @@ ${item.memo}` : `${item.title} 다녀옴!`,
         ? [...CAR_PARKING_FLOOR_PRESETS]
         : kind === "self_care_types"
         ? [...DEFAULT_SELF_CARE_TYPES]
+        : kind === "car_record_types"
+        ? [...DEFAULT_CAR_RECORD_TYPES]
+        : kind === "secret_note_cats"
+        ? [...DEFAULT_SECRET_NOTE_CATS]
+        : kind === "workout_video_cats"
+        ? [...DEFAULT_WORKOUT_VIDEO_CATS]
         : [...NOTICE_CATEGORIES];
     await saveCustomCategoriesToCloud({ ...customCategories, [kind]: defaults }, "↺ 기본 분류 목록으로 복원했습니다.");
   };
@@ -38331,7 +38349,7 @@ time: "", location: "",
           )}
 
           {/* M10: 이번 회차만 루틴 예외 조정 (담당자 · 시각 · 건너뜀 · 메모 — 원본 규칙·내일·과거 보존) */}
-          {scheduleSubTab === "routines" && canViewTab("routines") && (
+          {scheduleSubTab === "routine" && canViewTab("routines") && (
             <div className="pt-1">
               <button
                 type="button"
@@ -38352,7 +38370,7 @@ time: "", location: "",
                     <select
                       value={m10ExceptionDraft.routineId}
                       onChange={(e) => setM10ExceptionDraft((p) => ({ ...p, routineId: e.target.value }))}
-                      className="h-8 px-2 rounded-lg border border-stone-200 text-[11.5px] font-bold col-span-2"
+                      className="h-8 px-2 rounded-lg border border-stone-200 text-[11.5px] font-bold col-span-2 min-w-0 truncate bg-white"
                     >
                       <option value="">루틴 선택...</option>
                       {familyRoutines.map((r) => (
@@ -56330,7 +56348,7 @@ time: "", location: "",
                             const startT = kitchenTimer.startedAtMs ? Number(kitchenTimer.startedAtMs) : (nowT - displaySec * 1000);
                             setKitchenTimer((p) => ({ ...p, open: false }));
                             setActiveTab("baby");
-                            setBabySubTab("activities");
+                            setBabySubTab("activity");
                             setActivityEditModal({
                               isNew: true,
                               id: `act-${activeChild.id}-${nowT}`,
@@ -56447,7 +56465,7 @@ time: "", location: "",
                           <button
                             type="button"
                             onClick={() => {
-                              setBabySubTab("activities");
+                              setBabySubTab("activity");
                               setActiveTab("baby");
                               setKitchenTimer((p) => ({ ...p, minimized: true, open: false }));
                               showToast(`👶 육아 수유·생활에서 '${rec.text}' 기록을 이어갈 수 있어요!`);
@@ -63365,7 +63383,10 @@ time: "", location: "",
           house_med_expiry_presets: { title: "💊 상비약 기한 프리셋", placeholder: "예: 2주뒤, 18달뒤 또는 2년뒤|24|0" },
           schedule_duration_presets: { title: "📆 일정 기간 프리셋", placeholder: "예: 4일간, 2주 또는 10일간|9" },
           car_parking_floors: { title: "🅿️ 주차 층수 프리셋", placeholder: "예: B4, 옥상, 기계식, 외부" },
-          self_care_types: { title: "🧘 셀프케어 유형", placeholder: "예: 스트레칭, 러닝, 반신욕, 영양제" }
+          self_care_types: { title: "🧘 셀프케어 유형", placeholder: "예: 스트레칭, 러닝, 반신욕, 영양제" },
+          car_record_types: { title: "🚗 차량 정비·기록 유형", placeholder: "예: 엔진오일, 와이퍼, 주유, 톨게이트" },
+          secret_note_cats: { title: "🔐 개인 비밀메모 분류", placeholder: "예: 재테크, 육아팁, 위시리스트" },
+          workout_video_cats: { title: "🎬 운동 동영상 분류", placeholder: "예: 하체, 상체, 산후회복, 인터벌" }
         }[categoryManageKind] || { title: "⚙️ 분류 관리", placeholder: "새 분류 입력" };
         return (
           <div
@@ -63445,6 +63466,9 @@ time: "", location: "",
                   { id: "schedule_duration_presets", label: "📆 일정기간", cnt: scheduleDurationPresets.length },
                   { id: "car_parking_floors", label: "🅿️ 주차층수", cnt: carParkingFloorPresets.length },
                   { id: "self_care_types", label: "🧘 셀프케어", cnt: selfCareTypePresets.length },
+                  { id: "car_record_types", label: "🚗 차량정비", cnt: carRecordTypePresets.length },
+                  { id: "secret_note_cats", label: "🔐 비밀메모", cnt: secretNoteCatPresets.length },
+                  { id: "workout_video_cats", label: "🎬 운동분류", cnt: workoutVideoCatPresets.length },
                   { id: "baby_memo_tags", label: "🍼 수유태그", cnt: babyMemoTags.length },
                   { id: "shopping_presets", label: "🛒 자주담기", cnt: shoppingPresets.length },
                   { id: "baby_health_tags", label: "🩺 진료태그", cnt: babyHealthTags.length },
@@ -73601,6 +73625,37 @@ time: "", location: "",
                 <span className="w-4 text-center">📤</span>
                 <span>노트 내보내기 (MD · HTML/PDF · 복사)</span>
               </button>
+              {isEditorUnlocked && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const pg = targetPg;
+                    setPageMenuTargetId(null);
+                    if (quickShortcuts.some((x) => x.kind === "page" && x.pageId === pg.id)) {
+                      showToast("이미 빠른실행 메뉴에 등록된 공유노트입니다.");
+                      return;
+                    }
+                    const nextList = [
+                      ...quickShortcuts,
+                      {
+                        id: `qsc-${Date.now()}`,
+                        kind: "page",
+                        label: String(pg.title || "공유노트").slice(0, 28),
+                        icon: pg.icon || "🗂️",
+                        pageId: pg.id,
+                        youtubeUrl: "",
+                        url: "",
+                        appTarget: ""
+                      }
+                    ];
+                    saveQuickShortcutsToCloud(nextList, `⚡ '${pg.title}' 글을 빠른실행 메뉴에 고정했습니다!`);
+                  }}
+                  className="w-full py-2.5 px-3 rounded-xl hover:bg-[#EEF3EE] text-left text-[13.5px] font-extrabold text-[#35503C] flex items-center gap-2"
+                >
+                  <span className="w-4 text-center">⚡</span>
+                  <span>빠른실행 메뉴에 바로 고정</span>
+                </button>
+              )}
               {canEditTab("notices") && (
                 <button
                   type="button"
