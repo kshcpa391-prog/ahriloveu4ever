@@ -252,6 +252,7 @@ import {
   DEFAULT_SELF_CARE_ITEMS,
   DEFAULT_SELF_CARE_TYPES,
   DEFAULT_WORKOUT_VIDEO_CATS,
+  extractYoutubeVideoId,
   normalizeYoutubeVideoUrl,
   DEFAULT_BODY_WATER_UNIT_ML,
   normalizePatchNoteBullets,
@@ -6250,6 +6251,27 @@ function MainApp() {
 
   // [신규 v7.0] 육아수첩 상태 (선택한 아이, 서브탭, 접종체크, 성장기록, 진료/열 메모)
   const [aiCallLogs, setAiCallLogs] = useState([]);
+  const [aiUsageStats, setAiUsageStats] = useState(() => {
+    const tKey = getKstTodayStr();
+    const mKey = tKey.slice(0, 7);
+    const fallback = { todayKey: tKey, todayCount: 0, monthKey: mKey, monthCount: 0, dailyLimit: 30, estCostUsd: 0, byProvider: {} };
+    try {
+      const saved = JSON.parse(localStorage.getItem("kim_ai_usage_monitor_v1") || "null");
+      if (saved && typeof saved === "object") {
+        return {
+          ...fallback,
+          ...saved,
+          todayKey: tKey,
+          todayCount: saved.todayKey === tKey ? (Number(saved.todayCount) || 0) : 0,
+          monthKey: mKey,
+          monthCount: saved.monthKey === mKey ? (Number(saved.monthCount) || 0) : 0,
+          estCostUsd: saved.monthKey === mKey ? (Number(saved.estCostUsd) || 0) : 0,
+          dailyLimit: Math.max(5, Number(saved.dailyLimit) || 30)
+        };
+      }
+    } catch (e) {}
+    return fallback;
+  });
   const [cookingConfirmModal, setCookingConfirmModal] = useState(null);
 
 
@@ -7576,7 +7598,18 @@ function MainApp() {
   });
   const [isQuickShortcutsModalOpen, setIsQuickShortcutsModalOpen] = useState(false);
   const [editingQuickShortcutId, setEditingQuickShortcutId] = useState(null);
-  const [quickShortcutDraft, setQuickShortcutDraft] = useState({ kind: "url", label: "", icon: "🔗", url: "", appTarget: "daily" });
+  const [quickShortcutDraft, setQuickShortcutDraft] = useState({
+    kind: "url",
+    label: "",
+    icon: "🔗",
+    url: "",
+    youtubeUrl: "",
+    appTarget: "daily",
+    pageId: "",
+    photoUrl: "",
+    photoTitle: ""
+  });
+  const [quickYoutubePlayer, setQuickYoutubePlayer] = useState(null);
   const [selectedPageBlockIds, setSelectedPageBlockIds] = useState([]);
   const [viewportTopPx, setViewportTopPx] = useState(0);
   const [viewportHeightPx, setViewportHeightPx] = useState(() => (typeof window !== "undefined" ? window.innerHeight : 720));
@@ -11818,6 +11851,41 @@ function MainApp() {
     const kst = getKstNowParts();
     const timeStr = `${String(kst.hour).padStart(2, "0")}:${String(kst.minute).padStart(2, "0")}:${String(kst.second).padStart(2, "0")}`;
     setAiCallLogs((prev) => [{ id: Date.now() + Math.random(), time: timeStr, provider, task, ok, detail }, ...prev].slice(0, 15));
+    // 유료 AI API 호출량 및 추정 과금 실시간 집계 (Firebase 동기화)
+    const tKey = kst.dateStr;
+    const mKey = tKey.slice(0, 7);
+    const pKey = String(provider || "AI").slice(0, 24);
+    const unitCost = /image/i.test(pKey) ? 0.025 : 0.004;
+    setAiUsageStats((prev) => {
+      const sameDay = prev.todayKey === tKey;
+      const sameMonth = prev.monthKey === mKey;
+      const nextToday = (sameDay ? Number(prev.todayCount) || 0 : 0) + 1;
+      const nextMonth = (sameMonth ? Number(prev.monthCount) || 0 : 0) + 1;
+      const nextCost = Number((((sameMonth ? Number(prev.estCostUsd) || 0 : 0) + (ok ? unitCost : 0.001))).toFixed(4));
+      const prevBy = sameMonth && prev.byProvider && typeof prev.byProvider === "object" ? prev.byProvider : {};
+      const nextBy = { ...prevBy, [pKey]: (Number(prevBy[pKey]) || 0) + 1 };
+      const limit = Math.max(5, Number(prev.dailyLimit) || 30);
+      const nextStats = {
+        todayKey: tKey,
+        todayCount: nextToday,
+        monthKey: mKey,
+        monthCount: nextMonth,
+        dailyLimit: limit,
+        estCostUsd: nextCost,
+        byProvider: nextBy,
+        updatedAtMs: Date.now()
+      };
+      try { localStorage.setItem("kim_ai_usage_monitor_v1", JSON.stringify(nextStats)); } catch (e) {}
+      if (user && db) {
+        setDoc(getDocRef("family_meta_v4", "ai_usage_monitor_v1"), nextStats, { merge: true }).catch(() => {});
+      }
+      if (nextToday === limit) {
+        setTimeout(() => showToast(`⚠️ 오늘 유료 AI 호출이 설정 상한(${limit}회)에 도달했습니다. 과금 모니터링을 확인해 주세요.`), 0);
+      } else if (nextToday === Math.ceil(limit * 0.8)) {
+        setTimeout(() => showToast(`📊 오늘 유료 AI 호출 ${nextToday}/${limit}회 (80% 도달)`), 0);
+      }
+      return nextStats;
+    });
   };
 
 
@@ -13442,6 +13510,30 @@ function MainApp() {
               scheduleLocalCacheWrite("kim_baby_dream_links_v1", d.items);
             }
           }
+        },
+        () => {}
+      )
+    );
+
+    unsubscribers.push(
+      onSnapshot(
+        getDocRef("family_meta_v4", "ai_usage_monitor_v1"),
+        (snap) => {
+          if (!snap.exists()) return;
+          const d = snap.data() || {};
+          const tKey = getKstTodayStr();
+          const mKey = tKey.slice(0, 7);
+          const merged = {
+            todayKey: tKey,
+            todayCount: d.todayKey === tKey ? (Number(d.todayCount) || 0) : 0,
+            monthKey: mKey,
+            monthCount: d.monthKey === mKey ? (Number(d.monthCount) || 0) : 0,
+            dailyLimit: Math.max(5, Number(d.dailyLimit) || 30),
+            estCostUsd: d.monthKey === mKey ? (Number(d.estCostUsd) || 0) : 0,
+            byProvider: d.monthKey === mKey && d.byProvider && typeof d.byProvider === "object" ? d.byProvider : {}
+          };
+          setAiUsageStats(merged);
+          try { localStorage.setItem("kim_ai_usage_monitor_v1", JSON.stringify(merged)); } catch (e) {}
         },
         () => {}
       )
@@ -26419,9 +26511,23 @@ ${item.memo}` : `${item.title} 다녀옴!`,
       setActiveTab("personal");
       return;
     }
-    if (id === "personal:workout") {
+    if (id === "personal:care" || id === "personal:workout") {
       setActiveTab("personal");
       setPersonalSubTab("care");
+      return;
+    }
+    if (id === "personal:body") {
+      setActiveTab("personal");
+      setPersonalSubTab("body");
+      return;
+    }
+    if (id === "personal:secret") {
+      setActiveTab("personal");
+      setPersonalSubTab("secret");
+      return;
+    }
+    if (id === "condolence") {
+      setActiveTab("condolence");
       return;
     }
     if (id === "schedule:todo") {
@@ -26431,7 +26537,7 @@ ${item.memo}` : `${item.title} 다녀옴!`,
     }
     if (id === "schedule:routines") {
       setActiveTab("schedule");
-      setScheduleSubTab("routines");
+      setScheduleSubTab("routine");
       return;
     }
     if (id === "schedule:dday") {
@@ -26441,7 +26547,7 @@ ${item.memo}` : `${item.title} 다녀옴!`,
     }
     if (id === "baby:activities") {
       setActiveTab("baby");
-      setBabySubTab("activities");
+      setBabySubTab("activity");
       return;
     }
     if (id === "baby:diary") {
@@ -26460,6 +26566,102 @@ ${item.memo}` : `${item.title} 다녀옴!`,
       return;
     }
     setActiveTab(id);
+  };
+
+  const getSharedNoteImageAttachments = (page) => {
+    if (!page || !Array.isArray(page.attachments)) return [];
+    return page.attachments
+      .filter((a) => a && (a.url || a.dataUrl) && (String(a.type || "").startsWith("image/") || /\.(png|jpe?g|gif|webp|heic)$/i.test(String(a.name || "")) || String(a.dataUrl || "").startsWith("data:image/")))
+      .map((a, idx) => ({
+        id: a.id || `att-${idx}`,
+        url: a.url || a.dataUrl || "",
+        title: a.name || `${page.title || "공유노트"} 사진 ${idx + 1}`
+      }));
+  };
+
+  const openSharedNotePhotoShortcut = (sc) => {
+    const page = familyPages.find((p) => p.id === sc.pageId);
+    const pageImgs = page ? getSharedNoteImageAttachments(page) : [];
+    const targetUrl = sc.photoUrl || pageImgs[0]?.url || "";
+    if (!targetUrl) {
+      showToast("연결된 공유노트 사진을 찾을 수 없습니다.");
+      return;
+    }
+    const gallery = pageImgs.length > 0 ? pageImgs : [{ url: targetUrl, title: sc.photoTitle || sc.label || "공유노트 사진" }];
+    const foundIdx = Math.max(0, gallery.findIndex((g) => g.url === targetUrl));
+    setDiaryLightboxUrl({
+      url: targetUrl,
+      title: sc.photoTitle || sc.label || page?.title || "공유노트 사진",
+      gallery,
+      index: foundIdx
+    });
+  };
+
+  const executeQuickShortcutItem = (sc) => {
+    if (!sc) return;
+    setIsQuickFabOpen(false);
+    const ytRaw = sc.kind === "youtube" ? (sc.url || sc.youtubeUrl) : (sc.youtubeUrl || (sc.kind === "url" ? sc.url : ""));
+    const ytId = extractYoutubeVideoId(ytRaw);
+
+    const runPrimaryTarget = () => {
+      if (sc.kind === "app") {
+        executeQuickShortcutAppTarget(sc.appTarget);
+        return true;
+      }
+      if (sc.kind === "page") {
+        if (!canViewTab("pages")) {
+          showToast("공유노트를 볼 수 있는 권한이 없습니다.");
+          return false;
+        }
+        const matched = familyPages.find((p) => p.id === sc.pageId);
+        if (!matched) {
+          showToast("연결된 공유노트 글을 찾을 수 없습니다.");
+          return false;
+        }
+        setSelectedPageId(matched.id);
+        setActiveTab("pages");
+        return true;
+      }
+      if (sc.kind === "page_photo") {
+        if (!canViewTab("pages")) {
+          showToast("공유노트를 볼 수 있는 권한이 없습니다.");
+          return false;
+        }
+        openSharedNotePhotoShortcut(sc);
+        return true;
+      }
+      return false;
+    };
+
+    // 유튜브 링크 재생 결합: 인앱 플레이어로 열면서 연결된 공유노트 글·사진·개인메뉴도 즉시 실행 가능
+    if (ytId) {
+      const normalizedYt = normalizeYoutubeVideoUrl(ytRaw) || normalizeDreamUrl(ytRaw);
+      const hasCombo = sc.kind === "page" || sc.kind === "page_photo" || sc.kind === "app";
+      if (hasCombo && sc.kind !== "page_photo") {
+        runPrimaryTarget();
+      }
+      setQuickYoutubePlayer({
+        videoId: ytId,
+        url: normalizedYt,
+        title: sc.label || "유튜브 빠른재생",
+        comboLabel: sc.kind === "page" ? "🗂️ 공유노트 글 열기" : sc.kind === "page_photo" ? "🖼️ 공유노트 사진 확대" : sc.kind === "app" ? "🧭 연결 메뉴 열기" : "",
+        onOpenCombo: hasCombo ? () => {
+          setQuickYoutubePlayer(null);
+          runPrimaryTarget();
+        } : null
+      });
+      return;
+    }
+
+    if (sc.kind === "page" || sc.kind === "page_photo" || sc.kind === "app") {
+      runPrimaryTarget();
+      return;
+    }
+
+    const safeHref = normalizeDreamUrl(sc.url);
+    if (safeHref) {
+      window.open(safeHref, "_blank", "noopener,noreferrer");
+    }
   };
 
 
@@ -26730,24 +26932,24 @@ ${item.memo}` : `${item.title} 다녀옴!`,
 
 
   const handleExportCsv = () => {
-    const headers = ["구분,날짜,분류,내역/품목,대상/보관장소,금액(원),메모"];
+    const csvEsc = (val) => `"${String(val ?? "").replace(/\r?\n/g, " ").replace(/"/g, '""')}"`;
+    const headers = ["구분,전표일자,계정/분류,적요/품목,거래처/대상,금액(원),비고"];
     const mealRows = meals.map(
       (m) =>
-        `식단,${m.date},${m.slot},"${m.menu}","${toSafeArray(m.members).join("/")}",${m.cost || 0},"${
-          m.note || ""
-        }"`
+        [csvEsc("식단"), csvEsc(m.date || ""), csvEsc(m.slot || ""), csvEsc(m.menu || ""), csvEsc(toSafeArray(m.members).join("/")), Number(m.cost) || 0, csvEsc(m.note || "")].join(",")
     );
     const expRows = monthlyExpenseSummary.ledgerItems.map(
       (e) =>
-        `장보기지출,${e.date},${e.category},"${e.title}",가계부원장,${e.amount || 0},소비완료포함유지`
+        [csvEsc("장보기지출"), csvEsc(e.date || ""), csvEsc(e.category || ""), csvEsc(e.title || ""), csvEsc("가계부원장"), Number(e.amount) || 0, csvEsc("소비완료포함유지")].join(",")
     );
     const schRows = schedules.map(
       (s) =>
-        `가족일정,${s.date},${s.category},"${s.title}","${toSafeArray(s.members).join("/")}",0,"${
-          s.memo || ""
-        }"`
+        [csvEsc("가족일정"), csvEsc(s.date || ""), csvEsc(s.category || ""), csvEsc(s.title || ""), csvEsc(toSafeArray(s.members).join("/")), 0, csvEsc(s.memo || "")].join(",")
     );
-    const csvContent = "\uFEFF" + [...headers, ...mealRows, ...expRows, ...schRows].join("\n");
+    const totalMealCost = meals.reduce((acc, m) => acc + (Number(m.cost) || 0), 0);
+    const totalExpCost = monthlyExpenseSummary.ledgerItems.reduce((acc, e) => acc + (Number(e.amount) || 0), 0);
+    const summaryRow = [csvEsc("합계"), csvEsc(selectedDate || ""), csvEsc("회계검토용집계"), csvEsc(`식단 ${meals.length}건 · 지출 ${monthlyExpenseSummary.ledgerItems.length}건 · 일정 ${schedules.length}건`), csvEsc("전체"), totalMealCost + totalExpCost, csvEsc(`식단합계 ${totalMealCost} / 지출합계 ${totalExpCost}`)].join(",");
+    const csvContent = "\uFEFF" + [...headers, ...mealRows, ...expRows, ...schRows, summaryRow].join("\r\n");
     const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
@@ -47144,7 +47346,7 @@ time: "", location: "",
                             type="button"
                             onClick={() => {
                               const csvText = exportBodyCompositionCsv29(sortedLogs);
-                              const blob = new Blob([csvText], { type: "text/csv;charset=utf-8;" });
+                              const blob = new Blob([csvText.startsWith("\uFEFF") ? csvText : "\uFEFF" + csvText], { type: "text/csv;charset=utf-8;" });
                               const url = URL.createObjectURL(blob);
                               const a = document.createElement("a");
                               a.href = url;
@@ -56796,40 +56998,28 @@ time: "", location: "",
                   <div className="grid grid-cols-2 gap-1.5">
                     {quickShortcuts.map((sc) => {
                       const isApp = sc.kind === "app";
+                      const isPage = sc.kind === "page";
+                      const isPagePhoto = sc.kind === "page_photo";
+                      const isYt = sc.kind === "youtube" || Boolean(extractYoutubeVideoId(sc.youtubeUrl || (sc.kind === "url" ? sc.url : "")));
                       if (isApp) {
                         const targetDef = QUICK_SHORTCUT_APP_TARGETS.find((t) => t.id === sc.appTarget);
                         const allowed = !targetDef?.tabKey || targetDef.tabKey === "home" || canViewTab(targetDef.tabKey);
                         if (!allowed) return null;
-                        return (
-                          <button
-                            key={sc.id}
-                            type="button"
-                            onClick={() => {
-                              setIsQuickFabOpen(false);
-                              executeQuickShortcutAppTarget(sc.appTarget);
-                            }}
-                            className="min-h-[44px] px-2.5 py-1 rounded-xl bg-[#FAF8F3] hover:bg-[#EEF3EE] active:bg-[#DFE9E0]/70 border border-stone-200/70 flex items-center justify-center gap-1.5 transition active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3F624D] min-w-0"
-                          >
-                            <span className="text-[14px] leading-none shrink-0">{sc.icon || targetDef?.icon || "⚡"}</span>
-                            <span className="text-[12.5px] font-medium text-stone-800 leading-tight truncate">{sc.label}</span>
-                          </button>
-                        );
                       }
-                      const safeHref = normalizeDreamUrl(sc.url);
-                      if (!safeHref) return null;
+                      if ((isPage || isPagePhoto) && !canViewTab("pages")) return null;
+                      const defaultIcon = isPagePhoto ? "🖼️" : isPage ? "🗂️" : isYt ? "▶️" : isApp ? "⚡" : "🔗";
                       return (
-                        <a
+                        <button
                           key={sc.id}
-                          href={safeHref}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          onClick={() => setIsQuickFabOpen(false)}
+                          type="button"
+                          onClick={() => executeQuickShortcutItem(sc)}
                           className="min-h-[44px] px-2.5 py-1 rounded-xl bg-[#FAF8F3] hover:bg-[#EEF3EE] active:bg-[#DFE9E0]/70 border border-stone-200/70 flex items-center justify-center gap-1.5 transition active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#3F624D] min-w-0"
                         >
-                          <span className="text-[14px] leading-none shrink-0">{sc.icon || "🔗"}</span>
+                          <span className="text-[14px] leading-none shrink-0">{sc.icon || defaultIcon}</span>
                           <span className="text-[12.5px] font-medium text-stone-800 leading-tight truncate">{sc.label}</span>
-                          <span className="text-[10px] text-stone-400 shrink-0">↗</span>
-                        </a>
+                          {isYt && <span className="text-[10px] text-rose-500 font-black shrink-0" title="유튜브 재생">▶</span>}
+                          {!isYt && sc.kind === "url" && <span className="text-[10px] text-stone-400 shrink-0">↗</span>}
+                        </button>
                       );
                     })}
                   </div>
@@ -57445,42 +57635,123 @@ time: "", location: "",
                 );
               })}
 
-              {/* 새 빠른 링크 · 바로가기 추가 폼 */}
-              {isEditorUnlocked && !editingQuickShortcutId && (
+              {/* 새 빠른 링크 · 공유노트(글/사진) · 개인메뉴 · 유튜브 결합 추가 폼 */}
+              {isEditorUnlocked && !editingQuickShortcutId && (() => {
+                const pagesWithPhotos = familyPages.filter((p) => getSharedNoteImageAttachments(p).length > 0);
+                const selectedPhotoPage = pagesWithPhotos.find((p) => p.id === quickShortcutDraft.pageId) || pagesWithPhotos[0] || null;
+                const photoCandidates = selectedPhotoPage ? getSharedNoteImageAttachments(selectedPhotoPage) : [];
+                const savedWorkoutVideos = Array.isArray(personalSelfCare?.workoutVideos) ? personalSelfCare.workoutVideos : [];
+
+                const handleAddNewShortcut = () => {
+                  const cleanLabel = String(quickShortcutDraft.label || "").trim();
+                  if (!cleanLabel) {
+                    showToast("이름을 입력해 주세요.");
+                    return;
+                  }
+                  const comboYtRaw = String(quickShortcutDraft.youtubeUrl || "").trim();
+                  const comboYtUrl = comboYtRaw ? (normalizeYoutubeVideoUrl(comboYtRaw) || normalizeDreamUrl(comboYtRaw)) : "";
+                  if (comboYtRaw && !extractYoutubeVideoId(comboYtUrl)) {
+                    showToast("결합할 유튜브 링크 형식을 확인해 주세요.");
+                    return;
+                  }
+
+                  let newItem = null;
+                  if (quickShortcutDraft.kind === "url") {
+                    const cleanUrl = normalizeDreamUrl(quickShortcutDraft.url);
+                    if (!cleanUrl) return showToast("올바른 http/https 링크 주소를 입력해 주세요.");
+                    newItem = { id: `qsc-${Date.now()}`, kind: "url", label: cleanLabel, icon: quickShortcutDraft.icon || "🔗", url: cleanUrl, appTarget: "" };
+                  } else if (quickShortcutDraft.kind === "youtube") {
+                    const cleanYt = normalizeYoutubeVideoUrl(quickShortcutDraft.url) || normalizeDreamUrl(quickShortcutDraft.url);
+                    if (!cleanYt || !extractYoutubeVideoId(cleanYt)) return showToast("올바른 유튜브 링크를 입력하거나 운동 동영상을 선택해 주세요.");
+                    newItem = { id: `qsc-${Date.now()}`, kind: "youtube", label: cleanLabel, icon: quickShortcutDraft.icon || "▶️", url: cleanYt, youtubeUrl: cleanYt, appTarget: "" };
+                  } else if (quickShortcutDraft.kind === "page") {
+                    const pid = quickShortcutDraft.pageId || familyPages[0]?.id || "";
+                    if (!pid) return showToast("연결할 공유노트 글을 선택해 주세요.");
+                    newItem = { id: `qsc-${Date.now()}`, kind: "page", label: cleanLabel, icon: quickShortcutDraft.icon || "🗂️", pageId: pid, youtubeUrl: comboYtUrl, url: "", appTarget: "" };
+                  } else if (quickShortcutDraft.kind === "page_photo") {
+                    const pObj = selectedPhotoPage;
+                    const chosenUrl = quickShortcutDraft.photoUrl || photoCandidates[0]?.url || "";
+                    const chosenTitle = quickShortcutDraft.photoTitle || photoCandidates.find((x) => x.url === chosenUrl)?.title || cleanLabel;
+                    if (!pObj || !chosenUrl) return showToast("사진이 첨부된 공유노트와 사진을 선택해 주세요.");
+                    newItem = { id: `qsc-${Date.now()}`, kind: "page_photo", label: cleanLabel, icon: quickShortcutDraft.icon || "🖼️", pageId: pObj.id, photoUrl: chosenUrl, photoTitle: chosenTitle, youtubeUrl: comboYtUrl, url: "", appTarget: "" };
+                  } else {
+                    newItem = { id: `qsc-${Date.now()}`, kind: "app", label: cleanLabel, icon: quickShortcutDraft.icon || "⚡", appTarget: quickShortcutDraft.appTarget || "daily", youtubeUrl: comboYtUrl, url: "" };
+                  }
+
+                  saveQuickShortcutsToCloud([...quickShortcuts, newItem], `⚡ '${cleanLabel}' 빠른실행을 등록했습니다!`);
+                  setQuickShortcutDraft({
+                    kind: quickShortcutDraft.kind,
+                    label: "",
+                    icon: newItem.icon,
+                    url: "",
+                    youtubeUrl: "",
+                    appTarget: quickShortcutDraft.appTarget || "daily",
+                    pageId: quickShortcutDraft.pageId || "",
+                    photoUrl: "",
+                    photoTitle: ""
+                  });
+                };
+
+                return (
                 <div className="bg-white rounded-2xl border border-[#C9D8CC] p-3 space-y-2">
-                  <div className="text-[12px] font-black text-[#35503C]">+ 새 링크 · 바로가기 등록</div>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => setQuickShortcutDraft((p) => ({ ...p, kind: "url", icon: p.icon || "🔗" }))}
-                      className={`py-1.5 rounded-xl text-[11.5px] font-extrabold border transition whitespace-nowrap ${
-                        quickShortcutDraft.kind === "url"
-                          ? "bg-[#3F624D] text-white border-[#3F624D]"
-                          : "bg-stone-50 text-stone-600 border-stone-200"
-                      }`}
-                    >
-                      🌐 외부 링크 (URL)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const t = QUICK_SHORTCUT_APP_TARGETS.find((x) => x.id === (quickShortcutDraft.appTarget || "daily"));
-                        setQuickShortcutDraft((p) => ({
-                          ...p,
-                          kind: "app",
-                          icon: t?.icon || "⚡",
-                          label: p.label || (t ? t.label.replace(/^[^\s]+\s+/, "") : "")
-                        }));
-                      }}
-                      className={`py-1.5 rounded-xl text-[11.5px] font-extrabold border transition whitespace-nowrap ${
-                        quickShortcutDraft.kind === "app"
-                          ? "bg-[#3F624D] text-white border-[#3F624D]"
-                          : "bg-stone-50 text-stone-600 border-stone-200"
-                      }`}
-                    >
-                      🧭 앱 바로가기
-                    </button>
+                  <div className="text-[12px] font-black text-[#35503C]">+ 새 빠른실행 등록 (공유노트·사진·개인메뉴·유튜브)</div>
+                  <div className="grid grid-cols-3 gap-1">
+                    {[
+                      { id: "youtube", label: "▶️ 유튜브", icon: "▶️" },
+                      { id: "page", label: "🗂️ 공유노트", icon: "🗂️" },
+                      { id: "page_photo", label: "🖼️ 노트사진", icon: "🖼️" },
+                      { id: "app", label: "🧭 앱·개인", icon: "👤" },
+                      { id: "url", label: "🌐 외부링크", icon: "🔗" }
+                    ].map((kt) => (
+                      <button
+                        key={kt.id}
+                        type="button"
+                        onClick={() => {
+                          if (kt.id === "page") {
+                            const firstP = familyPages[0];
+                            setQuickShortcutDraft((p) => ({
+                              ...p,
+                              kind: "page",
+                              icon: firstP?.icon || "🗂️",
+                              pageId: p.pageId || firstP?.id || "",
+                              label: p.label || (firstP?.title || "")
+                            }));
+                          } else if (kt.id === "page_photo") {
+                            const firstP = pagesWithPhotos[0];
+                            const firstImg = firstP ? getSharedNoteImageAttachments(firstP)[0] : null;
+                            setQuickShortcutDraft((p) => ({
+                              ...p,
+                              kind: "page_photo",
+                              icon: "🖼️",
+                              pageId: firstP?.id || "",
+                              photoUrl: firstImg?.url || "",
+                              photoTitle: firstImg?.title || "",
+                              label: p.label || (firstP ? `${firstP.title} 사진` : "")
+                            }));
+                          } else if (kt.id === "app") {
+                            const t = QUICK_SHORTCUT_APP_TARGETS.find((x) => x.id === (quickShortcutDraft.appTarget || "personal:care"));
+                            setQuickShortcutDraft((p) => ({
+                              ...p,
+                              kind: "app",
+                              appTarget: t?.id || "personal:care",
+                              icon: t?.icon || "👤",
+                              label: p.label || (t ? t.label.replace(/^[^\s]+\s+/, "") : "")
+                            }));
+                          } else {
+                            setQuickShortcutDraft((p) => ({ ...p, kind: kt.id, icon: kt.icon }));
+                          }
+                        }}
+                        className={`py-1.5 px-1.5 rounded-xl text-[11px] font-extrabold border transition whitespace-nowrap ${
+                          quickShortcutDraft.kind === kt.id
+                            ? "bg-[#3F624D] text-white border-[#3F624D]"
+                            : "bg-stone-50 text-stone-600 border-stone-200"
+                        }`}
+                      >
+                        {kt.label}
+                      </button>
+                    ))}
                   </div>
+
                   <div className="flex items-center gap-1 flex-wrap">
                     {quickShortcutIconPresets.map((ic) => (
                       <button
@@ -57502,9 +57773,10 @@ time: "", location: "",
                       className="w-12 h-7 px-1.5 rounded-lg border border-stone-200 text-center text-[12px] font-bold"
                     />
                   </div>
+
                   {quickShortcutDraft.kind === "app" && (
                     <select
-                      value={quickShortcutDraft.appTarget || "daily"}
+                      value={quickShortcutDraft.appTarget || "personal:care"}
                       onChange={(e) => {
                         const tgtId = e.target.value;
                         const t = QUICK_SHORTCUT_APP_TARGETS.find((x) => x.id === tgtId);
@@ -57522,87 +57794,137 @@ time: "", location: "",
                       ))}
                     </select>
                   )}
+
+                  {quickShortcutDraft.kind === "page" && (
+                    <select
+                      value={quickShortcutDraft.pageId || familyPages[0]?.id || ""}
+                      onChange={(e) => {
+                        const pObj = familyPages.find((x) => x.id === e.target.value);
+                        setQuickShortcutDraft((p) => ({
+                          ...p,
+                          pageId: e.target.value,
+                          icon: pObj?.icon || "🗂️",
+                          label: pObj?.title || p.label
+                        }));
+                      }}
+                      className="w-full min-w-0 truncate px-3 py-1.5 rounded-xl border border-stone-200 text-[12.5px] font-bold bg-white"
+                    >
+                      {familyPages.length === 0 ? (
+                        <option value="">등록된 공유노트 글이 없습니다</option>
+                      ) : familyPages.map((pg) => (
+                        <option key={pg.id} value={pg.id}>{pg.icon || "📄"} {pg.title || "제목 없음"}</option>
+                      ))}
+                    </select>
+                  )}
+
+                  {quickShortcutDraft.kind === "page_photo" && (
+                    <div className="space-y-1.5">
+                      <select
+                        value={selectedPhotoPage?.id || ""}
+                        onChange={(e) => {
+                          const pObj = pagesWithPhotos.find((x) => x.id === e.target.value);
+                          const firstImg = pObj ? getSharedNoteImageAttachments(pObj)[0] : null;
+                          setQuickShortcutDraft((p) => ({
+                            ...p,
+                            pageId: e.target.value,
+                            photoUrl: firstImg?.url || "",
+                            photoTitle: firstImg?.title || "",
+                            label: pObj ? `${pObj.title} 사진` : p.label
+                          }));
+                        }}
+                        className="w-full min-w-0 truncate px-3 py-1.5 rounded-xl border border-stone-200 text-[12.5px] font-bold bg-white"
+                      >
+                        {pagesWithPhotos.length === 0 ? (
+                          <option value="">사진이 첨부된 공유노트가 없습니다</option>
+                        ) : pagesWithPhotos.map((pg) => (
+                          <option key={pg.id} value={pg.id}>{pg.icon || "🖼️"} {pg.title} ({getSharedNoteImageAttachments(pg).length}장)</option>
+                        ))}
+                      </select>
+                      {photoCandidates.length > 0 && (
+                        <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                          {photoCandidates.map((img) => {
+                            const active = (quickShortcutDraft.photoUrl || photoCandidates[0]?.url) === img.url;
+                            return (
+                              <button
+                                key={img.id}
+                                type="button"
+                                onClick={() => setQuickShortcutDraft((p) => ({ ...p, photoUrl: img.url, photoTitle: img.title }))}
+                                className={`relative w-12 h-12 rounded-lg overflow-hidden border-2 shrink-0 transition ${active ? "border-[#3F624D] ring-2 ring-[#3F624D]/30" : "border-stone-200"}`}
+                                title={img.title}
+                              >
+                                <img src={img.url} alt={img.title} className="w-full h-full object-cover" />
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {quickShortcutDraft.kind === "youtube" && savedWorkoutVideos.length > 0 && (
+                    <div className="space-y-1">
+                      <div className="text-[10.5px] font-bold text-stone-500">🎬 등록된 개인 운동 동영상에서 빠른 선택</div>
+                      <div className="flex flex-wrap gap-1">
+                        {savedWorkoutVideos.slice(0, 8).map((v) => (
+                          <button
+                            key={v.id}
+                            type="button"
+                            onClick={() => setQuickShortcutDraft((p) => ({ ...p, url: v.url || "", label: v.title || p.label, icon: "▶️" }))}
+                            className="px-2 py-0.5 rounded-full bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-200 text-[10.5px] font-bold whitespace-nowrap max-w-[160px] truncate"
+                          >
+                            ▶ {v.title}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
                   <input
                     type="text"
                     value={quickShortcutDraft.label}
                     onChange={(e) => setQuickShortcutDraft((p) => ({ ...p, label: e.target.value }))}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" && quickShortcutDraft.kind === "app") {
-                        e.preventDefault();
-                        const cleanLabel = String(quickShortcutDraft.label || "").trim();
-                        if (!cleanLabel) return showToast("바로가기 이름을 입력해 주세요.");
-                        const nextList = [
-                          ...quickShortcuts,
-                          { id: `qsc-${Date.now()}`, kind: "app", label: cleanLabel, icon: quickShortcutDraft.icon || "⚡", url: "", appTarget: quickShortcutDraft.appTarget || "daily" }
-                        ];
-                        saveQuickShortcutsToCloud(nextList, `🧭 '${cleanLabel}' 바로가기를 등록했습니다!`);
-                        setQuickShortcutDraft({ kind: "app", label: "", icon: "⚡", url: "", appTarget: quickShortcutDraft.appTarget || "daily" });
-                      }
-                    }}
-                    placeholder={quickShortcutDraft.kind === "app" ? "표시 이름 (예: 운동 동영상, 우리차)" : "이름 (예: 소아과 예약, 쿠팡, 네이버카페)"}
+                    onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); handleAddNewShortcut(); } }}
+                    placeholder={
+                      quickShortcutDraft.kind === "youtube" ? "유튜브 이름 (예: 아침 스트레칭 15분)"
+                      : quickShortcutDraft.kind === "page" ? "공유노트 표시 이름 (예: 아기 예방접종표)"
+                      : quickShortcutDraft.kind === "page_photo" ? "사진 표시 이름 (예: 아파트 주차구역도)"
+                      : quickShortcutDraft.kind === "app" ? "메뉴 표시 이름 (예: 나만의 비밀메모, 바디기록)"
+                      : "이름 (예: 소아과 예약, 쿠팡)"
+                    }
                     className="w-full px-3 py-1.5 rounded-xl border border-stone-200 text-[13px] font-bold"
                   />
-                  {quickShortcutDraft.kind === "url" && (
+
+                  {(quickShortcutDraft.kind === "url" || quickShortcutDraft.kind === "youtube") && (
                     <input
                       type="url"
                       value={quickShortcutDraft.url}
                       onChange={(e) => setQuickShortcutDraft((p) => ({ ...p, url: e.target.value }))}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") {
-                          e.preventDefault();
-                          const cleanLabel = String(quickShortcutDraft.label || "").trim();
-                          const cleanUrl = normalizeDreamUrl(quickShortcutDraft.url);
-                          if (!cleanLabel || !cleanUrl) {
-                            showToast("이름과 올바른 http/https 링크를 모두 입력해 주세요.");
-                            return;
-                          }
-                          const nextList = [
-                            ...quickShortcuts,
-                            { id: `qsc-${Date.now()}`, kind: "url", label: cleanLabel, icon: quickShortcutDraft.icon || "🔗", url: cleanUrl, appTarget: "" }
-                          ];
-                          saveQuickShortcutsToCloud(nextList, `🔗 '${cleanLabel}' 링크를 등록했습니다!`);
-                          setQuickShortcutDraft({ kind: "url", label: "", icon: "🔗", url: "", appTarget: "daily" });
-                        }
-                      }}
-                      placeholder="링크 주소 (https://...)"
+                      onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); handleAddNewShortcut(); } }}
+                      placeholder={quickShortcutDraft.kind === "youtube" ? "유튜브 링크 (https://youtu.be/... 또는 youtube.com/watch?v=...)" : "링크 주소 (https://...)"}
                       className="w-full px-3 py-1.5 rounded-xl border border-stone-200 text-[12px] font-medium"
                     />
                   )}
+
+                  {(quickShortcutDraft.kind === "page" || quickShortcutDraft.kind === "page_photo" || quickShortcutDraft.kind === "app") && (
+                    <input
+                      type="url"
+                      value={quickShortcutDraft.youtubeUrl || ""}
+                      onChange={(e) => setQuickShortcutDraft((p) => ({ ...p, youtubeUrl: e.target.value }))}
+                      placeholder="🎬 (선택) 함께 재생할 유튜브 링크 결합 (https://youtu.be/...)"
+                      className="w-full px-3 py-1.5 rounded-xl border border-stone-200 bg-[#FAF8F3] text-[11.5px] font-medium"
+                    />
+                  )}
+
                   <button
                     type="button"
-                    onClick={() => {
-                      const cleanLabel = String(quickShortcutDraft.label || "").trim();
-                      if (!cleanLabel) {
-                        showToast("이름을 입력해 주세요.");
-                        return;
-                      }
-                      if (quickShortcutDraft.kind === "url") {
-                        const cleanUrl = normalizeDreamUrl(quickShortcutDraft.url);
-                        if (!cleanUrl) {
-                          showToast("올바른 http/https 링크 주소를 입력해 주세요.");
-                          return;
-                        }
-                        const nextList = [
-                          ...quickShortcuts,
-                          { id: `qsc-${Date.now()}`, kind: "url", label: cleanLabel, icon: quickShortcutDraft.icon || "🔗", url: cleanUrl, appTarget: "" }
-                        ];
-                        saveQuickShortcutsToCloud(nextList, `🔗 '${cleanLabel}' 링크를 등록했습니다!`);
-                        setQuickShortcutDraft({ kind: "url", label: "", icon: "🔗", url: "", appTarget: "daily" });
-                      } else {
-                        const nextList = [
-                          ...quickShortcuts,
-                          { id: `qsc-${Date.now()}`, kind: "app", label: cleanLabel, icon: quickShortcutDraft.icon || "⚡", url: "", appTarget: quickShortcutDraft.appTarget || "daily" }
-                        ];
-                        saveQuickShortcutsToCloud(nextList, `🧭 '${cleanLabel}' 바로가기를 등록했습니다!`);
-                        setQuickShortcutDraft({ kind: "app", label: "", icon: "⚡", url: "", appTarget: quickShortcutDraft.appTarget || "daily" });
-                      }
-                    }}
+                    onClick={handleAddNewShortcut}
                     className="w-full py-2 rounded-xl bg-[#3F624D] hover:bg-[#35503C] text-white text-[12.5px] font-extrabold whitespace-nowrap"
                   >
-                    + 빠른 링크·바로가기에 추가
+                    + 빠른실행 메뉴에 추가
                   </button>
                 </div>
-              )}
+                );
+              })()}
             </div>
           </div>
         </div>
@@ -64458,6 +64780,50 @@ time: "", location: "",
             )}
 
 
+            {/* 📊 유료 AI API 호출량·과금 안전 모니터 (Firebase 실시간 동기화) */}
+            <div className="p-3 rounded-xl bg-[#FAF8F3] border border-stone-200 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[12px] font-black text-stone-800 whitespace-nowrap">📊 유료 AI API 과금·사용량 모니터</span>
+                <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold whitespace-nowrap ${
+                  aiUsageStats.todayCount >= aiUsageStats.dailyLimit
+                    ? "bg-rose-100 text-rose-800"
+                    : aiUsageStats.todayCount >= Math.ceil(aiUsageStats.dailyLimit * 0.8)
+                    ? "bg-amber-100 text-amber-800"
+                    : "bg-[#EEF3EE] text-[#35503C]"
+                }`}>
+                  오늘 {aiUsageStats.todayCount} / {aiUsageStats.dailyLimit}회
+                </span>
+              </div>
+              <div className="w-full h-2 rounded-full bg-stone-200 overflow-hidden">
+                <div
+                  className={`h-full transition-all ${
+                    aiUsageStats.todayCount >= aiUsageStats.dailyLimit ? "bg-rose-500" : "bg-[#3F624D]"
+                  }`}
+                  style={{ width: `${Math.min(100, Math.round((aiUsageStats.todayCount / Math.max(1, aiUsageStats.dailyLimit)) * 100))}%` }}
+                />
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-bold text-stone-600">
+                <span>이번 달 누적 {aiUsageStats.monthCount}회 · 추정 비용 약 ${Number(aiUsageStats.estCostUsd || 0).toFixed(3)}</span>
+                <div className="flex items-center gap-1.5">
+                  <label className="text-[10.5px] text-stone-500 whitespace-nowrap">일일 경고상한</label>
+                  <input
+                    type="number"
+                    min={5}
+                    max={300}
+                    value={aiUsageStats.dailyLimit}
+                    onChange={(e) => {
+                      const v = Math.min(300, Math.max(5, Number(e.target.value) || 30));
+                      const next = { ...aiUsageStats, dailyLimit: v, updatedAtMs: Date.now() };
+                      setAiUsageStats(next);
+                      try { localStorage.setItem("kim_ai_usage_monitor_v1", JSON.stringify(next)); } catch (err) {}
+                      if (user && db) setDoc(getDocRef("family_meta_v4", "ai_usage_monitor_v1"), { dailyLimit: v, updatedAtMs: Date.now() }, { merge: true }).catch(() => {});
+                    }}
+                    className="w-14 px-1.5 py-0.5 rounded-lg border border-stone-200 bg-white text-center text-[11px] font-extrabold text-stone-800"
+                  />
+                </div>
+              </div>
+            </div>
+
             {aiCallLogs.length > 0 && (
               <div className="p-2.5 rounded-xl bg-stone-50 border border-stone-200 space-y-1.5">
                 <div className="flex items-center justify-between">
@@ -66376,6 +66742,87 @@ time: "", location: "",
         </div>
       )}
 
+
+      {quickYoutubePlayer && quickYoutubePlayer.videoId && (
+        <div
+          className="fixed inset-0 bg-black/75 z-[85] flex items-center justify-center p-3 backdrop-blur-sm"
+          onClick={() => setQuickYoutubePlayer(null)}
+        >
+          <div
+            className="bg-white rounded-2xl max-w-md w-full overflow-hidden shadow-2xl border border-stone-200"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-3.5 py-2.5 bg-[#FAF8F3] border-b border-stone-200 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                <span className="text-[14px] shrink-0">▶️</span>
+                <span className="text-[13px] font-black text-stone-900 truncate">{quickYoutubePlayer.title}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setQuickYoutubePlayer(null)}
+                className="w-7 h-7 rounded-lg bg-stone-200/70 hover:bg-stone-300 text-stone-700 flex items-center justify-center shrink-0"
+                aria-label="유튜브 플레이어 닫기"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="relative w-full bg-black" style={{ paddingTop: "56.25%" }}>
+              <iframe
+                src={`https://www.youtube.com/embed/${quickYoutubePlayer.videoId}?autoplay=1&rel=0&playsinline=1`}
+                title={quickYoutubePlayer.title}
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                allowFullScreen
+                className="absolute inset-0 w-full h-full border-0"
+              />
+            </div>
+            <div className="p-2.5 bg-[#FAF8F3] flex flex-wrap items-center justify-between gap-1.5">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nowMs = Date.now();
+                    const kp = getKstNowParts(new Date(nowMs));
+                    const startStr = `${String(kp.hour).padStart(2, "0")}:${String(kp.minute).padStart(2, "0")}:${String(kp.second).padStart(2, "0")}`;
+                    setKitchenTimer((p) => ({
+                      ...p,
+                      open: true,
+                      minimized: true,
+                      mode: "stopwatch",
+                      label: `▶️ ${quickYoutubePlayer.title}`,
+                      running: true,
+                      elapsedSec: 0,
+                      startedAtMs: nowMs,
+                      cookStartTimeStr: startStr,
+                      cookEndTimeStr: ""
+                    }));
+                    showToast("⏱️ 스톱워치 계측을 함께 시작했습니다!");
+                  }}
+                  className="px-2.5 py-1.5 rounded-xl bg-[#EEF3EE] hover:bg-[#DFE9E0] text-[#35503C] border border-[#C9D8CC] text-[11px] font-extrabold whitespace-nowrap"
+                >
+                  ⏱️ 스톱워치 시작
+                </button>
+                {quickYoutubePlayer.onOpenCombo && (
+                  <button
+                    type="button"
+                    onClick={quickYoutubePlayer.onOpenCombo}
+                    className="px-2.5 py-1.5 rounded-xl bg-[#3F624D] hover:bg-[#35503C] text-white text-[11px] font-extrabold whitespace-nowrap"
+                  >
+                    {quickYoutubePlayer.comboLabel || "연결 항목 열기"}
+                  </button>
+                )}
+              </div>
+              <a
+                href={quickYoutubePlayer.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-2.5 py-1.5 rounded-xl bg-white hover:bg-stone-100 text-stone-700 border border-stone-200 text-[11px] font-extrabold whitespace-nowrap"
+              >
+                유튜브 앱 ↗
+              </a>
+            </div>
+          </div>
+        </div>
+      )}
 
       {(diaryLightboxUrl || zoomedRecipePhoto) && (
         <InteractivePhotoLightboxModal

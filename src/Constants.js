@@ -1800,6 +1800,18 @@ export const formatTime12Ko = (ms) => {
 
 export const INITIAL_PATCH_NOTES = [
   {
+    id: "patch-v14.98",
+    version: "v14.98",
+    date: "2026-12-06",
+    title: "⚡ 빠른실행메뉴 전면 고도화(공유노트 글·사진 즉시 열기 + 개인메뉴 + 유튜브 인앱 재생 결합) + 📊 유료 AI API 과금·사용량 모니터링(Firebase 동기화) + 📑 회계사(CPA)용 CSV 이스케이프·합계 정합성 강화",
+    items: [
+      "⚡🎬 [빠른실행메뉴 고도화 · 공유노트 글/사진 · 개인메뉴 · 유튜브 재생 결합] ① 빠른실행에 5종 유형(외부링크 · 유튜브 재생 · 공유노트 글 · 공유노트 사진 · 앱/개인메뉴)을 통합 지원합니다. ② 공유노트 사진을 등록하면 화면 이동 없이 핀치줌·갤러리 확대 뷰어(InteractivePhotoLightboxModal)로 1탭 즉시 열리며, 공유노트 글·개인메뉴(셀프케어·바디기록·비밀메모·운동 동영상·경조사비)도 1탭 바로가기를 지원합니다. ③ 유튜브 링크(운동 동영상 목록 선택 또는 URL 직접 입력)를 단독 등록하거나 공유노트/개인메뉴와 결합 실행할 수 있으며, 인앱 유튜브 플레이어 모달에서 재생·스톱워치 시작·연결된 노트/사진 바로 열기를 한 번에 수행할 수 있습니다.",
+      "🐛 [빠른실행 버그 수정] executeQuickShortcutAppTarget에서 반복 루틴(routines→routine)과 수유·생활(activities→activity)의 서브탭 키 오타로 빈 화면이 열리던 버그를 수정했습니다.",
+      "📊 [유료 AI API 과금·사용량 모니터링 신설] 모든 OpenAI/Gemini 호출을 Firebase(ai_usage_monitor_v1)에 일간·월간 누적 집계하고 추정 비용(USD) 및 사용자 설정 일일 호출 상한(기본 30회/일) 경고 알림을 ⚙️ 설정 > AI 연동 화면에 표시해 과도한 API 과금을 사전에 방지합니다.",
+      "📑 [회계사(CPA) 실무용 CSV 문서화 보강] 통합 CSV 내보내기(handleExportCsv)에 RFC-4180 큰따옴표/줄바꿈 이스케이프·전표일자·계정/분류·적요·금액·합계 행을 적용하고, 체성분 CSV 내보내기에 UTF-8 BOM을 보장해 엑셀 한글 깨짐과 행 분리 오류를 원천 차단했습니다."
+    ]
+  },
+  {
     id: "patch-v14.97",
     version: "v14.97",
     date: "2026-12-05",
@@ -8477,8 +8489,12 @@ export const QUICK_SHORTCUT_APP_TARGETS = [
   { id: "house:car", label: "🚗 우리차·주차", icon: "🚗", tabKey: "house" },
   { id: "monthly", label: "💰 월간·식비", icon: "💰", tabKey: "monthly" },
   { id: "alarm", label: "⏰ 모닝콜·알람", icon: "⏰", tabKey: "alarm" },
-  { id: "personal", label: "👤 나만의 공간", icon: "👤", tabKey: "home" },
-  { id: "personal:workout", label: "🎬 운동 동영상", icon: "🎬", tabKey: "home" },
+  { id: "personal", label: "👤 나만의 공간 (전체)", icon: "👤", tabKey: "home" },
+  { id: "personal:care", label: "🧘 나만의 셀프케어", icon: "🧘", tabKey: "home" },
+  { id: "personal:workout", label: "🎬 개인 운동 동영상", icon: "🎬", tabKey: "home" },
+  { id: "personal:body", label: "⚖️ 개인 체중·바디기록", icon: "⚖️", tabKey: "home" },
+  { id: "personal:secret", label: "🔐 나만의 비밀메모", icon: "🔐", tabKey: "home" },
+  { id: "condolence", label: "💌 경조사비 장부", icon: "💌", tabKey: "condolence" },
   { id: "handover", label: "🤝 육아 인수인계", icon: "🤝", tabKey: "baby" },
   { id: "search", label: "🔍 통합검색", icon: "🔍", tabKey: "home" }
 ];
@@ -8490,6 +8506,30 @@ export const CAR_PARKING_FLOOR_PRESETS = ["B1", "B2", "B3", "지상", "야외"];
 export const DEFAULT_SECRET_NOTE_CATS = ["메모", "쇼핑/선물", "링크/스크랩", "아이디어", "기타"];
 export const DEFAULT_SELF_CARE_TYPES = ["영양제", "운동", "생활"];
 export const DEFAULT_WORKOUT_VIDEO_CATS = ["전신", "스트레칭", "유산소", "근력", "코어", "요가/필라테스"];
+
+export const extractYoutubeVideoId = (rawUrl) => {
+  const s = String(rawUrl || "").trim();
+  if (!s) return "";
+  try {
+    const withProto = /^https?:\/\//i.test(s) ? s : `https://${s}`;
+    const u = new URL(withProto);
+    const host = u.hostname.replace(/^www\./i, "").toLowerCase();
+    if (host === "youtu.be") {
+      const id = u.pathname.replace(/^\/+/, "").split("/")[0];
+      return /^[a-zA-Z0-9_-]{6,20}$/.test(id) ? id : "";
+    }
+    if (host.endsWith("youtube.com") || host.endsWith("youtube-nocookie.com")) {
+      const vParam = u.searchParams.get("v");
+      if (vParam && /^[a-zA-Z0-9_-]{6,20}$/.test(vParam)) return vParam;
+      const parts = u.pathname.split("/").filter(Boolean);
+      if (parts.length >= 2 && ["shorts", "embed", "live", "v"].includes(parts[0])) {
+        const id = parts[1];
+        return /^[a-zA-Z0-9_-]{6,20}$/.test(id) ? id : "";
+      }
+    }
+  } catch (e) {}
+  return "";
+};
 
 export const normalizeYoutubeVideoUrl = (rawUrl) => {
   const s = String(rawUrl || "").trim();
