@@ -52548,7 +52548,14 @@ time: "", location: "",
                               ⏰ 수유알람
                             </button>
                           </div>
-                          <span>수유 {fCount}회 ({fMl > 0 ? `${fMl}ml` : ""}{fMl > 0 && bMin > 0 ? " + " : ""}{bMin > 0 ? `모유 ${bMin}분` : fMl === 0 ? "0분" : ""}) · 기저귀 {dCount}회(소{dPee}·대{dPoo}) · 수면 {sTxt}</span>
+                          {(() => {
+                            const fBotCnt = todayActs.filter((a) => (a.type === "분유" || a.type === "유축수유") && (Number(a.amountMl) || 0) > 0).length;
+                            const bDurCnt = todayActs.filter((a) => a.type === "모유" && (Number(a.durationMin) || 0) > 0).length;
+                            const fPart = fMl > 0 ? `분 ${fMl}ml${fBotCnt > 0 ? `(회당 ${Math.round(fMl / fBotCnt)}ml)` : ""}` : "";
+                            const bPart = bMin > 0 ? `모유 ${bMin}분${bDurCnt > 0 ? `(회당 ${Math.round(bMin / bDurCnt)}분)` : ""}` : "";
+                            const feedTxt = [fPart, bPart].filter(Boolean).join(" + ") || "0분";
+                            return <span>수유 {fCount}회 ({feedTxt}) · 기저귀 {dCount}회(소{dPee}·대{dPoo}) · 수면 {sTxt}</span>;
+                          })()}
                         </div>
                       );
                     })()}
@@ -73704,26 +73711,78 @@ time: "", location: "",
                     <div className="text-left text-[11px] font-extrabold text-stone-600 whitespace-nowrap">🍼 수유 횟수</div>
                     <div className="min-w-0">
                       <div className="font-black text-stone-900">{sm?.avgFeedCount !== null ? `${sm.avgFeedCount}회/일` : "-"}</div>
-                      {sm?.recordedDays > 0 && (
+                      {sm?.recordedDays > 0 && (sm.avgFormulaCount > 0 || sm.avgBreastCount > 0) && (
                         <div className="text-[10px] font-semibold text-stone-400 truncate">
-                          {sm.avgFeedMl > 0 ? `${sm.avgFeedMl}ml` : ""}{sm.avgFeedMl > 0 && sm.avgBreastMin > 0 ? "·" : ""}{sm.avgBreastMin > 0 ? `모유${sm.avgBreastMin}분` : ""}
+                          {sm.avgFormulaCount > 0 ? `분${sm.avgFormulaCount}` : ""}{sm.avgFormulaCount > 0 && sm.avgBreastCount > 0 ? " · " : ""}{sm.avgBreastCount > 0 ? `모${sm.avgBreastCount}` : ""}
                         </div>
                       )}
                     </div>
                     <div className="min-w-0">
                       <div className="font-black text-[#35503C]">{sy?.avgFeedCount !== null ? `${sy.avgFeedCount}회/일` : "-"}</div>
-                      {sy?.recordedDays > 0 && (
+                      {sy?.recordedDays > 0 && (sy.avgFormulaCount > 0 || sy.avgBreastCount > 0) && (
                         <div className="text-[10px] font-semibold text-stone-400 truncate">
-                          {sy.avgFeedMl > 0 ? `${sy.avgFeedMl}ml` : ""}{sy.avgFeedMl > 0 && sy.avgBreastMin > 0 ? "·" : ""}{sy.avgBreastMin > 0 ? `모유${sy.avgBreastMin}분` : ""}
+                          {sy.avgFormulaCount > 0 ? `분${sy.avgFormulaCount}` : ""}{sy.avgFormulaCount > 0 && sy.avgBreastCount > 0 ? " · " : ""}{sy.avgBreastCount > 0 ? `모${sy.avgBreastCount}` : ""}
                         </div>
                       )}
                     </div>
                   </div>
 
                   <div className="grid grid-cols-[92px_1fr_1fr] items-center py-2.5 px-2 bg-[#FAF8F3]/50">
+                    <div className="text-left text-[11px] font-extrabold text-stone-600 whitespace-nowrap">🥛 회당 평균량</div>
+                    <div className="min-w-0 space-y-0.5">
+                      {sm?.avgPerFormulaMl !== null || sm?.avgPerBreastMin !== null ? (
+                        <>
+                          {sm?.avgPerFormulaMl !== null && <div className="font-black text-stone-900 text-[11.5px]">분유 {sm.avgPerFormulaMl}ml</div>}
+                          {sm?.avgPerBreastMin !== null && <div className="font-extrabold text-rose-700 text-[11px]">모유 {sm.avgPerBreastMin}분</div>}
+                        </>
+                      ) : <div className="font-black text-stone-400">-</div>}
+                    </div>
+                    <div className="min-w-0 space-y-0.5">
+                      {sy?.avgPerFormulaMl !== null || sy?.avgPerBreastMin !== null ? (
+                        <>
+                          {sy?.avgPerFormulaMl !== null && <div className="font-black text-[#35503C] text-[11.5px]">분유 {sy.avgPerFormulaMl}ml</div>}
+                          {sy?.avgPerBreastMin !== null && <div className="font-extrabold text-rose-700 text-[11px]">모유 {sy.avgPerBreastMin}분</div>}
+                        </>
+                      ) : <div className="font-black text-stone-400">-</div>}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-[92px_1fr_1fr] items-center py-2.5 px-2">
+                    <div className="text-left text-[11px] font-extrabold text-stone-600 whitespace-nowrap">📊 일별 총량</div>
+                    <div className="min-w-0 space-y-0.5">
+                      {sm?.recordedDays > 0 && (sm.avgFeedMl > 0 || sm.avgBreastMin > 0) ? (
+                        <>
+                          {sm.avgFeedMl > 0 && <div className="font-black text-stone-900 text-[11.5px]">분유 {sm.avgFeedMl}ml</div>}
+                          {sm.avgBreastMin > 0 && <div className="font-extrabold text-rose-700 text-[11px]">모유 {sm.avgBreastMin}분</div>}
+                        </>
+                      ) : <div className="font-black text-stone-400">-</div>}
+                    </div>
+                    <div className="min-w-0 space-y-0.5">
+                      {sy?.recordedDays > 0 && (sy.avgFeedMl > 0 || sy.avgBreastMin > 0) ? (
+                        <>
+                          {sy.avgFeedMl > 0 && <div className="font-black text-[#35503C] text-[11.5px]">분유 {sy.avgFeedMl}ml</div>}
+                          {sy.avgBreastMin > 0 && <div className="font-extrabold text-rose-700 text-[11px]">모유 {sy.avgBreastMin}분</div>}
+                        </>
+                      ) : <div className="font-black text-stone-400">-</div>}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-[92px_1fr_1fr] items-center py-2.5 px-2 bg-[#FAF8F3]/50">
                     <div className="text-left text-[11px] font-extrabold text-stone-600 whitespace-nowrap">⏱️ 수유 간격</div>
-                    <div className="font-black text-stone-900">{fmtHm(sm?.avgFeedIntervalMin)}</div>
-                    <div className="font-black text-[#35503C]">{fmtHm(sy?.avgFeedIntervalMin)}</div>
+                    <div className="min-w-0 space-y-0.5">
+                      {sm?.avgFormulaIntervalMin !== null && <div className="font-black text-stone-900 text-[11.5px]">분유 {fmtHm(sm.avgFormulaIntervalMin)}</div>}
+                      {sm?.avgBreastIntervalMin !== null && <div className="font-extrabold text-rose-700 text-[11px]">모유 {fmtHm(sm.avgBreastIntervalMin)}</div>}
+                      <div className={`${sm?.avgFormulaIntervalMin === null && sm?.avgBreastIntervalMin === null ? "font-black text-stone-900" : "text-[10px] font-semibold text-stone-400"}`}>
+                        {sm?.avgFormulaIntervalMin !== null || sm?.avgBreastIntervalMin !== null ? `전체 ${fmtHm(sm?.avgFeedIntervalMin)}` : fmtHm(sm?.avgFeedIntervalMin)}
+                      </div>
+                    </div>
+                    <div className="min-w-0 space-y-0.5">
+                      {sy?.avgFormulaIntervalMin !== null && <div className="font-black text-[#35503C] text-[11.5px]">분유 {fmtHm(sy.avgFormulaIntervalMin)}</div>}
+                      {sy?.avgBreastIntervalMin !== null && <div className="font-extrabold text-rose-700 text-[11px]">모유 {fmtHm(sy.avgBreastIntervalMin)}</div>}
+                      <div className={`${sy?.avgFormulaIntervalMin === null && sy?.avgBreastIntervalMin === null ? "font-black text-[#35503C]" : "text-[10px] font-semibold text-stone-400"}`}>
+                        {sy?.avgFormulaIntervalMin !== null || sy?.avgBreastIntervalMin !== null ? `전체 ${fmtHm(sy?.avgFeedIntervalMin)}` : fmtHm(sy?.avgFeedIntervalMin)}
+                      </div>
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-[92px_1fr_1fr] items-center py-2.5 px-2">

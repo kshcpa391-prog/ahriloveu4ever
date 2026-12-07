@@ -1712,7 +1712,7 @@ export const compressDataUrlForFirestore = (dataUrl, maxSide = 720, quality = 0.
   });
 
 
-export const APP_CODE_VERSION = "v15.07";
+export const APP_CODE_VERSION = "v15.09";
 
 
 export const formatRoutineTimeLabel = (hhmm) => {
@@ -1729,7 +1729,7 @@ export const isRoutineTimeOverdue = (hhmm) => {
   const cur = getKstNowParts().hhmm;
   return cur > String(hhmm).trim();
 };
-export const APP_BUILD_DATE = "2026-12-07 04:10";
+export const APP_BUILD_DATE = "2026-12-07 09:42";
 export const UI_TOKENS = {
   ivoryBg: "bg-[#FAF8F3]",
   beigeSurface: "bg-[#F3EEE4]",
@@ -1799,6 +1799,26 @@ export const formatTime12Ko = (ms) => {
 
 
 export const INITIAL_PATCH_NOTES = [
+  {
+    id: "patch-v15.09",
+    version: "v15.09",
+    date: "2026-12-07",
+    title: "⏱️ 혼합수유 간격 왜곡 방지: 동주수 비교에 '분유 간격' · '모유 간격' 분리 측정 추가",
+    items: [
+      "⏱️ [모유·분유 수유 간격 분리 측정] 모유 직수 후 바로 분유를 보충하는 혼합수유 패턴에서 전체 수유 간격이 짧게 왜곡되는 문제를 해결하기 위해, 동주수 비교 팝업에 '분유 간격'과 '모유 간격'을 각각 독립 계산해 전체 간격과 함께 표시합니다."
+    ]
+  },
+  {
+    id: "patch-v15.08",
+    version: "v15.08",
+    date: "2026-12-07",
+    title: "🥛 시목·시율 동주수 비교에 '회당 평균 모유/분유량' · '일별 총 모유/분유량' 추가 + 🐛 수면 미기록 시 '0분' 오표시 수정 + 📋 일일 요약 회당 평균 확산 적용",
+    items: [
+      "🥛 [동주수 비교 수유량 세분화] 시목·시율 같은 주수 비교 팝업에 '🥛 회당 평균량(분유 ml/회 · 모유 분/회)'과 '📊 일별 총량(분유 ml/일 · 모유 분/일)' 비교 행을 추가하고, 수유 횟수 하단에 분유·모유별 일평균 횟수를 함께 표시합니다.",
+      "🐛 [수면 미기록 '0분' 표시 버그 수정] 해당 주간에 수면 기록이 0건인 경우 '0분'으로 오표시되던 문제를 '기록 없음'으로 정확히 표시하도록 수정했습니다.",
+      "📋 [유사 메뉴 확산 적용] 육아 > 수유·생활의 상단 요약 바와 📋 카톡 복사용 요약에도 분유·모유 회당 평균 수유량/시간을 함께 표시하도록 확산 적용했습니다."
+    ]
+  },
   {
     id: "patch-v15.07",
     version: "v15.07",
@@ -7954,26 +7974,33 @@ export const computeSiblingWeekComparison = (babyActivities = [], targetWeek = 1
     const feeds = matched
       .filter((a) => ["모유", "분유", "유축수유"].includes(a.type))
       .sort((a, b) => (Number(a.startMs) || 0) - (Number(b.startMs) || 0));
-    const feedMlTotal = feeds
-      .filter((a) => a.type === "분유" || a.type === "유축수유")
-      .reduce((s, a) => s + (Number(a.amountMl) || 0), 0);
-    const breastMinTotal = feeds
-      .filter((a) => a.type === "모유")
-      .reduce((s, a) => s + (Number(a.durationMin) || 0), 0);
+    const bottleFeeds = feeds.filter((a) => a.type === "분유" || a.type === "유축수유");
+    const breastFeeds = feeds.filter((a) => a.type === "모유");
+    const bottleWithAmt = bottleFeeds.filter((a) => (Number(a.amountMl) || 0) > 0);
+    const breastWithDur = breastFeeds.filter((a) => (Number(a.durationMin) || 0) > 0);
+    const feedMlTotal = bottleFeeds.reduce((s, a) => s + (Number(a.amountMl) || 0), 0);
+    const breastMinTotal = breastFeeds.reduce((s, a) => s + (Number(a.durationMin) || 0), 0);
+    const avgPerFormulaMl = bottleWithAmt.length > 0 ? Math.round(feedMlTotal / bottleWithAmt.length) : null;
+    const avgPerBreastMin = breastWithDur.length > 0 ? Math.round(breastMinTotal / breastWithDur.length) : null;
+    const avgFormulaCount = recordedDays > 0 ? Number((bottleFeeds.length / recordedDays).toFixed(1)) : null;
+    const avgBreastCount = recordedDays > 0 ? Number((breastFeeds.length / recordedDays).toFixed(1)) : null;
 
-    // 연속 수유 간격(15분~12시간 범위 내 실제 수유 텀만 집계해 누락일 왜곡 방지)
-    const intervalMins = [];
-    for (let i = 1; i < feeds.length; i++) {
-      const prevMs = Number(feeds[i - 1].startMs) || 0;
-      const curMs = Number(feeds[i].startMs) || 0;
-      if (prevMs > 0 && curMs > prevMs) {
-        const diffM = Math.round((curMs - prevMs) / 60000);
-        if (diffM >= 15 && diffM <= 720) intervalMins.push(diffM);
+    // 연속 수유 간격 계산 헬퍼 (전체·분유·모유 각각 독립 집계해 혼합수유 왜곡 방지)
+    const calcAvgInterval = (arr, minMin = 15, maxMin = 720) => {
+      const diffs = [];
+      for (let i = 1; i < arr.length; i++) {
+        const prevMs = Number(arr[i - 1].startMs) || 0;
+        const curMs = Number(arr[i].startMs) || 0;
+        if (prevMs > 0 && curMs > prevMs) {
+          const diffM = Math.round((curMs - prevMs) / 60000);
+          if (diffM >= minMin && diffM <= maxMin) diffs.push(diffM);
+        }
       }
-    }
-    const avgFeedIntervalMin = intervalMins.length > 0
-      ? Math.round(intervalMins.reduce((s, v) => s + v, 0) / intervalMins.length)
-      : null;
+      return diffs.length > 0 ? Math.round(diffs.reduce((s, v) => s + v, 0) / diffs.length) : null;
+    };
+    const avgFeedIntervalMin = calcAvgInterval(feeds, 15, 720);
+    const avgFormulaIntervalMin = calcAvgInterval(bottleFeeds, 30, 720);
+    const avgBreastIntervalMin = calcAvgInterval(breastFeeds, 30, 720);
 
     const sleepItems = matched.filter((a) => a.type === "수면");
     const sleepMinTotal = sleepItems.reduce((s, a) => s + (Number(a.durationMin) || 0), 0);
@@ -8010,8 +8037,14 @@ export const computeSiblingWeekComparison = (babyActivities = [], targetWeek = 1
       avgFeedCount: recordedDays > 0 ? Number((feeds.length / recordedDays).toFixed(1)) : null,
       avgFeedMl: recordedDays > 0 ? Math.round(feedMlTotal / recordedDays) : 0,
       avgBreastMin: recordedDays > 0 ? Math.round(breastMinTotal / recordedDays) : 0,
+      avgPerFormulaMl,
+      avgPerBreastMin,
+      avgFormulaCount,
+      avgBreastCount,
       avgFeedIntervalMin,
-      avgSleepMin: recordedDays > 0 ? Math.round(sleepMinTotal / recordedDays) : null,
+      avgFormulaIntervalMin,
+      avgBreastIntervalMin,
+      avgSleepMin: sleepItems.length > 0 && sleepMinTotal > 0 ? Math.round(sleepMinTotal / Object.keys(dailyMaxSleepMap).length) : null,
       maxSleepMin,
       maxSleepSubType,
       avgDailyMaxSleepMin,
