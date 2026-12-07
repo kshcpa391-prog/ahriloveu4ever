@@ -52503,7 +52503,7 @@ time: "", location: "",
                                 const dLife = getChildDaysOfLife(activeChild?.birthDate, summaryDateKey);
                                 if (dLife === null) return null;
                                 if (dLife <= 0) return <span className="ml-1 text-[10px] font-extrabold text-stone-400">(출생 D{dLife})</span>;
-                                const wk = Math.floor((dLife - 1) / 7) + 1;
+                                const wk = Math.floor((dLife - 1) / 7);
                                 return <span className="ml-1 px-1.5 py-0.5 rounded-md bg-[#EEF3EE] text-[#35503C] text-[10px] font-extrabold">생후 {dLife}일({wk}주)</span>;
                               })()}
                             </span>
@@ -52736,7 +52736,7 @@ time: "", location: "",
                                   const prefix = grp.date === todayKey ? "오늘 · " : grp.date === yestKey ? "어제 · " : "";
                                   const dLife = getChildDaysOfLife(activeChild?.birthDate, grp.date);
                                   const wkBadge = dLife !== null && dLife > 0
-                                    ? `${Math.floor((dLife - 1) / 7) + 1}주 ${((dLife - 1) % 7) + 1}일차`
+                                    ? `${Math.floor((dLife - 1) / 7)}주 ${((dLife - 1) % 7) + 1}일차`
                                     : "";
                                   return (
                                     <>

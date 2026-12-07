@@ -1712,7 +1712,7 @@ export const compressDataUrlForFirestore = (dataUrl, maxSide = 720, quality = 0.
   });
 
 
-export const APP_CODE_VERSION = "v15.06";
+export const APP_CODE_VERSION = "v15.07";
 
 
 export const formatRoutineTimeLabel = (hhmm) => {
@@ -1729,7 +1729,7 @@ export const isRoutineTimeOverdue = (hhmm) => {
   const cur = getKstNowParts().hhmm;
   return cur > String(hhmm).trim();
 };
-export const APP_BUILD_DATE = "2026-12-07 04:08";
+export const APP_BUILD_DATE = "2026-12-07 04:10";
 export const UI_TOKENS = {
   ivoryBg: "bg-[#FAF8F3]",
   beigeSurface: "bg-[#F3EEE4]",
@@ -1799,6 +1799,15 @@ export const formatTime12Ko = (ms) => {
 
 
 export const INITIAL_PATCH_NOTES = [
+  {
+    id: "patch-v15.07",
+    version: "v15.07",
+    date: "2026-12-07",
+    title: "🍼 생후 주·일차 표기 기준 보정 (출생일 = 0주 1일차 기준)",
+    items: [
+      "🍼 [생후 주·일차 기준 보정] 출생 당일을 '0주 1일차'(생후 1일~7일 = 0주 1~7일차, 생후 8일 = 1주 1일차)로 표시하도록 타임라인 날짜 헤더와 상단 요약 바의 주수 계산식을 보정했습니다."
+    ]
+  },
   {
     id: "patch-v15.06",
     version: "v15.06",
