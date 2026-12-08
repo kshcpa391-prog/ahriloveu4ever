@@ -1712,7 +1712,7 @@ export const compressDataUrlForFirestore = (dataUrl, maxSide = 720, quality = 0.
   });
 
 
-export const APP_CODE_VERSION = "v15.09";
+export const APP_CODE_VERSION = "v15.11";
 
 
 export const formatRoutineTimeLabel = (hhmm) => {
@@ -1729,7 +1729,7 @@ export const isRoutineTimeOverdue = (hhmm) => {
   const cur = getKstNowParts().hhmm;
   return cur > String(hhmm).trim();
 };
-export const APP_BUILD_DATE = "2026-12-07 09:42";
+export const APP_BUILD_DATE = "2026-12-08 08:48";
 export const UI_TOKENS = {
   ivoryBg: "bg-[#FAF8F3]",
   beigeSurface: "bg-[#F3EEE4]",
@@ -1799,6 +1799,26 @@ export const formatTime12Ko = (ms) => {
 
 
 export const INITIAL_PATCH_NOTES = [
+  {
+    id: "patch-v15.11",
+    version: "v15.11",
+    date: "2026-12-08",
+    title: "🩺 체성분 정상·주의·비만 단계별 계층화 판정 카드 신설 (BMI · 비만도 · 체지방률 · 골격근량 · 내장지방 · 복부비만율)",
+    items: [
+      "🩺 [체성분 단계별 계층화 판정] 개인메뉴 > 체성분 화면에 최신 측정값 기준 BMI(대한비만학회 아시아-태평양 기준) · 비만도(%) · 체지방률(%) · 골격근량(체중 대비 비율) · 내장지방 레벨 · 복부비만율(WHR)을 단계별 구간 게이지 바와 정상/우수/경계/비만 배지로 계층화해 한눈에 보여줍니다.",
+      "👤 [남성·여성 표준 기준 1탭 전환] 성별에 따라 달라지는 체지방률·골격근량·복부비만율 기준을 남성/여성 토글로 즉시 전환해 확인할 수 있습니다."
+    ]
+  },
+  {
+    id: "patch-v15.10",
+    version: "v15.10",
+    date: "2026-12-08",
+    title: "⚖️ 체중관리 고도화: 기간 최저·최고 몸무게 & 현재 대비 차이(kg) + 주별·월별 평균 몸무게 통계 추가",
+    items: [
+      "⚖️ [기간 최저·최고 몸무게 & 현재 대비 차이] 개인메뉴 > 체성분(체중관리)에서 선택한 기간(7일·30일·90일·1년·전체) 동안의 최저 몸무게·최고 몸무게(달성 일자 포함)와 현재 몸무게가 최저·최고 대비 몇 kg 차이 나는지(예: 최고 대비 -5.2kg / 최저 대비 +1.2kg) 한눈에 보여줍니다.",
+      "📊 [주별·월별 평균 몸무게 통계] 주별 평균(월~일 구간)과 월별 평균을 1탭 전환해 기간별 평균 몸무게·최저~최고 범위·측정 횟수·직전 기간 대비 증감(kg)을 깔끔한 표로 확인할 수 있습니다."
+    ]
+  },
   {
     id: "patch-v15.09",
     version: "v15.09",
@@ -14202,4 +14222,244 @@ export const buildBackupRestoreVerificationSummary = (currentData = {}, incoming
     attachmentScopeNote: "첨부파일 메타데이터·클라우드 URL은 백업에 포함되며, 스토리지 원본 바이트는 Firebase Storage에 유지됩니다.",
     safeRestorePolicy: "복원 시 경과한 타이머와 이미 완료된 쓰기 대기열은 자동 재실행하지 않으며, 삭제 표식(tombstone)을 존중합니다."
   };
+};
+
+// 체중관리: 기간 최저·최고 몸무게, 현재 대비 차이, 주별·월별 평균 몸무게 집계
+export const computeBodyWeightStats = (rangedLogs = [], allSortedLogs = []) => {
+  const toWeightRows = (arr) =>
+    (Array.isArray(arr) ? arr : [])
+      .map((r) => {
+        const w = Number(r?.weight);
+        const dateStr = String(r?.date || r?.measuredAt || "").slice(0, 10);
+        return Number.isFinite(w) && w > 0 && /^\d{4}-\d{2}-\d{2}$/.test(dateStr)
+          ? { weight: w, date: dateStr, measuredAt: String(r?.measuredAt || dateStr) }
+          : null;
+      })
+      .filter(Boolean);
+
+  const rangeRows = toWeightRows(rangedLogs);
+  const allRows = toWeightRows(allSortedLogs);
+  const latest = rangeRows.length > 0 ? rangeRows[rangeRows.length - 1] : (allRows.length > 0 ? allRows[allRows.length - 1] : null);
+
+  let minRow = null;
+  let maxRow = null;
+  rangeRows.forEach((r) => {
+    if (!minRow || r.weight < minRow.weight) minRow = r;
+    if (!maxRow || r.weight > maxRow.weight) maxRow = r;
+  });
+
+  const diffFromMin = latest && minRow ? Number((latest.weight - minRow.weight).toFixed(1)) : null;
+  const diffFromMax = latest && maxRow ? Number((latest.weight - maxRow.weight).toFixed(1)) : null;
+
+  const getMondayOfWeek = (ymd) => {
+    const ms = Date.parse(`${ymd}T00:00:00Z`);
+    if (!Number.isFinite(ms)) return ymd;
+    const d = new Date(ms);
+    const dow = d.getUTCDay();
+    const diffToMon = dow === 0 ? -6 : 1 - dow;
+    return new Date(ms + diffToMon * 86400000).toISOString().slice(0, 10);
+  };
+  const addDays = (ymd, delta) => {
+    const ms = Date.parse(`${ymd}T00:00:00Z`);
+    return Number.isFinite(ms) ? new Date(ms + delta * 86400000).toISOString().slice(0, 10) : ymd;
+  };
+
+  const buildGroups = (rows, keyFn, labelFn) => {
+    const map = new Map();
+    rows.forEach((r) => {
+      const key = keyFn(r.date);
+      if (!map.has(key)) map.set(key, { key, label: labelFn(key), vals: [] });
+      map.get(key).vals.push(r.weight);
+    });
+    const asc = Array.from(map.values())
+      .sort((a, b) => a.key.localeCompare(b.key))
+      .map((g) => {
+        const sum = g.vals.reduce((s, v) => s + v, 0);
+        return {
+          key: g.key,
+          label: g.label,
+          count: g.vals.length,
+          avg: Number((sum / g.vals.length).toFixed(1)),
+          min: Number(Math.min(...g.vals).toFixed(1)),
+          max: Number(Math.max(...g.vals).toFixed(1)),
+          deltaPrev: null
+        };
+      });
+    for (let i = 1; i < asc.length; i++) {
+      asc[i].deltaPrev = Number((asc[i].avg - asc[i - 1].avg).toFixed(1));
+    }
+    return asc.reverse();
+  };
+
+  const weekly = buildGroups(
+    allRows,
+    (d) => getMondayOfWeek(d),
+    (mon) => {
+      const sun = addDays(mon, 6);
+      return `${mon.slice(2, 4)}.${mon.slice(5, 7)}.${mon.slice(8, 10)}~${sun.slice(5, 7)}.${sun.slice(8, 10)}`;
+    }
+  );
+  const monthly = buildGroups(
+    allRows,
+    (d) => d.slice(0, 7),
+    (ym) => `${ym.slice(0, 4)}년 ${Number(ym.slice(5, 7))}월`
+  );
+
+  return { latest, minRow, maxRow, diffFromMin, diffFromMax, weekly, monthly };
+};
+
+
+// 체성분(BMI · 비만도 · 체지방률 · 골격근량 · 내장지방 · 복부비만율) 표준 단계별 계층화 판정기
+export const evaluateBodyCompositionTiers = (log, gender = "male") => {
+  if (!log || typeof log !== "object") return { items: [], normalCount: 0, cautionCount: 0 };
+  const isFemale = gender === "female";
+  const numOf = (k) => {
+    const v = Number(log[k]);
+    return Number.isFinite(v) && v > 0 ? v : null;
+  };
+  const items = [];
+
+  const pushTiered = ({ id, label, valueText, subText = "", normalRange, tiers, activeIdx }) => {
+    const active = tiers[activeIdx] || tiers[0];
+    items.push({
+      id,
+      label,
+      valueText,
+      subText,
+      normalRange,
+      tiers,
+      activeIdx,
+      statusLabel: active.label,
+      tone: active.tone // "good" | "warn" | "alert"
+    });
+  };
+
+  // 1) BMI (대한비만학회 아시아-태평양 성인 기준)
+  const bmi = numOf("bmi");
+  if (bmi !== null) {
+    const tiers = [
+      { label: "저체중", tone: "warn" },
+      { label: "정상", tone: "good" },
+      { label: "과체중", tone: "warn" },
+      { label: "1단계비만", tone: "alert" },
+      { label: "2단계비만", tone: "alert" }
+    ];
+    const activeIdx = bmi < 18.5 ? 0 : bmi < 23 ? 1 : bmi < 25 ? 2 : bmi < 30 ? 3 : 4;
+    pushTiered({
+      id: "bmi",
+      label: "BMI (체질량지수)",
+      valueText: bmi.toFixed(1),
+      normalRange: "정상 18.5~22.9",
+      tiers,
+      activeIdx
+    });
+  }
+
+  // 2) 비만도 (%) (인바디 표준)
+  const ob = numOf("obesityPct");
+  if (ob !== null) {
+    const tiers = [
+      { label: "저체중", tone: "warn" },
+      { label: "정상", tone: "good" },
+      { label: "과체중", tone: "warn" },
+      { label: "경도비만", tone: "alert" },
+      { label: "비만", tone: "alert" }
+    ];
+    const activeIdx = ob < 90 ? 0 : ob <= 110 ? 1 : ob <= 120 ? 2 : ob <= 130 ? 3 : 4;
+    pushTiered({
+      id: "obesityPct",
+      label: "비만도",
+      valueText: `${ob.toFixed(1)}%`,
+      normalRange: "정상 90~110%",
+      tiers,
+      activeIdx
+    });
+  }
+
+  // 3) 체지방률 (%) (성별 인바디 표준)
+  const bf = numOf("bodyFatPct");
+  if (bf !== null) {
+    const [lowCut, normHi, warnHi] = isFemale ? [18, 28, 33] : [10, 20, 25];
+    const tiers = [
+      { label: "낮음", tone: "warn" },
+      { label: "표준", tone: "good" },
+      { label: "경계", tone: "warn" },
+      { label: "높음", tone: "alert" }
+    ];
+    const activeIdx = bf < lowCut ? 0 : bf <= normHi ? 1 : bf <= warnHi ? 2 : 3;
+    pushTiered({
+      id: "bodyFatPct",
+      label: "체지방률",
+      valueText: `${bf.toFixed(1)}%`,
+      normalRange: isFemale ? "표준 18~28%" : "표준 10~20%",
+      tiers,
+      activeIdx
+    });
+  }
+
+  // 4) 골격근량 (체중 대비 비율 % 기준)
+  const smm = numOf("skeletalMuscle");
+  const wt = numOf("weight");
+  if (smm !== null && wt !== null) {
+    const smmPct = (smm / wt) * 100;
+    const [lowCut, hiCut] = isFemale ? [30, 36] : [38, 44];
+    const tiers = [
+      { label: "부족", tone: "warn" },
+      { label: "표준", tone: "good" },
+      { label: "우수", tone: "good" }
+    ];
+    const activeIdx = smmPct < lowCut ? 0 : smmPct < hiCut ? 1 : 2;
+    pushTiered({
+      id: "skeletalMuscle",
+      label: "골격근량",
+      valueText: `${smm.toFixed(1)}kg`,
+      subText: `체중의 ${smmPct.toFixed(1)}%`,
+      normalRange: isFemale ? "표준 30~36%" : "표준 38~44%",
+      tiers,
+      activeIdx
+    });
+  }
+
+  // 5) 내장지방 레벨
+  const vf = numOf("visceralFat");
+  if (vf !== null) {
+    const tiers = [
+      { label: "정상", tone: "good" },
+      { label: "경계", tone: "warn" },
+      { label: "높음", tone: "alert" }
+    ];
+    const activeIdx = vf <= 9 ? 0 : vf <= 14 ? 1 : 2;
+    pushTiered({
+      id: "visceralFat",
+      label: "내장지방 레벨",
+      valueText: `${Math.round(vf)}레벨`,
+      normalRange: "정상 1~9",
+      tiers,
+      activeIdx
+    });
+  }
+
+  // 6) 복부비만율 (WHR)
+  const whr = numOf("whr");
+  if (whr !== null) {
+    const [normHi, warnHi] = isFemale ? [0.85, 0.90] : [0.90, 0.95];
+    const tiers = [
+      { label: "표준", tone: "good" },
+      { label: "경계", tone: "warn" },
+      { label: "높음", tone: "alert" }
+    ];
+    const activeIdx = whr <= normHi ? 0 : whr <= warnHi ? 1 : 2;
+    pushTiered({
+      id: "whr",
+      label: "복부비만율(WHR)",
+      valueText: whr.toFixed(2),
+      normalRange: isFemale ? "표준 ≤ 0.85" : "표준 ≤ 0.90",
+      tiers,
+      activeIdx
+    });
+  }
+
+  const normalCount = items.filter((x) => x.tone === "good").length;
+  const cautionCount = items.length - normalCount;
+  return { items, normalCount, cautionCount };
 };

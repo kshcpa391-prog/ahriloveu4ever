@@ -179,6 +179,8 @@ import {
   getChildDaysOfLife,
   getChildWeekOfLife,
   computeSiblingWeekComparison,
+  computeBodyWeightStats,
+  evaluateBodyCompositionTiers,
   KOREA_GROWTH_STD_2017,
   getGrowthPercentileValue,
   evaluateKoreanGrowthPercentile,
@@ -7315,7 +7317,16 @@ function MainApp() {
   const [personalBodyGoal, setPersonalBodyGoal] = useState({ weight: "", bodyFatPct: "" });
   const [bodyMetricId, setBodyMetricId] = useState("weight");
   const [bodyRangeDays, setBodyRangeDays] = useState("all");
-  const [bodyRangeBasis, setBodyRangeBasis] = useState("latest"); // latest | today
+  const [bodyRangeBasis, setBodyRangeBasis] = useState("latest");
+  const [bodyWeightAvgMode, setBodyWeightAvgMode] = useState("weekly");
+  const [bodyWeightAvgExpanded, setBodyWeightAvgExpanded] = useState(false);
+  const [bodyTierGender, setBodyTierGender] = useState(() => {
+    try {
+      const saved = localStorage.getItem("kim_body_tier_gender_v1");
+      if (saved === "male" || saved === "female") return saved;
+    } catch (e) {}
+    return "male";
+  }); // latest | today
   const [showAllBodyMetrics, setShowAllBodyMetrics] = useState(false);
   const [bodySelectedIdx, setBodySelectedIdx] = useState(null);
   const [isBodyManualOpen, setIsBodyManualOpen] = useState(false);
@@ -46759,6 +46770,7 @@ time: "", location: "",
               const activePoint = bodySelectedIdx !== null && chartPoints[bodySelectedIdx] ? chartPoints[bodySelectedIdx] : curPoint;
               const activePointIdx = bodySelectedIdx !== null && chartPoints[bodySelectedIdx] ? bodySelectedIdx : (chartPoints.length - 1);
 
+              const weightStats = computeBodyWeightStats(rangedLogs, sortedLogs);
               const reversedLogs = [...sortedLogs].reverse();
               const visibleBodyRows = showAllBodyRows ? reversedLogs : reversedLogs.slice(0, 10);
 
@@ -47399,6 +47411,40 @@ time: "", location: "",
                           </div>
                         )}
 
+                        {/* 기간 최저·최고 몸무게 & 현재 대비 차이 */}
+                        {weightStats.minRow && weightStats.maxRow && (
+                          <div className="grid grid-cols-2 gap-2">
+                            <div className="bg-[#EEF3EE]/55 border border-[#C9D8CC] rounded-xl p-2.5 min-w-0 space-y-0.5">
+                              <div className="flex items-center justify-between gap-1">
+                                <span className="text-[10.5px] font-extrabold text-[#35503C] whitespace-nowrap">⬇️ 기간 최저</span>
+                                <span className="text-[10px] font-semibold text-stone-400 truncate">{weightStats.minRow.date.slice(2).replace(/-/g, ".")}</span>
+                              </div>
+                              <div className="text-[15px] font-black text-stone-900 tabular-nums">
+                                {weightStats.minRow.weight.toFixed(1)}<span className="text-[11px] font-bold text-stone-500 ml-0.5">kg</span>
+                              </div>
+                              <div className="text-[10.5px] font-extrabold text-stone-600 whitespace-nowrap">
+                                {weightStats.diffFromMin === 0
+                                  ? "현재 최저 기록!"
+                                  : `최저 대비 ${weightStats.diffFromMin > 0 ? "+" : ""}${weightStats.diffFromMin.toFixed(1)}kg`}
+                              </div>
+                            </div>
+                            <div className="bg-amber-50/55 border border-amber-200/80 rounded-xl p-2.5 min-w-0 space-y-0.5">
+                              <div className="flex items-center justify-between gap-1">
+                                <span className="text-[10.5px] font-extrabold text-amber-900 whitespace-nowrap">⬆️ 기간 최고</span>
+                                <span className="text-[10px] font-semibold text-stone-400 truncate">{weightStats.maxRow.date.slice(2).replace(/-/g, ".")}</span>
+                              </div>
+                              <div className="text-[15px] font-black text-stone-900 tabular-nums">
+                                {weightStats.maxRow.weight.toFixed(1)}<span className="text-[11px] font-bold text-stone-500 ml-0.5">kg</span>
+                              </div>
+                              <div className="text-[10.5px] font-extrabold text-[#35503C] whitespace-nowrap">
+                                {weightStats.diffFromMax === 0
+                                  ? "현재 최고 기록"
+                                  : `최고 대비 ${weightStats.diffFromMax > 0 ? "+" : ""}${weightStats.diffFromMax.toFixed(1)}kg`}
+                              </div>
+                            </div>
+                          </div>
+                        )}
+
                         {/* 인터랙티브 SVG 라인 차트 */}
                         {chartPoints.length === 0 ? (
                           <div className="py-8 text-center text-[12px] font-bold text-stone-400">
@@ -47544,7 +47590,174 @@ time: "", location: "",
                       </div>
 
                       {/* 측정 기록 목록 */}
-                      <div className="bg-white rounded-2xl border border-stone-200 p-3.5 space-y-2 shadow-sm">
+                                        {/* 🩺 체성분 정상 범위 · 단계별 계층화 판정 카드 */}
+                  {latestLog && (() => {
+                    const tierEval = evaluateBodyCompositionTiers(latestLog, bodyTierGender);
+                    if (tierEval.items.length === 0) return null;
+                    return (
+                      <div className="bg-white rounded-2xl border border-stone-200 p-3.5 space-y-2.5 shadow-sm">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <span className="text-[13px] font-black text-stone-900 whitespace-nowrap">🩺 체성분 단계별 판정</span>
+                              <span className="px-1.5 py-0.5 rounded-full bg-[#EEF3EE] text-[#35503C] text-[10px] font-extrabold whitespace-nowrap">
+                                정상 {tierEval.normalCount} · 관리 {tierEval.cautionCount}
+                              </span>
+                            </div>
+                            <div className="text-[10px] font-semibold text-stone-400">
+                              최근 측정({String(latestLog.measuredAt || latestLog.date || "").slice(0, 10)}) 기준 · 성인 표준 참고
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-0.5 bg-stone-100 p-0.5 rounded-xl shrink-0">
+                            {[
+                              { id: "male", label: "남성" },
+                              { id: "female", label: "여성" }
+                            ].map((g) => (
+                              <button
+                                key={g.id}
+                                type="button"
+                                onClick={() => {
+                                  setBodyTierGender(g.id);
+                                  try { localStorage.setItem("kim_body_tier_gender_v1", g.id); } catch (e) {}
+                                }}
+                                className={`px-2 py-0.5 rounded-lg text-[10.5px] font-extrabold whitespace-nowrap transition ${
+                                  bodyTierGender === g.id ? "bg-[#3F624D] text-white shadow-sm" : "text-stone-600"
+                                }`}
+                              >
+                                {g.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div className="space-y-2.5">
+                          {tierEval.items.map((item) => {
+                            const badgeCls = item.tone === "good"
+                              ? "bg-[#EEF3EE] text-[#35503C] border-[#C9D8CC]"
+                              : item.tone === "warn"
+                              ? "bg-amber-50 text-amber-800 border-amber-200"
+                              : "bg-rose-50 text-rose-700 border-rose-200";
+                            return (
+                              <div key={item.id} className="p-2.5 rounded-xl bg-[#FAF8F3] border border-stone-200/80 space-y-1.5">
+                                <div className="flex items-center justify-between gap-2">
+                                  <div className="flex items-baseline gap-1.5 min-w-0">
+                                    <span className="text-[11.5px] font-extrabold text-stone-800 whitespace-nowrap">{item.label}</span>
+                                    <span className="text-[13px] font-black text-stone-900 tabular-nums whitespace-nowrap">{item.valueText}</span>
+                                    {item.subText && <span className="text-[10px] font-semibold text-stone-500 truncate">{item.subText}</span>}
+                                  </div>
+                                  <div className="flex items-center gap-1.5 shrink-0">
+                                    <span className="text-[9.5px] font-semibold text-stone-400 whitespace-nowrap hidden sm:inline">{item.normalRange}</span>
+                                    <span className={`px-2 py-0.5 rounded-full border text-[10px] font-black whitespace-nowrap ${badgeCls}`}>
+                                      {item.statusLabel}
+                                    </span>
+                                  </div>
+                                </div>
+                                <div className="grid gap-1" style={{ gridTemplateColumns: `repeat(${item.tiers.length}, minmax(0, 1fr))` }}>
+                                  {item.tiers.map((t, tIdx) => {
+                                    const isActive = tIdx === item.activeIdx;
+                                    const barCls = isActive
+                                      ? t.tone === "good"
+                                        ? "bg-[#3F624D] text-white font-black shadow-sm"
+                                        : t.tone === "warn"
+                                        ? "bg-amber-500 text-white font-black shadow-sm"
+                                        : "bg-rose-500 text-white font-black shadow-sm"
+                                      : "bg-white text-stone-400 border border-stone-200/70 font-semibold";
+                                    return (
+                                      <div
+                                        key={t.label}
+                                        className={`py-1 px-0.5 rounded-lg text-center text-[9.5px] leading-none truncate transition ${barCls}`}
+                                      >
+                                        {t.label}
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                                <div className="text-[9.5px] font-semibold text-stone-400 sm:hidden text-right">{item.normalRange}</div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })()}
+
+                  {/* 주별 · 월별 평균 몸무게 요약 카드 */}
+                  {(weightStats.weekly.length > 0 || weightStats.monthly.length > 0) && (() => {
+                    const rows = bodyWeightAvgMode === "monthly" ? weightStats.monthly : weightStats.weekly;
+                    const shownRows = bodyWeightAvgExpanded ? rows : rows.slice(0, 6);
+                    return (
+                      <div className="bg-white rounded-2xl border border-stone-200 p-3.5 space-y-2.5 shadow-sm">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[13px] font-black text-stone-900 whitespace-nowrap">📊 주별 · 월별 평균 몸무게</span>
+                          <div className="flex items-center gap-1 bg-stone-100 p-0.5 rounded-xl shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => { setBodyWeightAvgMode("weekly"); setBodyWeightAvgExpanded(false); }}
+                              className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold whitespace-nowrap transition ${
+                                bodyWeightAvgMode === "weekly" ? "bg-[#3F624D] text-white shadow-sm" : "text-stone-600"
+                              }`}
+                            >
+                              주별 평균
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => { setBodyWeightAvgMode("monthly"); setBodyWeightAvgExpanded(false); }}
+                              className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold whitespace-nowrap transition ${
+                                bodyWeightAvgMode === "monthly" ? "bg-[#3F624D] text-white shadow-sm" : "text-stone-600"
+                              }`}
+                            >
+                              월별 평균
+                            </button>
+                          </div>
+                        </div>
+                        <div className="rounded-xl border border-stone-200 overflow-hidden">
+                          <div className="grid grid-cols-[1.2fr_0.75fr_0.95fr_0.7fr] bg-[#EEF3EE] text-[#35503C] text-[10.5px] font-black px-2.5 py-1.5 text-center border-b border-[#C9D8CC]">
+                            <div className="text-left">기간</div>
+                            <div>평균</div>
+                            <div>최저~최고</div>
+                            <div>직전대비</div>
+                          </div>
+                          <div className="divide-y divide-stone-100 text-[11.5px] text-center">
+                            {shownRows.map((r, idx) => (
+                              <div
+                                key={r.key}
+                                className={`grid grid-cols-[1.2fr_0.75fr_0.95fr_0.7fr] items-center px-2.5 py-2 ${idx % 2 === 1 ? "bg-[#FAF8F3]/60" : "bg-white"}`}
+                              >
+                                <div className="text-left min-w-0">
+                                  <div className="font-bold text-stone-800 truncate text-[11px]">{r.label}</div>
+                                  <div className="text-[9.5px] font-semibold text-stone-400">{r.count}회</div>
+                                </div>
+                                <div className="font-black text-stone-900 tabular-nums whitespace-nowrap">{r.avg.toFixed(1)}kg</div>
+                                <div className="text-[10.5px] font-semibold text-stone-500 tabular-nums whitespace-nowrap">
+                                  {r.min.toFixed(1)}~{r.max.toFixed(1)}
+                                </div>
+                                <div className={`font-extrabold tabular-nums whitespace-nowrap text-[11px] ${
+                                  r.deltaPrev === null || r.deltaPrev === 0
+                                    ? "text-stone-400"
+                                    : r.deltaPrev < 0
+                                    ? "text-[#35503C]"
+                                    : "text-rose-600"
+                                }`}>
+                                  {r.deltaPrev === null ? "-" : r.deltaPrev === 0 ? "0.0" : `${r.deltaPrev > 0 ? "+" : ""}${r.deltaPrev.toFixed(1)}`}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                        {rows.length > 6 && (
+                          <button
+                            type="button"
+                            onClick={() => setBodyWeightAvgExpanded((v) => !v)}
+                            className="w-full py-1.5 rounded-xl bg-[#FAF8F3] hover:bg-stone-100 border border-stone-200 text-[11px] font-extrabold text-stone-600"
+                          >
+                            {bodyWeightAvgExpanded ? "접기 ▴" : `전체 ${rows.length}개 기간 더보기 ▾`}
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })()}
+
+                  <div className="bg-white rounded-2xl border border-stone-200 p-3.5 space-y-2 shadow-sm">
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-[13px] font-black text-stone-900">📋 측정 기록 ({sortedLogs.length}건)</span>
                           {sortedLogs.length > 0 && (
