@@ -629,19 +629,19 @@ export const extractJsonObject = (rawText) => {
 
 
 export const AI_OPENAI_MODEL_OPTIONS = [
-  { id: "auto", label: "자동 (GPT-6.2/6.1 최신 우선)" },
-  { id: "gpt-6.2-sol", label: "GPT-6.2 Sol (최신 균형)" },
-  { id: "gpt-6.1-terra", label: "GPT-6.1 Terra (빠른 비전·작성)" },
-  { id: "gpt-6-luna", label: "GPT-6 Luna (초저비용·고속)" },
-  { id: "gpt-6.2-astra", label: "GPT-6.2 Astra (최고급 추론)" }
+  { id: "auto", label: "자동 (GPT-6 Luna 초저비용·고속 우선)" },
+  { id: "gpt-6-luna", label: "GPT-6 Luna (추천 · 초저비용·고속·비전)" },
+  { id: "gpt-6.1-terra", label: "GPT-6.1 Terra (균형 비전·작성)" },
+  { id: "gpt-6.2-sol", label: "GPT-6.2 Sol (고정밀·고비용)" },
+  { id: "gpt-6.2-astra", label: "GPT-6.2 Astra (최고급 추론·초고비용)" }
 ];
 
 export const AI_GEMINI_MODEL_OPTIONS = [
-  { id: "auto", label: "자동 (Gemini 4 최신 우선)" },
-  { id: "gemini-4-neon", label: "Gemini 4 Neon (최신 플래그십)" },
-  { id: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen (최신 균형)" },
-  { id: "gemini-4-argon", label: "Gemini 4 Argon (고급 추론)" },
-  { id: "gemini-3.8-flash", label: "Gemini 3.8 Flash (안정 고속)" }
+  { id: "auto", label: "자동 (Gemini 3.5 Flash-Lite 초고속·저비용 우선)" },
+  { id: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash-Lite (추천 · 초고속·초저비용)" },
+  { id: "gemini-3.8-flash", label: "Gemini 3.8 Flash (균형 고속·정밀 OCR)" },
+  { id: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen (최신 4세대 균형)" },
+  { id: "gemini-4-neon", label: "Gemini 4 Neon (고급 플래그십·고비용)" }
 ];
 
 export class AiEngineError extends Error {
@@ -828,8 +828,8 @@ export async function callOpenAiEngine({
   }
 
   const baseCandidates = imagePart
-    ? ["gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"]
-    : ["gpt-6.1-terra", "gpt-6.2-sol", "gpt-6-luna"];
+    ? ["gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol"]
+    : ["gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol"];
   const prefOai = String(preferredModel || "auto").trim();
   const candidates = prefOai && prefOai !== "auto"
     ? Array.from(new Set([prefOai, ...baseCandidates]))
@@ -1145,8 +1145,8 @@ export async function callReliableAiEngine({
       };
 
       const baseGeminiModels = imagePart
-        ? ["gemini-4-neon", "gemini-4-hydrogen", "gemini-3.8-flash"]
-        : ["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-argon", "gemini-3.8-flash"];
+        ? ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-4-hydrogen"]
+        : ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-4-hydrogen"];
       const prefGem = String(geminiModel || "auto").trim();
       const preferredModels = prefGem && prefGem !== "auto"
         ? Array.from(new Set([prefGem, ...baseGeminiModels]))
@@ -1766,7 +1766,7 @@ export const compressDataUrlForFirestore = (dataUrl, maxSide = 720, quality = 0.
   });
 
 
-export const APP_CODE_VERSION = "v15.12";
+export const APP_CODE_VERSION = "v15.13";
 
 
 export const formatRoutineTimeLabel = (hhmm) => {
@@ -1783,7 +1783,7 @@ export const isRoutineTimeOverdue = (hhmm) => {
   const cur = getKstNowParts().hhmm;
   return cur > String(hhmm).trim();
 };
-export const APP_BUILD_DATE = "2026-12-09 09:45";
+export const APP_BUILD_DATE = "2026-12-09 09:50";
 export const UI_TOKENS = {
   ivoryBg: "bg-[#FAF8F3]",
   beigeSurface: "bg-[#F3EEE4]",
@@ -1853,6 +1853,17 @@ export const formatTime12Ko = (ms) => {
 
 
 export const INITIAL_PATCH_NOTES = [
+  {
+    id: "patch-v15.13",
+    version: "v15.13",
+    date: "2026-12-09",
+    title: "AI 기본 모델 초고속·저비용 최신 세대(GPT-6 Luna · Gemini 3.5 Flash-Lite)로 전환",
+    changes: [
+      "OpenAI 자동(auto) 기본 모델을 고비용 gpt-6.2-sol·gpt-6.1-terra에서 최신 6세대 비전 지원 경량 모델 gpt-6-luna(입력 $0.10/출력 $0.50 per 1M, 기존 대비 최대 95% 비용 절감·응답 속도 대폭 향상) 우선 체인으로 교체",
+      "Gemini 자동(auto) 기본 모델을 고비용 gemini-4-neon·gemini-4-hydrogen에서 최신 3.5 세대 멀티모달 초고속 모델 gemini-3.5-flash-lite(입력 $0.30/출력 $2.50 per 1M) → gemini-3.8-flash($0.75/$3.75) 우선 체인으로 교체",
+      "⚙️설정 AI 모델 드롭다운 옵션·AI 연결 자가진단 폴백 체인·유료 API 추정 과금 단가를 새 저비용 고속 모델 기준으로 일괄 동기화"
+    ]
+  },
   {
     id: "patch-v15.12",
     version: "v15.12",

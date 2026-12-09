@@ -11885,7 +11885,7 @@ function MainApp() {
     const tKey = kst.dateStr;
     const mKey = tKey.slice(0, 7);
     const pKey = String(provider || "AI").slice(0, 24);
-    const unitCost = /image/i.test(pKey) ? 0.025 : 0.004;
+    const unitCost = /image/i.test(pKey) ? 0.025 : /luna|flash-lite/i.test(`${pKey} ${detail || ""}`) ? 0.0005 : /3\.8-flash/i.test(`${pKey} ${detail || ""}`) ? 0.0015 : 0.004;
     setAiUsageStats((prev) => {
       const sameDay = prev.todayKey === tKey;
       const sameMonth = prev.monthKey === mKey;
@@ -11927,7 +11927,7 @@ function MainApp() {
     const reportLines = [];
 
     if (testOpenaiKey) {
-      const oaiBase = ["gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna", "gpt-4o-mini"];
+      const oaiBase = ["gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-4o-mini"];
       const oaiCandidates = aiOpenaiModel && aiOpenaiModel !== "auto"
         ? Array.from(new Set([aiOpenaiModel, ...oaiBase]))
         : oaiBase;
@@ -11977,7 +11977,7 @@ function MainApp() {
     }
 
     if (testGeminiKey) {
-      const gemBase = ["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-argon", "gemini-3.8-flash"];
+      const gemBase = ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-4-hydrogen", "gemini-4-neon"];
       const gemCandidates = aiGeminiModel && aiGeminiModel !== "auto"
         ? Array.from(new Set([aiGeminiModel, ...gemBase]))
         : gemBase;
