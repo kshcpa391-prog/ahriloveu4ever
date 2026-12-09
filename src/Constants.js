@@ -752,6 +752,53 @@ export const validateAiResponseSchema = (data, taskType = "general") => {
   return { ok: true, data };
 };
 
+export const doesOpenAiModelRestrictTemperature = (modelName = "") => {
+  const m = String(modelName || "").trim().toLowerCase();
+  return /^(gpt-6|gpt-5|o1|o3|o4)/.test(m);
+};
+
+export const buildOpenAiChatPayload = ({
+  modelName,
+  promptText,
+  imagePart = null,
+  temperature = 0.5,
+  expectObject = false,
+  omitTemperature = false
+}) => {
+  const userContent = [{ type: "text", text: promptText }];
+  if (imagePart) {
+    userContent.push({
+      type: "image_url",
+      image_url: {
+        url: `data:${imagePart.mimeType};base64,${imagePart.base64}`,
+        detail: "high"
+      }
+    });
+  }
+  const includeTemp =
+    !omitTemperature &&
+    !doesOpenAiModelRestrictTemperature(modelName) &&
+    typeof temperature === "number" &&
+    Number.isFinite(temperature);
+  return {
+    model: modelName,
+    ...(includeTemp ? { temperature } : {}),
+    ...(expectObject ? { response_format: { type: "json_object" } } : {}),
+    messages: [
+      {
+        role: "system",
+        content: expectObject
+          ? "You are an expert Korean OCR & culinary AI. Output ONLY a valid JSON object. No markdown fences."
+          : "You are an expert Korean culinary & OCR AI. Output ONLY a valid JSON array. No markdown fences."
+      },
+      {
+        role: "user",
+        content: imagePart ? userContent : promptText
+      }
+    ]
+  };
+};
+
 export async function callOpenAiEngine({
   openaiKey,
   promptText,
@@ -798,32 +845,37 @@ export async function callOpenAiEngine({
     }
     const linked = _createLinkedAbortController(signal, Math.min(remainingMs, Math.max(6000, Number(perModelTimeoutMs) || 18000)));
     try {
-      const res = await fetch("https://api.openai.com/v1/chat/completions", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${cleanKey}`
-        },
-        signal: linked.signal,
-        body: JSON.stringify({
-          model: modelName,
+      const sendOpenAiRequest = async (omitTemperature = false) => {
+        const payload = buildOpenAiChatPayload({
+          modelName,
+          promptText,
+          imagePart,
           temperature,
-          ...(expectObject ? { response_format: { type: "json_object" } } : {}),
-          messages: [
-            {
-              role: "system",
-              content: expectObject
-                ? "You are an expert Korean OCR & culinary AI. Output ONLY a valid JSON object. No markdown fences."
-                : "You are an expert Korean culinary & OCR AI. Output ONLY a valid JSON array. No markdown fences."
-            },
-            {
-              role: "user",
-              content: imagePart ? userContent : promptText
-            }
-          ]
-        })
-      });
-      const data = await res.json().catch(() => ({}));
+          expectObject,
+          omitTemperature
+        });
+        const response = await fetch("https://api.openai.com/v1/chat/completions", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${cleanKey}`
+          },
+          signal: linked.signal,
+          body: JSON.stringify(payload)
+        });
+        const json = await response.json().catch(() => ({}));
+        return { response, json, hadTemperature: Object.prototype.hasOwnProperty.call(payload, "temperature") };
+      };
+
+      let { response: res, json: data, hadTemperature } = await sendOpenAiRequest(false);
+      if (
+        !res.ok &&
+        res.status === 400 &&
+        hadTemperature &&
+        /temperature|only the default/i.test(String(data?.error?.message || ""))
+      ) {
+        ({ response: res, json: data } = await sendOpenAiRequest(true));
+      }
       if (res.ok) {
         const text = data?.choices?.[0]?.message?.content || "";
         const parsed = expectObject ? extractJsonObject(text) : extractJsonArray(text);
@@ -848,7 +900,9 @@ export async function callOpenAiEngine({
         modelUsed: modelName,
         retryable: _isRetryableHttpStatus(res.status)
       });
-      const isModelUnavailable = res.status === 404 || /model_not_found|does not exist|not have access/i.test(errMsg);
+      const isModelUnavailable =
+        res.status === 404 ||
+        /model_not_found|does not exist|not have access|does not support image/i.test(errMsg);
       if (!isModelUnavailable) throw lastErr;
     } catch (e) {
       if (signal?.aborted || (e?.name === "AbortError" && !linked.isTimedOut())) {
@@ -1712,7 +1766,7 @@ export const compressDataUrlForFirestore = (dataUrl, maxSide = 720, quality = 0.
   });
 
 
-export const APP_CODE_VERSION = "v15.11";
+export const APP_CODE_VERSION = "v15.12";
 
 
 export const formatRoutineTimeLabel = (hhmm) => {
@@ -1729,7 +1783,7 @@ export const isRoutineTimeOverdue = (hhmm) => {
   const cur = getKstNowParts().hhmm;
   return cur > String(hhmm).trim();
 };
-export const APP_BUILD_DATE = "2026-12-08 08:48";
+export const APP_BUILD_DATE = "2026-12-09 09:45";
 export const UI_TOKENS = {
   ivoryBg: "bg-[#FAF8F3]",
   beigeSurface: "bg-[#F3EEE4]",
@@ -1799,6 +1853,18 @@ export const formatTime12Ko = (ms) => {
 
 
 export const INITIAL_PATCH_NOTES = [
+  {
+    id: "patch-v15.12",
+    version: "v15.12",
+    date: "2026-12-09",
+    title: "영수증 스캔·전 AI 메뉴 OpenAI temperature 호환 오류 수정 및 1탭 재스캔·개인 설정 클라우드 동기화",
+    changes: [
+      "OpenAI 최신 모델(gpt-6·gpt-5·o1/o3/o4 계열)이 기본값(1) 외 temperature 파라미터를 거부해 발생하던 HTTP 400 오류를 중앙 AI 엔진(callOpenAiEngine)에서 근본 해결(지원 불가 모델 자동 생략 + 미지 모델 400 응답 시 temperature 제거 자동 재시도)",
+      "마트 영수증 사진 고속 스캔뿐 아니라 장보기 사진 스캔·식단/레시피 AI 추천·플레이팅 분석·경조사 AI 분석 등 앱 내 모든 AI 호출 메뉴에 동일 호환성 수정 일괄 확산 적용",
+      "마트 영수증 스캔 모달 오류 배너에 이미 업로드한 영수증 사진을 다시 올리지 않고 즉시 재분석할 수 있는 '다시 스캔' 원탭 버튼 추가 및 줄바꿈/가독성 정비",
+      "체성분 6개 핵심 지표 성별 기준(bodyTierGender)을 Firebase 개인 공간(personalUiPrefs)과 자동 동기화하도록 이관하고 personalUiPrefs 부분 업데이트 시 기존 키가 덮어씌워지지 않도록 깊은 병합(deep merge) 보강"
+    ]
+  },
   {
     id: "patch-v15.11",
     version: "v15.11",
@@ -11025,6 +11091,12 @@ export const mergePersonalSpaceData = (serverData = {}, localPatch = {}, tombsto
   const delBodyIds = Array.from(new Set([...(srv.deletedBodyIds || []), ...(loc.deletedBodyIds || []), ...(tombstones.deletedBodyIds || [])]));
 
   const out = { ...srv, ...loc };
+  if (srv.personalUiPrefs || loc.personalUiPrefs) {
+    out.personalUiPrefs = {
+      ...(srv.personalUiPrefs && typeof srv.personalUiPrefs === "object" ? srv.personalUiPrefs : {}),
+      ...(loc.personalUiPrefs && typeof loc.personalUiPrefs === "object" ? loc.personalUiPrefs : {})
+    };
+  }
   if (Array.isArray(loc.personalSecretNotes) || Array.isArray(srv.personalSecretNotes)) {
     // Also exclude notes that were moved to trash more recently
     const trashIdsLatest = new Map();

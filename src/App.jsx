@@ -12353,6 +12353,10 @@ function MainApp() {
           if (typeof d.personalUiPrefs.showAllBodyMetrics === "boolean") {
             setShowAllBodyMetrics(d.personalUiPrefs.showAllBodyMetrics);
           }
+          if (d.personalUiPrefs.bodyTierGender === "male" || d.personalUiPrefs.bodyTierGender === "female") {
+            setBodyTierGender(d.personalUiPrefs.bodyTierGender);
+            try { localStorage.setItem("kim_body_tier_gender_v1", d.personalUiPrefs.bodyTierGender); } catch (e) {}
+          }
         }
         if (d.personalSelfCare && typeof d.personalSelfCare === "object") {
           setPersonalSelfCare((prev) => ({
@@ -47619,6 +47623,9 @@ time: "", location: "",
                                 onClick={() => {
                                   setBodyTierGender(g.id);
                                   try { localStorage.setItem("kim_body_tier_gender_v1", g.id); } catch (e) {}
+                                  if (user?.uid && !user.isAnonymous) {
+                                    savePersonalDataToCloud({ personalUiPrefs: { bodyTierGender: g.id } });
+                                  }
                                 }}
                                 className={`px-2 py-0.5 rounded-lg text-[10.5px] font-extrabold whitespace-nowrap transition ${
                                   bodyTierGender === g.id ? "bg-[#3F624D] text-white shadow-sm" : "text-stone-600"
@@ -61178,7 +61185,7 @@ time: "", location: "",
             </button>
 
             {shoppingPhotoErrorMsg && (
-              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-[12.5px] text-rose-700 font-bold shrink-0">
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-[12.5px] leading-snug text-rose-700 font-bold shrink-0 break-words">
                 ⚠️ {shoppingPhotoErrorMsg}
               </div>
             )}
@@ -61418,8 +61425,18 @@ time: "", location: "",
 
 
             {receiptErrorMsg && (
-              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-[13.5px] text-rose-700 font-bold">
-                ⚠️ {receiptErrorMsg}
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-[12.5px] leading-snug text-rose-700 font-bold space-y-2 break-words">
+                <div>⚠️ {receiptErrorMsg}</div>
+                {lastReceiptImagePart && !isReceiptScanning && (
+                  <button
+                    type="button"
+                    onClick={() => runReceiptOcrWithImagePart(lastReceiptImagePart)}
+                    className="w-full py-1.5 px-2.5 rounded-lg bg-white hover:bg-rose-100/70 border border-rose-300 text-rose-800 text-[12px] font-black flex items-center justify-center gap-1.5 whitespace-nowrap transition active:scale-95"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5 shrink-0" />
+                    <span>업로드된 영수증 다시 스캔</span>
+                  </button>
+                )}
               </div>
             )}
 
