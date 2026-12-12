@@ -177,6 +177,7 @@ import {
   INITIAL_SCHEDULES,
   CHILDREN_INFO,
   getChildDaysOfLife,
+  getChildMonthOfLife,
   getChildWeekOfLife,
   computeSiblingWeekComparison,
   computeBodyWeightStats,
@@ -53716,6 +53717,19 @@ time: "", location: "",
                       </button>
                     </div>
                   </div>
+                  {(() => {
+                    const fDays = getChildDaysOfLife(activeChild?.birthDate, growthForm.date);
+                    const fMonth = getChildMonthOfLife(activeChild?.birthDate, growthForm.date);
+                    if (fDays === null) return null;
+                    return (
+                      <div className="flex items-center justify-between text-[11px] font-extrabold text-stone-500 px-0.5">
+                        <span>선택 일자 기준</span>
+                        <span className="px-2 py-0.5 rounded-full bg-[#EEF3EE] text-[#35503C] whitespace-nowrap">
+                          {fDays >= 1 ? `생후 ${fDays}일 · ${fMonth}개월차` : `출생 전 D-${Math.abs(fDays)}`}
+                        </span>
+                      </div>
+                    );
+                  })()}
                   <div className="grid grid-cols-2 gap-2">
                     <input
                       type="date"
@@ -54164,7 +54178,14 @@ time: "", location: "",
                       {activePoint ? (
                         <div className="bg-stone-50 border border-stone-200/80 rounded-xl px-2.5 py-2 flex items-center justify-between gap-2 text-[11.5px]">
                           <div className="min-w-0 font-semibold text-stone-800 truncate">
-                            {activePoint.date} (생후 {activePoint.ageDays}일) ·{" "}
+                            {(() => {
+                              const ptDays = getChildDaysOfLife(activeChild?.birthDate, activePoint.date);
+                              const ptMonth = getChildMonthOfLife(activeChild?.birthDate, activePoint.date);
+                              const ageTxt = ptDays !== null && ptDays >= 1
+                                ? `생후 ${ptDays}일${ptMonth ? ` · ${ptMonth}개월차` : ""}`
+                                : `생후 ${activePoint.ageDays}일`;
+                              return `${activePoint.date} (${ageTxt}) · `;
+                            })()}
                             <span style={{ color: lineColor }} className="font-black">
                               {activePoint.val}{unit}
                             </span>
@@ -54197,6 +54218,8 @@ time: "", location: "",
                       const hDiff =
                         prev && g.height && prev.height ? (g.height - prev.height).toFixed(1) : null;
                       const rowCmp = evaluateKoreanGrowthPercentile(activeChild, g.date, g.height, g.weight);
+                      const rowDays = getChildDaysOfLife(activeChild?.birthDate, g.date);
+                      const rowMonth = getChildMonthOfLife(activeChild?.birthDate, g.date);
                       return (
                         <div
                           key={g.id}
@@ -54205,6 +54228,13 @@ time: "", location: "",
                           <div className="min-w-0 flex-1">
                             <div className="text-[12px] font-bold text-stone-500 flex items-center gap-1.5 flex-wrap">
                               <span>{g.date}</span>
+                              {rowDays !== null && (
+                                <span className="px-1.5 py-0.5 rounded bg-stone-100 text-stone-600 text-[10px] font-extrabold whitespace-nowrap">
+                                  {rowDays >= 1
+                                    ? `생후 ${rowDays}일${rowMonth ? ` · ${rowMonth}개월차` : ""}`
+                                    : `D-${Math.abs(rowDays)}`}
+                                </span>
+                              )}
                               {rowCmp?.height && (
                                 <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 text-[10px] font-extrabold whitespace-nowrap">
                                   키 P{rowCmp.height.pct}

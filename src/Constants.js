@@ -1766,7 +1766,7 @@ export const compressDataUrlForFirestore = (dataUrl, maxSide = 720, quality = 0.
   });
 
 
-export const APP_CODE_VERSION = "v15.13";
+export const APP_CODE_VERSION = "v15.14";
 
 
 export const formatRoutineTimeLabel = (hhmm) => {
@@ -1783,7 +1783,7 @@ export const isRoutineTimeOverdue = (hhmm) => {
   const cur = getKstNowParts().hhmm;
   return cur > String(hhmm).trim();
 };
-export const APP_BUILD_DATE = "2026-12-09 09:50";
+export const APP_BUILD_DATE = "2026-12-12 11:10";
 export const UI_TOKENS = {
   ivoryBg: "bg-[#FAF8F3]",
   beigeSurface: "bg-[#F3EEE4]",
@@ -1853,6 +1853,16 @@ export const formatTime12Ko = (ms) => {
 
 
 export const INITIAL_PATCH_NOTES = [
+  {
+    id: "patch-v15.14",
+    version: "v15.14",
+    date: "2026-12-12",
+    title: "육아 성장기록 카드·차트·입력폼에 해당일자 생후 일수 및 개월차 표시 추가",
+    changes: [
+      "성장기록 이력 카드의 측정 날짜 옆에 해당 일자 기준 생후 일수와 개월차 배지(예: 생후 108일 · 4개월차)를 깔끔하게 표시",
+      "성장 곡선 차트 선택 측정점 요약 및 성장기록 날짜 입력폼에도 동일한 생후 일수·개월차(출생일=생후 1일·1개월차 기준)를 함께 표시하여 일관성 강화"
+    ]
+  },
   {
     id: "patch-v15.13",
     version: "v15.13",
@@ -8046,6 +8056,23 @@ export const getChildWeekOfLife = (birthDateStr, targetDateStr = "") => {
   if (!Number.isFinite(bMs) || !Number.isFinite(tMs)) return 1;
   const diffDays = Math.max(0, Math.floor((tMs - bMs) / 86400000));
   return Math.max(1, Math.floor(diffDays / 7) + 1);
+};
+
+export const getChildMonthOfLife = (birthDateStr, targetDateStr = "") => {
+  const bStr = String(birthDateStr || "").slice(0, 10);
+  const tStr = String(targetDateStr || new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10)).slice(0, 10);
+  const bMs = Date.parse(`${bStr}T00:00:00Z`);
+  const tMs = Date.parse(`${tStr}T00:00:00Z`);
+  if (!Number.isFinite(bMs) || !Number.isFinite(tMs) || tMs < bMs) return null;
+  const [by, bm, bd] = bStr.split("-").map(Number);
+  const [ty, tm, td] = tStr.split("-").map(Number);
+  if (!by || !bm || !bd || !ty || !tm || !td) return null;
+  let completedMonths = (ty - by) * 12 + (tm - bm);
+  const lastDayOfTargetMonth = new Date(Date.UTC(ty, tm, 0)).getUTCDate();
+  if (td < Math.min(bd, lastDayOfTargetMonth)) {
+    completedMonths -= 1;
+  }
+  return Math.max(1, completedMonths + 1);
 };
 
 export const computeSiblingWeekComparison = (babyActivities = [], targetWeek = 1, children = CHILDREN_INFO) => {
